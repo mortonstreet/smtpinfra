@@ -1,3 +1,5 @@
+"use client";
+
 import { useMutation } from '@tanstack/react-query';
 import { get, post } from '@/lib/api';
 import { signIn, signUp, signOut, sendVerificationEmail as sendVerificationEmailClient } from '@/lib/auth-client';

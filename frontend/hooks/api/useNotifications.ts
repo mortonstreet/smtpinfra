@@ -1,3 +1,5 @@
+"use client";
+
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { get, post } from '@/lib/api';
 import { QUERY_KEYS, ENDPOINTS } from '@/lib/config';

@@ -1,3 +1,5 @@
+"use client";
+
 import { useQuery } from '@tanstack/react-query';
 import { get } from '@/lib/api';
 import { QUERY_KEYS, ENDPOINTS } from '@/lib/config';

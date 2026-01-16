@@ -17,6 +17,7 @@ import {
 import { Logo } from "@/components/brand";
 import { BentoGrid, BentoCard } from "@/components/landing/bento-grid";
 import { Button } from "@/components/ui/button";
+import { env } from "@/lib/config";
 
 const stats = [
   { value: "99.9", suffix: "%", label: "Uptime SLA" },
@@ -109,12 +110,12 @@ export default function Home() {
           <div className="flex justify-between items-center h-16">
             <Logo />
             <div className="flex items-center gap-3">
-              <Link
-                href="/login"
+              <a
+                href={`${env.APP_URL}/login`}
                 className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
               >
                 Sign in
-              </Link>
+              </a>
               <Link href="/waitlist">
                 <Button size="default">Get Started</Button>
               </Link>
@@ -350,12 +351,12 @@ export default function Home() {
                 </div>
               </div>
               <div className="flex gap-6 text-sm text-muted-foreground">
-                <Link
-                  href="/login"
+                <a
+                  href={`${env.APP_URL}/login`}
                   className="hover:text-foreground transition-colors"
                 >
                   Sign In
-                </Link>
+                </a>
                 <Link
                   href="/waitlist"
                   className="hover:text-foreground transition-colors"

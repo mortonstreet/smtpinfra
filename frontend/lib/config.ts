@@ -2,6 +2,7 @@ import { z } from "zod";
 
 const envSchema = z.object({
   API_URL: z.url().default('http://localhost:8000/api'),
+  APP_URL: z.string().default('http://localhost:3000'),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   // Pusher
   PUSHER_ENABLED: z.string().default('false').transform((val) => val === 'true'),
@@ -15,6 +16,7 @@ const envSchema = z.object({
 
 export const env = envSchema.parse({
   API_URL: process.env.NEXT_PUBLIC_API_URL,
+  APP_URL: process.env.NEXT_PUBLIC_APP_URL,
   NODE_ENV: process.env.NODE_ENV,
   PUSHER_ENABLED: process.env.NEXT_PUBLIC_PUSHER_ENABLED,
   PUSHER_KEY: process.env.NEXT_PUBLIC_PUSHER_KEY,

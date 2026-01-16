@@ -1,0 +1,359 @@
+import { db } from '@/lib/db'
+import { sql } from 'kysely'
+
+interface DateRange {
+  start: Date
+  end: Date
+}
+
+interface EmailStats {
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  replied: number
+  bounced: number
+}
+
+interface TimeSeriesRow {
+  date: Date
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  replied: number
+  bounced: number
+}
+
+interface CampaignStats {
+  campaignId: string
+  sent: number
+  delivered: number
+  opened: number
+  clicked: number
+  replied: number
+  bounced: number
+}
+
+export const getEmailStats = async (
+  organizationId: string,
+  dateRange: DateRange,
+): Promise<EmailStats> => {
+  const result = await db
+    .selectFrom('email_send_log')
+    .where('organizationId', '=', organizationId)
+    .where('sentAt', '>=', dateRange.start)
+    .where('sentAt', '<=', dateRange.end)
+    .select([
+      sql<number>`count(*)::int`.as('sent'),
+      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
+        'delivered',
+      ),
+      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
+        'opened',
+      ),
+      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
+        'clicked',
+      ),
+      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
+        'replied',
+      ),
+      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
+        'bounced',
+      ),
+    ])
+    .executeTakeFirst()
+
+  return {
+    sent: result?.sent ?? 0,
+    delivered: result?.delivered ?? 0,
+    opened: result?.opened ?? 0,
+    clicked: result?.clicked ?? 0,
+    replied: result?.replied ?? 0,
+    bounced: result?.bounced ?? 0,
+  }
+}
+
+export const getTimeSeriesData = async (
+  organizationId: string,
+  dateRange: DateRange,
+  granularity: 'hour' | 'day' | 'week',
+): Promise<TimeSeriesRow[]> => {
+  const truncFn =
+    granularity === 'hour' ? 'hour' : granularity === 'week' ? 'week' : 'day'
+
+  const result = await db
+    .selectFrom('email_send_log')
+    .where('organizationId', '=', organizationId)
+    .where('sentAt', '>=', dateRange.start)
+    .where('sentAt', '<=', dateRange.end)
+    .select([
+      sql<Date>`date_trunc(${sql.lit(truncFn)}, "sentAt")`.as('date'),
+      sql<number>`count(*)::int`.as('sent'),
+      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
+        'delivered',
+      ),
+      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
+        'opened',
+      ),
+      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
+        'clicked',
+      ),
+      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
+        'replied',
+      ),
+      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
+        'bounced',
+      ),
+    ])
+    .groupBy(sql`date_trunc(${sql.lit(truncFn)}, "sentAt")`)
+    .orderBy('date', 'asc')
+    .execute()
+
+  return result.map((row) => ({
+    date: row.date,
+    sent: row.sent ?? 0,
+    delivered: row.delivered ?? 0,
+    opened: row.opened ?? 0,
+    clicked: row.clicked ?? 0,
+    replied: row.replied ?? 0,
+    bounced: row.bounced ?? 0,
+  }))
+}
+
+export const getCampaignStats = async (
+  organizationId: string,
+  dateRange: DateRange,
+): Promise<CampaignStats[]> => {
+  const result = await db
+    .selectFrom('email_send_log')
+    .where('organizationId', '=', organizationId)
+    .where('sentAt', '>=', dateRange.start)
+    .where('sentAt', '<=', dateRange.end)
+    .where('campaignId', 'is not', null)
+    .select([
+      'campaignId',
+      sql<number>`count(*)::int`.as('sent'),
+      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
+        'delivered',
+      ),
+      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
+        'opened',
+      ),
+      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
+        'clicked',
+      ),
+      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
+        'replied',
+      ),
+      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
+        'bounced',
+      ),
+    ])
+    .groupBy('campaignId')
+    .execute()
+
+  return result.map((row) => ({
+    campaignId: row.campaignId!,
+    sent: row.sent ?? 0,
+    delivered: row.delivered ?? 0,
+    opened: row.opened ?? 0,
+    clicked: row.clicked ?? 0,
+    replied: row.replied ?? 0,
+    bounced: row.bounced ?? 0,
+  }))
+}
+
+export const getServerHealth = async (organizationId: string) => {
+  const servers = await db
+    .selectFrom('server')
+    .where('organizationId', '=', organizationId)
+    .leftJoin('domain', 'domain.serverId', 'server.id')
+    .leftJoin('inbox', 'inbox.serverId', 'server.id')
+    .select([
+      'server.id',
+      'server.name',
+      'server.status',
+      sql<number>`count(distinct domain.id)::int`.as('domainCount'),
+      sql<number>`count(distinct inbox.id)::int`.as('inboxCount'),
+    ])
+    .groupBy(['server.id', 'server.name', 'server.status'])
+    .execute()
+
+  return servers.map((server) => ({
+    id: server.id,
+    name: server.name,
+    status: mapServerStatus(server.status),
+    domainCount: server.domainCount ?? 0,
+    inboxCount: server.inboxCount ?? 0,
+  }))
+}
+
+const mapServerStatus = (
+  status: string,
+): 'healthy' | 'degraded' | 'offline' => {
+  if (status === 'connected') return 'healthy'
+  if (status === 'error') return 'degraded'
+  return 'offline'
+}
+
+export const getIpHealth = async (organizationId: string) => {
+  const ips = await db
+    .selectFrom('ip_address')
+    .where('organizationId', '=', organizationId)
+    .leftJoin('ip_reputation', (join) =>
+      join
+        .onRef('ip_reputation.ipAddressId', '=', 'ip_address.id')
+        .on('ip_reputation.checkedAt', '=', (eb) =>
+          eb
+            .selectFrom('ip_reputation as ir2')
+            .whereRef('ir2.ipAddressId', '=', 'ip_address.id')
+            .select(sql<Date>`max(ir2."checkedAt")`.as('maxCheckedAt')),
+        ),
+    )
+    .select([
+      'ip_address.id',
+      'ip_address.address',
+      'ip_address.status',
+      'ip_address.reputationScore',
+      'ip_reputation.blacklistStatus',
+    ])
+    .execute()
+
+  return ips.map((ip) => {
+    const blacklistStatus = ip.blacklistStatus as unknown[]
+    const blacklistCount = Array.isArray(blacklistStatus)
+      ? blacklistStatus.filter((b: any) => b.listed).length
+      : 0
+
+    return {
+      id: ip.id,
+      address: ip.address,
+      status: mapIpStatus(ip.reputationScore, blacklistCount),
+      reputationScore: ip.reputationScore ?? 100,
+      blacklistCount,
+    }
+  })
+}
+
+const mapIpStatus = (
+  score: number | null,
+  blacklistCount: number,
+): 'clean' | 'warning' | 'blacklisted' => {
+  if (blacklistCount > 0) return 'blacklisted'
+  if (score !== null && score < 70) return 'warning'
+  return 'clean'
+}
+
+export const getInboxHealth = async (organizationId: string) => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const inboxes = await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .leftJoin('warmup_stats', (join) =>
+      join
+        .onRef('warmup_stats.inboxId', '=', 'inbox.id')
+        .on('warmup_stats.date', '=', today),
+    )
+    .select([
+      'inbox.id',
+      'inbox.email',
+      'inbox.status',
+      'inbox.warmupConfig',
+      'inbox.sendingLimits',
+      'warmup_stats.sent as sentToday',
+      'warmup_stats.inboxRate as warmupProgress',
+    ])
+    .execute()
+
+  return inboxes.map((inbox) => {
+    const sendingLimits = inbox.sendingLimits as { dailyLimit?: number } | null
+    const warmupConfig = inbox.warmupConfig as { enabled?: boolean } | null
+
+    return {
+      id: inbox.id,
+      email: inbox.email,
+      status: mapInboxStatus(inbox.status, warmupConfig?.enabled),
+      warmupProgress: inbox.warmupProgress ?? undefined,
+      sentToday: inbox.sentToday ?? 0,
+      dailyLimit: sendingLimits?.dailyLimit ?? 100,
+    }
+  })
+}
+
+const mapInboxStatus = (
+  status: string,
+  warmupEnabled?: boolean,
+): 'active' | 'warming' | 'paused' => {
+  if (status === 'paused') return 'paused'
+  if (warmupEnabled) return 'warming'
+  return 'active'
+}
+
+export const getTotalCampaignCount = async (
+  organizationId: string,
+  dateRange: DateRange,
+): Promise<number> => {
+  const result = await db
+    .selectFrom('email_send_log')
+    .where('organizationId', '=', organizationId)
+    .where('sentAt', '>=', dateRange.start)
+    .where('sentAt', '<=', dateRange.end)
+    .where('campaignId', 'is not', null)
+    .select(sql<number>`count(distinct "campaignId")::int`.as('count'))
+    .executeTakeFirst()
+
+  return result?.count ?? 0
+}
+
+export const getCampaignStatsPaginated = async (
+  organizationId: string,
+  dateRange: DateRange,
+  page: number,
+  limit: number,
+): Promise<CampaignStats[]> => {
+  const offset = (page - 1) * limit
+
+  const result = await db
+    .selectFrom('email_send_log')
+    .where('organizationId', '=', organizationId)
+    .where('sentAt', '>=', dateRange.start)
+    .where('sentAt', '<=', dateRange.end)
+    .where('campaignId', 'is not', null)
+    .select([
+      'campaignId',
+      sql<number>`count(*)::int`.as('sent'),
+      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
+        'delivered',
+      ),
+      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
+        'opened',
+      ),
+      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
+        'clicked',
+      ),
+      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
+        'replied',
+      ),
+      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
+        'bounced',
+      ),
+    ])
+    .groupBy('campaignId')
+    .orderBy(sql`count(*)`, 'desc')
+    .limit(limit)
+    .offset(offset)
+    .execute()
+
+  return result.map((row) => ({
+    campaignId: row.campaignId!,
+    sent: row.sent ?? 0,
+    delivered: row.delivered ?? 0,
+    opened: row.opened ?? 0,
+    clicked: row.clicked ?? 0,
+    replied: row.replied ?? 0,
+    bounced: row.bounced ?? 0,
+  }))
+}

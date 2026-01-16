@@ -2,6 +2,25 @@ import { Queue } from 'bullmq'
 import { ExampleEvent, ExampleEventType, QueueName } from '@/types/queues'
 import { config } from '@/config'
 
+// Re-export reputation queue functions
+export {
+  reputationQueue,
+  addIpBlacklistCheck,
+  addDomainDnsCheck,
+  addWarmupStatsSync,
+  scheduleRecurringBlacklistCheck,
+  scheduleRecurringScoreCalculation,
+  removeScheduledReputationJobs,
+} from './reputation.queue'
+
+// Re-export IMAP sync queue functions
+export {
+  imapSyncQueue,
+  addInboxSync,
+  scheduleRecurringImapSync,
+  removeScheduledImapSyncJobs,
+} from './imap.queue'
+
 export const exampleQueue = new Queue<ExampleEvent>(QueueName.EXAMPLE, {
   connection: {
     url: config.redis.url,

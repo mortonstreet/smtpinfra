@@ -1,0 +1,256 @@
+import { z } from 'zod'
+
+// SMTP Config schema
+export const SmtpConfigSchema = z.object({
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().min(1),
+  password: z.string().min(1),
+  secure: z.boolean().default(true),
+  tls: z.boolean().default(true),
+})
+
+// IMAP Config schema
+export const ImapConfigSchema = z.object({
+  host: z.string().min(1),
+  port: z.number().int().min(1).max(65535),
+  username: z.string().min(1),
+  password: z.string().min(1),
+  secure: z.boolean().default(true),
+  tls: z.boolean().default(true),
+})
+
+// Server schemas
+export const GetServersRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+export const GetServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+})
+
+export const CreateServerRequestSchema = z.object({
+  organizationId: z.string(),
+  name: z.string().min(1).max(100),
+  hostname: z.string().min(1),
+  ipAddress: z.string().regex(/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/, 'Invalid IP address'),
+  provider: z.string().optional(),
+  smtpConfig: SmtpConfigSchema,
+  imapConfig: ImapConfigSchema.optional(),
+})
+
+export const UpdateServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  name: z.string().min(1).max(100).optional(),
+  hostname: z.string().min(1).optional(),
+  ipAddress: z.string().regex(/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/, 'Invalid IP address').optional(),
+  provider: z.string().optional(),
+  smtpConfig: SmtpConfigSchema.optional(),
+  imapConfig: ImapConfigSchema.optional(),
+})
+
+export const DeleteServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+})
+
+export const TestServerConnectionRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+})
+
+// Domain schemas
+export const GetDomainsRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string().optional(),
+})
+
+export const GetDomainRequestSchema = z.object({
+  organizationId: z.string(),
+  domainId: z.string(),
+})
+
+export const DnsRecordsSchema = z.object({
+  spf: z.string().optional(),
+  dkim: z.object({
+    selector: z.string(),
+    publicKey: z.string(),
+  }).optional(),
+  dmarc: z.string().optional(),
+  mx: z.array(z.object({
+    priority: z.number(),
+    host: z.string(),
+  })).optional(),
+})
+
+export const CreateDomainRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  name: z.string().min(1).max(253),
+  dnsRecords: DnsRecordsSchema.optional(),
+})
+
+export const UpdateDomainRequestSchema = z.object({
+  organizationId: z.string(),
+  domainId: z.string(),
+  dnsRecords: DnsRecordsSchema.optional(),
+})
+
+export const DeleteDomainRequestSchema = z.object({
+  organizationId: z.string(),
+  domainId: z.string(),
+})
+
+export const VerifyDomainDnsRequestSchema = z.object({
+  organizationId: z.string(),
+  domainId: z.string(),
+})
+
+// Inbox schemas
+export const GetInboxesRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string().optional(),
+  domainId: z.string().optional(),
+})
+
+export const GetInboxRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+})
+
+export const SmtpCredentialsSchema = z.object({
+  username: z.string().min(1),
+  password: z.string().min(1),
+})
+
+export const SendingLimitsSchema = z.object({
+  dailyLimit: z.number().int().min(1).default(100),
+  hourlyLimit: z.number().int().min(1).default(20),
+  minDelay: z.number().int().min(0).default(60),
+  maxDelay: z.number().int().min(0).default(180),
+})
+
+export const WarmupConfigSchema = z.object({
+  enabled: z.boolean().default(false),
+  dailyTarget: z.number().int().min(1).default(50),
+  totalWarmupPerDay: z.number().int().min(1).default(40),
+  dailyRampUp: z.number().int().min(1).default(3),
+  replyRatePercent: z.number().int().min(0).max(100).default(30),
+  currentDay: z.number().int().min(0).default(0),
+  startDate: z.string().optional(),
+})
+
+export const CreateInboxRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  domainId: z.string(),
+  email: z.string().email(),
+  displayName: z.string().min(1).max(100),
+  smtpCredentials: SmtpCredentialsSchema,
+  imapCredentials: SmtpCredentialsSchema.optional(),
+  sendingLimits: SendingLimitsSchema.optional(),
+  warmupConfig: WarmupConfigSchema.optional(),
+})
+
+export const UpdateInboxRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+  displayName: z.string().min(1).max(100).optional(),
+  smtpCredentials: SmtpCredentialsSchema.optional(),
+  imapCredentials: SmtpCredentialsSchema.optional(),
+  status: z.enum(['active', 'paused', 'disabled']).optional(),
+  sendingLimits: SendingLimitsSchema.optional(),
+  warmupConfig: WarmupConfigSchema.optional(),
+})
+
+export const DeleteInboxRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+})
+
+// Warmup management schemas
+export const ConfigureWarmupRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+  enabled: z.boolean().optional(),
+  dailyTarget: z.number().int().min(1).max(500).optional(),
+  totalWarmupPerDay: z.number().int().min(1).max(100).optional(),
+  dailyRampUp: z.number().int().min(1).max(20).optional(),
+  replyRatePercent: z.number().int().min(0).max(100).optional(),
+})
+
+export const ToggleWarmupRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+  enabled: z.boolean(),
+})
+
+export const GetInboxWarmupStatsRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+  days: z.number().int().min(1).max(30).default(7),
+})
+
+export const GetDailyStatsRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+})
+
+export const GetInboxIssuesRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+})
+
+export const TestInboxConnectionRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+})
+
+export const BulkInboxOperationRequestSchema = z.object({
+  organizationId: z.string(),
+  action: z.enum(['enable_warmup', 'disable_warmup', 'delete', 'pause', 'resume']),
+  inboxIds: z.array(z.string()).min(1).max(100),
+})
+
+// Mailboxes aggregated view
+export const GetMailboxesRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+export const GetMailboxesStatsRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+// Type exports
+export type SmtpConfig = z.infer<typeof SmtpConfigSchema>
+export type ImapConfig = z.infer<typeof ImapConfigSchema>
+export type GetServersRequest = z.infer<typeof GetServersRequestSchema>
+export type GetServerRequest = z.infer<typeof GetServerRequestSchema>
+export type CreateServerRequest = z.infer<typeof CreateServerRequestSchema>
+export type UpdateServerRequest = z.infer<typeof UpdateServerRequestSchema>
+export type DeleteServerRequest = z.infer<typeof DeleteServerRequestSchema>
+export type TestServerConnectionRequest = z.infer<typeof TestServerConnectionRequestSchema>
+export type GetDomainsRequest = z.infer<typeof GetDomainsRequestSchema>
+export type GetDomainRequest = z.infer<typeof GetDomainRequestSchema>
+export type CreateDomainRequest = z.infer<typeof CreateDomainRequestSchema>
+export type UpdateDomainRequest = z.infer<typeof UpdateDomainRequestSchema>
+export type DeleteDomainRequest = z.infer<typeof DeleteDomainRequestSchema>
+export type VerifyDomainDnsRequest = z.infer<typeof VerifyDomainDnsRequestSchema>
+export type GetInboxesRequest = z.infer<typeof GetInboxesRequestSchema>
+export type GetInboxRequest = z.infer<typeof GetInboxRequestSchema>
+export type CreateInboxRequest = z.infer<typeof CreateInboxRequestSchema>
+export type UpdateInboxRequest = z.infer<typeof UpdateInboxRequestSchema>
+export type DeleteInboxRequest = z.infer<typeof DeleteInboxRequestSchema>
+export type SendingLimits = z.infer<typeof SendingLimitsSchema>
+export type WarmupConfig = z.infer<typeof WarmupConfigSchema>
+export type ConfigureWarmupRequest = z.infer<typeof ConfigureWarmupRequestSchema>
+export type ToggleWarmupRequest = z.infer<typeof ToggleWarmupRequestSchema>
+export type GetInboxWarmupStatsRequest = z.infer<typeof GetInboxWarmupStatsRequestSchema>
+export type GetDailyStatsRequest = z.infer<typeof GetDailyStatsRequestSchema>
+export type GetInboxIssuesRequest = z.infer<typeof GetInboxIssuesRequestSchema>
+export type TestInboxConnectionRequest = z.infer<typeof TestInboxConnectionRequestSchema>
+export type BulkInboxOperationRequest = z.infer<typeof BulkInboxOperationRequestSchema>
+export type GetMailboxesRequest = z.infer<typeof GetMailboxesRequestSchema>
+export type GetMailboxesStatsRequest = z.infer<typeof GetMailboxesStatsRequestSchema>

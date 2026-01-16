@@ -1,0 +1,420 @@
+import { db } from '@/lib/db'
+import { withIdAndTimestamps, withTimestamps } from './utils'
+import { DBInbox, InsertDBInbox, UpdateDBInbox } from '@shared/db/src/types'
+
+export const findAll = async (organizationId: string): Promise<DBInbox[]> => {
+  return await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .orderBy('createdAt', 'desc')
+    .execute()
+}
+
+export const findByServerId = async (
+  organizationId: string,
+  serverId: string,
+): Promise<DBInbox[]> => {
+  return await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('serverId', '=', serverId)
+    .selectAll()
+    .orderBy('createdAt', 'desc')
+    .execute()
+}
+
+export const findByDomainId = async (
+  organizationId: string,
+  domainId: string,
+): Promise<DBInbox[]> => {
+  return await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('domainId', '=', domainId)
+    .selectAll()
+    .orderBy('createdAt', 'desc')
+    .execute()
+}
+
+export const findById = async (
+  organizationId: string,
+  id: string,
+): Promise<DBInbox | undefined> => {
+  return await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const findByEmail = async (
+  organizationId: string,
+  email: string,
+): Promise<DBInbox | undefined> => {
+  return await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('email', '=', email.toLowerCase())
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const create = async (
+  data: Omit<InsertDBInbox, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<DBInbox> => {
+  const inbox = await db
+    .insertInto('inbox')
+    .values(
+      withIdAndTimestamps({ ...data, email: data.email.toLowerCase() }, true),
+    )
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return inbox
+}
+
+export const update = async (
+  organizationId: string,
+  id: string,
+  data: Omit<UpdateDBInbox, 'id' | 'organizationId' | 'createdAt'>,
+): Promise<DBInbox | undefined> => {
+  return await db
+    .updateTable('inbox')
+    .set(withTimestamps(data))
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const remove = async (
+  organizationId: string,
+  id: string,
+): Promise<boolean> => {
+  const result = await db
+    .deleteFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  return result.numDeletedRows > 0n
+}
+
+export const updateStatus = async (
+  organizationId: string,
+  id: string,
+  status: string,
+): Promise<DBInbox | undefined> => {
+  return await db
+    .updateTable('inbox')
+    .set({
+      status,
+      updatedAt: new Date(),
+    })
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const updateStats = async (
+  organizationId: string,
+  id: string,
+  stats: Record<string, unknown>,
+): Promise<DBInbox | undefined> => {
+  return await db
+    .updateTable('inbox')
+    .set({
+      stats: JSON.stringify(stats),
+      updatedAt: new Date(),
+    })
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const getInboxesWithDomainInfo = async (
+  organizationId: string,
+  serverId?: string,
+  domainId?: string,
+) => {
+  let query = db
+    .selectFrom('inbox')
+    .innerJoin('domain', 'inbox.domainId', 'domain.id')
+    .innerJoin('server', 'inbox.serverId', 'server.id')
+    .where('inbox.organizationId', '=', organizationId)
+
+  if (serverId) {
+    query = query.where('inbox.serverId', '=', serverId)
+  }
+
+  if (domainId) {
+    query = query.where('inbox.domainId', '=', domainId)
+  }
+
+  return await query
+    .select([
+      'inbox.id',
+      'inbox.organizationId',
+      'inbox.serverId',
+      'inbox.domainId',
+      'inbox.email',
+      'inbox.displayName',
+      'inbox.status',
+      'inbox.warmupConfig',
+      'inbox.sendingLimits',
+      'inbox.stats',
+      'inbox.createdAt',
+      'inbox.updatedAt',
+      'domain.name as domainName',
+      'server.name as serverName',
+    ])
+    .orderBy('inbox.createdAt', 'desc')
+    .execute()
+}
+
+// Warmup stats - get last N days of daily stats
+export const getWarmupStats = async (
+  organizationId: string,
+  inboxId: string,
+  days: number = 7,
+) => {
+  const startDate = new Date()
+  startDate.setDate(startDate.getDate() - days)
+
+  const stats = await db
+    .selectFrom('inbox_daily_stats')
+    .where('inboxId', '=', inboxId)
+    .where('date', '>=', startDate)
+    .select(['date', 'sentCount', 'warmupSent', 'campaignSent', 'failedCount'])
+    .orderBy('date', 'asc')
+    .execute()
+
+  return stats.map((s) => ({
+    date: s.date.toISOString(),
+    sentCount: s.sentCount,
+    warmupSent: s.warmupSent,
+    campaignSent: s.campaignSent,
+    failedCount: s.failedCount,
+    openRate: 0, // TODO: Calculate from email events
+    replyRate: 0, // TODO: Calculate from email events
+  }))
+}
+
+// Daily stats for today
+export const getDailyStats = async (
+  organizationId: string,
+  inboxId: string,
+) => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  // Get inbox with sending limits
+  const inbox = await findById(organizationId, inboxId)
+  if (!inbox) {
+    return {
+      sentToday: 0,
+      dailyLimit: 100,
+      warmupSentToday: 0,
+      campaignSentToday: 0,
+    }
+  }
+
+  const sendingLimits = inbox.sendingLimits as { dailyLimit?: number } | null
+  const dailyLimit = sendingLimits?.dailyLimit ?? 100
+
+  // Get today's stats
+  const todayStats = await db
+    .selectFrom('inbox_daily_stats')
+    .where('inboxId', '=', inboxId)
+    .where('date', '>=', today)
+    .select(['sentCount', 'warmupSent', 'campaignSent'])
+    .executeTakeFirst()
+
+  return {
+    sentToday: todayStats?.sentCount ?? 0,
+    dailyLimit,
+    warmupSentToday: todayStats?.warmupSent ?? 0,
+    campaignSentToday: todayStats?.campaignSent ?? 0,
+  }
+}
+
+// Get active issues for an inbox
+export const getIssues = async (organizationId: string, inboxId: string) => {
+  return await db
+    .selectFrom('inbox_issue')
+    .where('organizationId', '=', organizationId)
+    .where('inboxId', '=', inboxId)
+    .where('resolvedAt', 'is', null)
+    .selectAll()
+    .orderBy('createdAt', 'desc')
+    .execute()
+}
+
+// Get mailboxes with computed stats for the aggregated view
+export const getMailboxesWithStats = async (organizationId: string) => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const inboxes = await db
+    .selectFrom('inbox')
+    .innerJoin('server', 'inbox.serverId', 'server.id')
+    .leftJoin('inbox_daily_stats', (join) =>
+      join
+        .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
+        .on('inbox_daily_stats.date', '>=', today),
+    )
+    .leftJoin('inbox_issue', (join) =>
+      join
+        .onRef('inbox_issue.inboxId', '=', 'inbox.id')
+        .on('inbox_issue.resolvedAt', 'is', null),
+    )
+    .where('inbox.organizationId', '=', organizationId)
+    .select([
+      'inbox.id',
+      'inbox.organizationId',
+      'inbox.serverId',
+      'inbox.domainId',
+      'inbox.email',
+      'inbox.displayName',
+      'inbox.status',
+      'inbox.warmupConfig',
+      'inbox.sendingLimits',
+      'inbox.createdAt',
+      'inbox.updatedAt',
+      'server.name as serverName',
+    ])
+    .select((eb) => [
+      eb.fn
+        .coalesce(eb.ref('inbox_daily_stats.sentCount'), eb.lit(0))
+        .as('dailySent'),
+      eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
+      eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
+    ])
+    .groupBy([
+      'inbox.id',
+      'inbox.organizationId',
+      'inbox.serverId',
+      'inbox.domainId',
+      'inbox.email',
+      'inbox.displayName',
+      'inbox.status',
+      'inbox.warmupConfig',
+      'inbox.sendingLimits',
+      'inbox.createdAt',
+      'inbox.updatedAt',
+      'server.name',
+      'inbox_daily_stats.sentCount',
+    ])
+    .orderBy('inbox.createdAt', 'desc')
+    .execute()
+
+  return inboxes.map((inbox) => {
+    const warmupConfig = inbox.warmupConfig as {
+      enabled?: boolean
+      dailyTarget?: number
+      currentDay?: number
+      startDate?: string
+    } | null
+    const sendingLimits = inbox.sendingLimits as { dailyLimit?: number } | null
+
+    // Calculate warmup reputation based on warmup days elapsed
+    let warmupReputation = 0
+    if (warmupConfig?.enabled && warmupConfig.startDate) {
+      const daysElapsed = Math.floor(
+        (Date.now() - new Date(warmupConfig.startDate).getTime()) /
+          (1000 * 60 * 60 * 24),
+      )
+      // Assume full reputation after 30 days
+      warmupReputation = Math.min(Math.round((daysElapsed / 30) * 100), 100)
+    }
+
+    return {
+      id: inbox.id,
+      organizationId: inbox.organizationId,
+      serverId: inbox.serverId,
+      domainId: inbox.domainId,
+      email: inbox.email,
+      displayName: inbox.displayName,
+      status: inbox.status,
+      warmupConfig: warmupConfig,
+      createdAt: inbox.createdAt,
+      updatedAt: inbox.updatedAt,
+      serverName: inbox.serverName,
+      dailySent: Number(inbox.dailySent) || 0,
+      dailyLimit: sendingLimits?.dailyLimit ?? 100,
+      warmupEnabled: warmupConfig?.enabled ?? false,
+      warmupReputation,
+      hasIssue: !!inbox.highestIssueSeverity,
+      issueSeverity: inbox.highestIssueSeverity as
+        | 'info'
+        | 'warning'
+        | 'error'
+        | 'critical'
+        | undefined,
+      issueMessage: inbox.issueMessage as string | undefined,
+    }
+  })
+}
+
+// Get overview stats for mailboxes page header
+export const getMailboxesOverviewStats = async (organizationId: string) => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  // Get all inboxes with their configs
+  const inboxes = await findAll(organizationId)
+
+  let warmupEnabled = 0
+  let totalWarmupDays = 0
+  let warmupCount = 0
+
+  inboxes.forEach((inbox) => {
+    const config = inbox.warmupConfig as {
+      enabled?: boolean
+      startDate?: string
+    } | null
+    if (config?.enabled) {
+      warmupEnabled++
+      if (config.startDate) {
+        const daysElapsed = Math.floor(
+          (Date.now() - new Date(config.startDate).getTime()) /
+            (1000 * 60 * 60 * 24),
+        )
+        totalWarmupDays += Math.min(daysElapsed, 30)
+        warmupCount++
+      }
+    }
+  })
+
+  // Count inboxes with active issues
+  const issueCount = await db
+    .selectFrom('inbox_issue')
+    .where('organizationId', '=', organizationId)
+    .where('resolvedAt', 'is', null)
+    .select((eb) => eb.fn.countAll().as('count'))
+    .executeTakeFirst()
+
+  // Get total sent today
+  const todayStats = await db
+    .selectFrom('inbox_daily_stats')
+    .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
+    .where('inbox.organizationId', '=', organizationId)
+    .where('inbox_daily_stats.date', '>=', today)
+    .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
+    .executeTakeFirst()
+
+  // Calculate average warmup reputation
+  const avgWarmupReputation =
+    warmupCount > 0 ? (totalWarmupDays / warmupCount / 30) * 100 : 0
+
+  return {
+    totalMailboxes: inboxes.length,
+    activeMailboxes: inboxes.filter((i) => i.status === 'active').length,
+    warmupEnabled,
+    withIssues: Number(issueCount?.count ?? 0),
+    totalSentToday: Number(todayStats?.totalSent ?? 0),
+    avgWarmupReputation: Math.round(avgWarmupReputation),
+  }
+}

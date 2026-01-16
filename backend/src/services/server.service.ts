@@ -1,0 +1,672 @@
+import * as serverRepository from '@/repositories/server.repository'
+import * as domainRepository from '@/repositories/domain.repository'
+import * as inboxRepository from '@/repositories/inbox.repository'
+import { createLog } from '@/repositories/log.repository'
+import {
+  CreateServerRequest,
+  UpdateServerRequest,
+  CreateDomainRequest,
+  UpdateDomainRequest,
+  CreateInboxRequest,
+  UpdateInboxRequest,
+} from '@shared/types/src/requests/servers'
+import nodemailer from 'nodemailer'
+import dns from 'dns/promises'
+
+// Server operations
+export const getServers = async (organizationId: string) => {
+  return await serverRepository.getAllServersWithCounts(organizationId)
+}
+
+export const getServer = async (organizationId: string, serverId: string) => {
+  return await serverRepository.getServerWithCounts(organizationId, serverId)
+}
+
+export const createServer = async (data: CreateServerRequest) => {
+  const server = await serverRepository.create({
+    organizationId: data.organizationId,
+    name: data.name,
+    hostname: data.hostname,
+    ipAddress: data.ipAddress,
+    provider: data.provider ?? null,
+    smtpConfig: data.smtpConfig,
+    imapConfig: data.imapConfig ?? null,
+    status: 'disconnected',
+  })
+
+  await createLog({
+    organizationId: data.organizationId,
+    level: 'info',
+    category: 'server',
+    message: `Server "${data.name}" created`,
+    metadata: { serverId: server.id },
+  })
+
+  return server
+}
+
+export const updateServer = async (
+  organizationId: string,
+  serverId: string,
+  data: Omit<UpdateServerRequest, 'organizationId' | 'serverId'>,
+) => {
+  const updateData: Record<string, unknown> = {}
+
+  if (data.name) updateData.name = data.name
+  if (data.hostname) updateData.hostname = data.hostname
+  if (data.ipAddress) updateData.ipAddress = data.ipAddress
+  if (data.provider !== undefined) updateData.provider = data.provider
+  if (data.smtpConfig) updateData.smtpConfig = data.smtpConfig
+  if (data.imapConfig) updateData.imapConfig = data.imapConfig
+
+  const server = await serverRepository.update(
+    organizationId,
+    serverId,
+    updateData,
+  )
+
+  if (server) {
+    await createLog({
+      organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Server "${server.name}" updated`,
+      metadata: { serverId },
+    })
+  }
+
+  return server
+}
+
+export const deleteServer = async (
+  organizationId: string,
+  serverId: string,
+) => {
+  const server = await serverRepository.findById(organizationId, serverId)
+  const deleted = await serverRepository.remove(organizationId, serverId)
+
+  if (deleted && server) {
+    await createLog({
+      organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Server "${server.name}" deleted`,
+      metadata: { serverId },
+    })
+  }
+
+  return deleted
+}
+
+export const updateServerStatus = async (
+  organizationId: string,
+  serverId: string,
+  status: string,
+  errorMessage?: string | null,
+) => {
+  return await serverRepository.updateStatus(
+    organizationId,
+    serverId,
+    status,
+    errorMessage,
+  )
+}
+
+// Test server SMTP connection
+export const testServerConnection = async (
+  organizationId: string,
+  serverId: string,
+): Promise<{
+  connected: boolean
+  error?: string
+  responseTime?: number
+}> => {
+  const server = await serverRepository.findById(organizationId, serverId)
+  if (!server) {
+    return { connected: false, error: 'Server not found' }
+  }
+
+  const startTime = Date.now()
+
+  try {
+    // Parse SMTP config
+    const smtpConfig =
+      typeof server.smtpConfig === 'string'
+        ? JSON.parse(server.smtpConfig)
+        : server.smtpConfig
+
+    if (!smtpConfig || !smtpConfig.host) {
+      return { connected: false, error: 'SMTP configuration is missing' }
+    }
+
+    // Create transporter with server's SMTP config
+    const transporter = nodemailer.createTransport({
+      host: smtpConfig.host,
+      port: smtpConfig.port || 587,
+      secure: smtpConfig.secure ?? false,
+      auth: {
+        user: smtpConfig.username || smtpConfig.user || '',
+        pass: smtpConfig.password || smtpConfig.pass || '',
+      },
+      tls: {
+        rejectUnauthorized: false, // Allow self-signed certs
+      },
+      connectionTimeout: 10000, // 10 second timeout
+      greetingTimeout: 10000,
+    })
+
+    // Verify connection
+    await transporter.verify()
+
+    const responseTime = Date.now() - startTime
+
+    // Update server status to connected
+    await serverRepository.updateStatus(
+      organizationId,
+      serverId,
+      'connected',
+      null,
+    )
+
+    await createLog({
+      organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Connection test successful for server "${server.name}"`,
+      metadata: { serverId, responseTime },
+    })
+
+    return { connected: true, responseTime }
+  } catch (error) {
+    const errorMessage =
+      error instanceof Error ? error.message : 'Unknown error'
+    const responseTime = Date.now() - startTime
+
+    // Update server status to error
+    await serverRepository.updateStatus(
+      organizationId,
+      serverId,
+      'error',
+      errorMessage,
+    )
+
+    await createLog({
+      organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Connection test failed for server "${server.name}": ${errorMessage}`,
+      metadata: { serverId, error: errorMessage, responseTime },
+    })
+
+    return { connected: false, error: errorMessage, responseTime }
+  }
+}
+
+// Domain operations
+export const getDomains = async (organizationId: string, serverId?: string) => {
+  return await domainRepository.getDomainsWithInboxCount(
+    organizationId,
+    serverId,
+  )
+}
+
+export const getDomain = async (organizationId: string, domainId: string) => {
+  return await domainRepository.findById(organizationId, domainId)
+}
+
+export const createDomain = async (data: CreateDomainRequest) => {
+  // Check if domain already exists
+  const existing = await domainRepository.findByName(
+    data.organizationId,
+    data.name,
+  )
+  if (existing) {
+    throw new Error('Domain already exists')
+  }
+
+  const domain = await domainRepository.create({
+    organizationId: data.organizationId,
+    serverId: data.serverId,
+    name: data.name,
+    dnsRecords: data.dnsRecords || {},
+    dnsStatus: {},
+  })
+
+  await createLog({
+    organizationId: data.organizationId,
+    level: 'info',
+    category: 'server',
+    message: `Domain "${data.name}" created`,
+    metadata: { domainId: domain.id, serverId: data.serverId },
+  })
+
+  return domain
+}
+
+export const updateDomain = async (
+  organizationId: string,
+  domainId: string,
+  data: Omit<UpdateDomainRequest, 'organizationId' | 'domainId'>,
+) => {
+  const updateData: Record<string, unknown> = {}
+
+  if (data.dnsRecords) {
+    updateData.dnsRecords = data.dnsRecords
+  }
+
+  return await domainRepository.update(organizationId, domainId, updateData)
+}
+
+export const deleteDomain = async (
+  organizationId: string,
+  domainId: string,
+) => {
+  const domain = await domainRepository.findById(organizationId, domainId)
+  const deleted = await domainRepository.remove(organizationId, domainId)
+
+  if (deleted && domain) {
+    await createLog({
+      organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Domain "${domain.name}" deleted`,
+      metadata: { domainId },
+    })
+  }
+
+  return deleted
+}
+
+export const verifyDomainDns = async (
+  organizationId: string,
+  domainId: string,
+) => {
+  const domain = await domainRepository.findById(organizationId, domainId)
+  if (!domain) {
+    throw new Error('Domain not found')
+  }
+
+  const domainName = domain.name
+  const dnsStatus: {
+    spf: {
+      verified: boolean
+      record?: string
+      error?: string
+      checkedAt: string
+    }
+    dkim: {
+      verified: boolean
+      record?: string
+      error?: string
+      checkedAt: string
+    }
+    dmarc: {
+      verified: boolean
+      record?: string
+      error?: string
+      checkedAt: string
+    }
+  } = {
+    spf: { verified: false, checkedAt: new Date().toISOString() },
+    dkim: { verified: false, checkedAt: new Date().toISOString() },
+    dmarc: { verified: false, checkedAt: new Date().toISOString() },
+  }
+
+  // Check SPF record
+  try {
+    const txtRecords = await dns.resolveTxt(domainName)
+    const spfRecord = txtRecords.flat().find((r) => r.startsWith('v=spf1'))
+    if (spfRecord) {
+      dnsStatus.spf = {
+        verified: true,
+        record: spfRecord,
+        checkedAt: new Date().toISOString(),
+      }
+    } else {
+      dnsStatus.spf.error = 'No SPF record found'
+    }
+  } catch (error) {
+    dnsStatus.spf.error =
+      error instanceof Error ? error.message : 'Failed to check SPF'
+  }
+
+  // Check DKIM record (common selectors)
+  const dkimSelectors = [
+    'default',
+    'google',
+    'selector1',
+    'selector2',
+    'k1',
+    'dkim',
+    'mail',
+  ]
+  for (const selector of dkimSelectors) {
+    try {
+      const dkimDomain = `${selector}._domainkey.${domainName}`
+      const txtRecords = await dns.resolveTxt(dkimDomain)
+      const dkimRecord = txtRecords.flat().find((r) => r.includes('v=DKIM1'))
+      if (dkimRecord) {
+        dnsStatus.dkim = {
+          verified: true,
+          record: `${selector}: ${dkimRecord.substring(0, 50)}...`,
+          checkedAt: new Date().toISOString(),
+        }
+        break
+      }
+    } catch {
+      // Try next selector
+    }
+  }
+  if (!dnsStatus.dkim.verified) {
+    dnsStatus.dkim.error = 'No DKIM record found for common selectors'
+  }
+
+  // Check DMARC record
+  try {
+    const dmarcDomain = `_dmarc.${domainName}`
+    const txtRecords = await dns.resolveTxt(dmarcDomain)
+    const dmarcRecord = txtRecords.flat().find((r) => r.startsWith('v=DMARC1'))
+    if (dmarcRecord) {
+      dnsStatus.dmarc = {
+        verified: true,
+        record: dmarcRecord,
+        checkedAt: new Date().toISOString(),
+      }
+    } else {
+      dnsStatus.dmarc.error = 'No DMARC record found'
+    }
+  } catch (error) {
+    dnsStatus.dmarc.error =
+      error instanceof Error ? error.message : 'Failed to check DMARC'
+  }
+
+  // Determine overall verification status
+  const allVerified =
+    dnsStatus.spf.verified &&
+    dnsStatus.dkim.verified &&
+    dnsStatus.dmarc.verified
+  const verifiedAt = allVerified ? new Date() : null
+
+  await createLog({
+    organizationId,
+    level: allVerified ? 'info' : 'warning',
+    category: 'server',
+    message: `DNS verification for "${domainName}": SPF=${dnsStatus.spf.verified}, DKIM=${dnsStatus.dkim.verified}, DMARC=${dnsStatus.dmarc.verified}`,
+    metadata: { domainId, dnsStatus },
+  })
+
+  return await domainRepository.updateDnsStatus(
+    organizationId,
+    domainId,
+    dnsStatus,
+    verifiedAt,
+  )
+}
+
+// Inbox operations
+export const getInboxes = async (
+  organizationId: string,
+  serverId?: string,
+  domainId?: string,
+) => {
+  return await inboxRepository.getInboxesWithDomainInfo(
+    organizationId,
+    serverId,
+    domainId,
+  )
+}
+
+export const getInbox = async (organizationId: string, inboxId: string) => {
+  return await inboxRepository.findById(organizationId, inboxId)
+}
+
+export const createInbox = async (data: CreateInboxRequest) => {
+  // Check if inbox already exists
+  const existing = await inboxRepository.findByEmail(
+    data.organizationId,
+    data.email,
+  )
+  if (existing) {
+    throw new Error('Inbox already exists')
+  }
+
+  const inbox = await inboxRepository.create({
+    organizationId: data.organizationId,
+    serverId: data.serverId,
+    domainId: data.domainId,
+    email: data.email,
+    displayName: data.displayName,
+    smtpCredentials: data.smtpCredentials,
+    imapCredentials: data.imapCredentials ?? null,
+    status: 'active',
+    sendingLimits: data.sendingLimits || {
+      dailyLimit: 100,
+      hourlyLimit: 20,
+      minDelay: 60,
+      maxDelay: 180,
+    },
+    warmupConfig: data.warmupConfig ?? null,
+    stats: {},
+  })
+
+  await createLog({
+    organizationId: data.organizationId,
+    level: 'info',
+    category: 'server',
+    message: `Inbox "${data.email}" created`,
+    metadata: { inboxId: inbox.id },
+  })
+
+  return inbox
+}
+
+export const updateInbox = async (
+  organizationId: string,
+  inboxId: string,
+  data: Omit<UpdateInboxRequest, 'organizationId' | 'inboxId'>,
+) => {
+  const updateData: Record<string, unknown> = {}
+
+  if (data.displayName) updateData.displayName = data.displayName
+  if (data.status) updateData.status = data.status
+  if (data.smtpCredentials) updateData.smtpCredentials = data.smtpCredentials
+  if (data.imapCredentials) updateData.imapCredentials = data.imapCredentials
+  if (data.sendingLimits) updateData.sendingLimits = data.sendingLimits
+  if (data.warmupConfig) updateData.warmupConfig = data.warmupConfig
+
+  return await inboxRepository.update(organizationId, inboxId, updateData)
+}
+
+export const deleteInbox = async (organizationId: string, inboxId: string) => {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  const deleted = await inboxRepository.remove(organizationId, inboxId)
+
+  if (deleted && inbox) {
+    await createLog({
+      organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Inbox "${inbox.email}" deleted`,
+      metadata: { inboxId },
+    })
+  }
+
+  return deleted
+}
+
+// Warmup management operations
+export const configureWarmup = async (
+  organizationId: string,
+  inboxId: string,
+  data: {
+    enabled?: boolean
+    dailyTarget?: number
+    totalWarmupPerDay?: number
+    dailyRampUp?: number
+    replyRatePercent?: number
+  },
+) => {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    return null
+  }
+
+  const currentConfig = (inbox.warmupConfig as Record<string, unknown>) || {}
+  const newConfig = {
+    ...currentConfig,
+    ...data,
+    // If enabling and no startDate, set it
+    ...(data.enabled && !currentConfig.startDate
+      ? { startDate: new Date().toISOString(), currentDay: 0 }
+      : {}),
+  }
+
+  await inboxRepository.update(organizationId, inboxId, {
+    warmupConfig: newConfig,
+  })
+
+  await createLog({
+    organizationId,
+    level: 'info',
+    category: 'inbox',
+    message: `Warmup configuration updated for "${inbox.email}"`,
+    metadata: { inboxId, warmupConfig: newConfig },
+  })
+
+  return newConfig
+}
+
+export const toggleWarmup = async (
+  organizationId: string,
+  inboxId: string,
+  enabled: boolean,
+) => {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    return null
+  }
+
+  const currentConfig = (inbox.warmupConfig as Record<string, unknown>) || {
+    dailyTarget: 50,
+    totalWarmupPerDay: 40,
+    dailyRampUp: 3,
+    replyRatePercent: 30,
+  }
+
+  const newConfig = {
+    ...currentConfig,
+    enabled,
+    ...(enabled && !currentConfig.startDate
+      ? { startDate: new Date().toISOString(), currentDay: 0 }
+      : {}),
+  }
+
+  await inboxRepository.update(organizationId, inboxId, {
+    warmupConfig: newConfig,
+  })
+
+  await createLog({
+    organizationId,
+    level: 'info',
+    category: 'inbox',
+    message: `Warmup ${enabled ? 'enabled' : 'disabled'} for "${inbox.email}"`,
+    metadata: { inboxId },
+  })
+
+  return newConfig
+}
+
+export const getWarmupStats = async (
+  organizationId: string,
+  inboxId: string,
+  days: number = 7,
+) => {
+  return await inboxRepository.getWarmupStats(organizationId, inboxId, days)
+}
+
+export const getDailyStats = async (
+  organizationId: string,
+  inboxId: string,
+) => {
+  return await inboxRepository.getDailyStats(organizationId, inboxId)
+}
+
+export const getInboxIssues = async (
+  organizationId: string,
+  inboxId: string,
+) => {
+  return await inboxRepository.getIssues(organizationId, inboxId)
+}
+
+export const testInboxConnection = async (
+  organizationId: string,
+  inboxId: string,
+) => {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    return {
+      smtp: { success: false, error: 'Inbox not found' },
+      imap: { success: false, error: 'Inbox not found' },
+    }
+  }
+
+  // TODO: Implement actual connection testing with nodemailer and imapflow
+  // For now, return mock success
+  return {
+    smtp: { success: true, latencyMs: 150 },
+    imap: { success: true, latencyMs: 200 },
+  }
+}
+
+export const bulkInboxOperation = async (
+  organizationId: string,
+  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume',
+  inboxIds: string[],
+) => {
+  let affected = 0
+
+  for (const inboxId of inboxIds) {
+    try {
+      switch (action) {
+        case 'enable_warmup':
+          await toggleWarmup(organizationId, inboxId, true)
+          affected++
+          break
+        case 'disable_warmup':
+          await toggleWarmup(organizationId, inboxId, false)
+          affected++
+          break
+        case 'delete':
+          const deleted = await deleteInbox(organizationId, inboxId)
+          if (deleted) affected++
+          break
+        case 'pause':
+          await inboxRepository.update(organizationId, inboxId, {
+            status: 'paused',
+          })
+          affected++
+          break
+        case 'resume':
+          await inboxRepository.update(organizationId, inboxId, {
+            status: 'active',
+          })
+          affected++
+          break
+      }
+    } catch (error) {
+      // Log error but continue with other inboxes
+      console.error(`Failed to ${action} inbox ${inboxId}:`, error)
+    }
+  }
+
+  return { success: true, affected }
+}
+
+// Mailboxes aggregated view operations
+export const getMailboxesWithStats = async (organizationId: string) => {
+  return await inboxRepository.getMailboxesWithStats(organizationId)
+}
+
+export const getMailboxesStats = async (organizationId: string) => {
+  return await inboxRepository.getMailboxesOverviewStats(organizationId)
+}

@@ -1,0 +1,150 @@
+import { Queue } from 'bullmq'
+import {
+  ReputationEvent,
+  ReputationEventType,
+  QueueName,
+  CheckIpBlacklistEvent,
+  CheckDomainDnsEvent,
+  SyncWarmupStatsEvent,
+} from '@/types/queues'
+import { config } from '@/config'
+
+export const reputationQueue = new Queue<ReputationEvent>(
+  QueueName.REPUTATION,
+  {
+    connection: {
+      url: config.redis.url,
+      ...(config.redis.useTLS && {
+        tls: {
+          rejectUnauthorized: false,
+        },
+      }),
+    },
+  },
+)
+
+/**
+ * Add a single IP blacklist check to the queue
+ */
+export const addIpBlacklistCheck = async (
+  organizationId: string,
+  ipAddressId: string,
+) => {
+  const event: CheckIpBlacklistEvent = {
+    type: ReputationEventType.CHECK_IP_BLACKLIST,
+    organizationId,
+    ipAddressId,
+  }
+
+  await reputationQueue.add(event.type, event, {
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 5000,
+    },
+    removeOnComplete: 100,
+    removeOnFail: 50,
+  })
+}
+
+/**
+ * Add a domain DNS check to the queue
+ */
+export const addDomainDnsCheck = async (
+  organizationId: string,
+  domainId: string,
+) => {
+  const event: CheckDomainDnsEvent = {
+    type: ReputationEventType.CHECK_DOMAIN_DNS,
+    organizationId,
+    domainId,
+  }
+
+  await reputationQueue.add(event.type, event, {
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 5000,
+    },
+    removeOnComplete: 100,
+    removeOnFail: 50,
+  })
+}
+
+/**
+ * Add warmup stats sync to the queue
+ */
+export const addWarmupStatsSync = async (
+  organizationId: string,
+  inboxId: string,
+  provider: 'instantly' | 'smartlead',
+) => {
+  const event: SyncWarmupStatsEvent = {
+    type: ReputationEventType.SYNC_WARMUP_STATS,
+    organizationId,
+    inboxId,
+    provider,
+  }
+
+  await reputationQueue.add(event.type, event, {
+    attempts: 3,
+    backoff: {
+      type: 'exponential',
+      delay: 10000,
+    },
+    removeOnComplete: 100,
+    removeOnFail: 50,
+  })
+}
+
+/**
+ * Schedule recurring blacklist check for all IPs
+ * Runs every 6 hours
+ */
+export const scheduleRecurringBlacklistCheck = async () => {
+  await reputationQueue.add(
+    ReputationEventType.CHECK_ALL_BLACKLISTS,
+    {
+      type: ReputationEventType.CHECK_ALL_BLACKLISTS,
+    },
+    {
+      repeat: {
+        pattern: '0 */6 * * *', // Every 6 hours
+      },
+      jobId: 'recurring-blacklist-check',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/**
+ * Schedule recurring reputation score calculation
+ * Runs every hour
+ */
+export const scheduleRecurringScoreCalculation = async () => {
+  await reputationQueue.add(
+    ReputationEventType.CALCULATE_REPUTATION_SCORES,
+    {
+      type: ReputationEventType.CALCULATE_REPUTATION_SCORES,
+    },
+    {
+      repeat: {
+        pattern: '0 * * * *', // Every hour
+      },
+      jobId: 'recurring-score-calculation',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/**
+ * Remove all scheduled reputation jobs
+ */
+export const removeScheduledReputationJobs = async () => {
+  const schedulers = await reputationQueue.getJobSchedulers()
+  for (const scheduler of schedulers) {
+    await reputationQueue.removeJobScheduler(scheduler.key)
+  }
+}

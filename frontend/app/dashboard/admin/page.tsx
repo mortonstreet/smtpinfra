@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { Page } from "@/components/dashboard/Page";
-import Card from "@/components/ui/Card";
-import Button from "@/components/ui/Button";
-import Input from "@/components/ui/Input";
-import Modal from "@/components/ui/Modal";
+import Card from '@/components/ui/card';
+import Button from "@/components/ui/button";
+import Input from '@/components/ui/input';
+import Modal from '@/components/ui/modal';
 import {
   useAdminStats,
   useAdminUsers,
@@ -192,8 +192,8 @@ export default function AdminPage() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
         <div className="bg-card rounded-xl border border-border p-6">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-blue-100 flex items-center justify-center">
-              <Users className="h-5 w-5 text-blue-600" />
+            <div className="w-10 h-10 rounded-lg bg-neutral-100 flex items-center justify-center">
+              <Users className="h-5 w-5 text-neutral-700" />
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Total Users</p>

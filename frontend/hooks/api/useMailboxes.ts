@@ -1,0 +1,278 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useActiveOrganization } from '@/lib/auth-client';
+import { ENDPOINTS, QUERY_KEYS } from '@/lib/config';
+import { get, post, patch, del } from '@/lib/api';
+import type { InboxIssueSeverity } from '@shared/types/src';
+
+// Types
+export interface WarmupConfig {
+  enabled: boolean;
+  dailyTarget: number;
+  totalWarmupPerDay?: number;
+  dailyRampUp?: number;
+  replyRatePercent?: number;
+  currentDay?: number;
+  startDate?: string;
+}
+
+export interface MailboxWithStats {
+  id: string;
+  organizationId: string;
+  serverId: string;
+  domainId: string;
+  email: string;
+  displayName: string;
+  status: string;
+  warmupConfig: WarmupConfig | null;
+  createdAt: string;
+  updatedAt: string;
+  // Computed / joined fields
+  serverName?: string;
+  domainName?: string;
+  dailySent: number;
+  dailyLimit: number;
+  warmupEnabled: boolean;
+  warmupReputation: number;
+  hasIssue: boolean;
+  issueSeverity?: InboxIssueSeverity;
+  issueMessage?: string;
+}
+
+export interface WarmupStats {
+  date: string;
+  sentCount: number;
+  warmupSent: number;
+  campaignSent: number;
+  failedCount: number;
+  openRate?: number;
+  replyRate?: number;
+}
+
+export interface InboxIssue {
+  id: string;
+  inboxId: string;
+  type: string;
+  severity: InboxIssueSeverity;
+  message: string;
+  details?: Record<string, unknown>;
+  createdAt: string;
+  resolvedAt?: string;
+}
+
+export interface DailyStats {
+  sentToday: number;
+  dailyLimit: number;
+  warmupSentToday: number;
+  campaignSentToday: number;
+}
+
+interface ConfigureWarmupData {
+  enabled?: boolean;
+  dailyTarget?: number;
+  totalWarmupPerDay?: number;
+  dailyRampUp?: number;
+  replyRatePercent?: number;
+}
+
+interface BulkOperation {
+  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume';
+  inboxIds: string[];
+}
+
+interface TestConnectionResult {
+  smtp: {
+    success: boolean;
+    error?: string;
+    latencyMs?: number;
+  };
+  imap: {
+    success: boolean;
+    error?: string;
+    latencyMs?: number;
+  };
+}
+
+// Mailboxes list with enhanced stats
+export function useMailboxes() {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.mailboxes(orgId),
+    queryFn: async () => {
+      const result = await get<{ mailboxes: MailboxWithStats[] }>(ENDPOINTS.MAILBOXES.LIST(orgId!));
+      return result.mailboxes ?? [];
+    },
+    enabled: !!orgId,
+  });
+}
+
+// Get mailboxes overview stats
+export function useMailboxesStats() {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.mailboxesStats(orgId),
+    queryFn: async () => {
+      const result = await get<{
+        totalMailboxes: number;
+        activeMailboxes: number;
+        warmupEnabled: number;
+        withIssues: number;
+        totalSentToday: number;
+        avgWarmupReputation: number;
+      }>(ENDPOINTS.MAILBOXES.STATS(orgId!));
+      return result;
+    },
+    enabled: !!orgId,
+  });
+}
+
+// Configure warmup settings for an inbox
+export function useConfigureWarmup() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async ({ inboxId, data }: { inboxId: string; data: ConfigureWarmupData }) => {
+      const result = await patch<{ warmupConfig: WarmupConfig }>(
+        ENDPOINTS.INBOXES.WARMUP.CONFIG(orgId!, inboxId),
+        data
+      );
+      return result.warmupConfig;
+    },
+    onSuccess: (_, { inboxId }) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId) });
+    },
+  });
+}
+
+// Quick toggle warmup on/off
+export function useToggleWarmup() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async ({ inboxId, enabled }: { inboxId: string; enabled: boolean }) => {
+      const result = await post<{ warmupConfig: WarmupConfig }>(
+        ENDPOINTS.INBOXES.WARMUP.TOGGLE(orgId!, inboxId),
+        { enabled }
+      );
+      return result.warmupConfig;
+    },
+    onSuccess: (_, { inboxId }) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId) });
+    },
+  });
+}
+
+// Get 7-day warmup stats for an inbox
+export function useWarmupStats(inboxId?: string) {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.inboxWarmupStats(orgId, inboxId),
+    queryFn: async () => {
+      const result = await get<{ stats: WarmupStats[] }>(
+        ENDPOINTS.INBOXES.WARMUP.STATS(orgId!, inboxId!)
+      );
+      return result.stats ?? [];
+    },
+    enabled: !!orgId && !!inboxId,
+  });
+}
+
+// Get daily stats for an inbox
+export function useDailyStats(inboxId?: string) {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId),
+    queryFn: async () => {
+      const result = await get<DailyStats>(ENDPOINTS.INBOXES.DAILY_STATS(orgId!, inboxId!));
+      return result;
+    },
+    enabled: !!orgId && !!inboxId,
+  });
+}
+
+// Get issues for an inbox
+export function useInboxIssues(inboxId?: string) {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.inboxIssues(orgId, inboxId),
+    queryFn: async () => {
+      const result = await get<{ issues: InboxIssue[] }>(ENDPOINTS.INBOXES.ISSUES(orgId!, inboxId!));
+      return result.issues ?? [];
+    },
+    enabled: !!orgId && !!inboxId,
+  });
+}
+
+// Bulk operations on mailboxes
+export function useBulkMailboxOperation() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (data: BulkOperation) => {
+      const result = await post<{ success: boolean; affected: number }>(
+        ENDPOINTS.INBOXES.BULK(orgId!),
+        data
+      );
+      return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+    },
+  });
+}
+
+// Test SMTP/IMAP connection for an inbox
+export function useTestMailboxConnection() {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (inboxId: string) => {
+      const result = await post<TestConnectionResult>(
+        ENDPOINTS.INBOXES.TEST(orgId!, inboxId)
+      );
+      return result;
+    },
+  });
+}
+
+// Delete inbox
+export function useDeleteMailbox() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (inboxId: string) => {
+      await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId));
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
+    },
+  });
+}

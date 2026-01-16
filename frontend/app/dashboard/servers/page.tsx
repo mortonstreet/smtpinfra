@@ -1,0 +1,229 @@
+"use client";
+
+import { useState } from "react";
+import { Plus, Server, Globe, Mail, MoreVertical, Trash2, Settings, RefreshCw } from "lucide-react";
+import { useServers, useDeleteServer, useTestServerConnection, type Server as ServerType } from "@/hooks/api/useServers";
+import { toast } from "sonner";
+import Link from "next/link";
+import AddServerModal from "@/components/servers/AddServerModal";
+
+function StatusBadge({ status }: { status: string }) {
+  const statusConfig: Record<string, { color: string; label: string }> = {
+    connected: { color: "bg-green-100 text-green-800", label: "Connected" },
+    disconnected: { color: "bg-gray-100 text-gray-800", label: "Disconnected" },
+    error: { color: "bg-red-100 text-red-800", label: "Error" },
+    checking: { color: "bg-yellow-100 text-yellow-800", label: "Checking..." },
+  };
+
+  const config = statusConfig[status] || statusConfig.disconnected;
+
+  return (
+    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
+      {config.label}
+    </span>
+  );
+}
+
+function ServerCard({ server, onDelete, onTest }: {
+  server: ServerType;
+  onDelete: (id: string) => void;
+  onTest: (id: string) => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  return (
+    <div className="bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow">
+      <div className="flex items-start justify-between mb-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2 bg-primary/10 rounded-lg">
+            <Server className="h-5 w-5 text-primary" />
+          </div>
+          <div>
+            <Link
+              href={`/dashboard/servers/${server.id}`}
+              className="font-semibold text-foreground hover:text-primary transition-colors"
+            >
+              {server.name}
+            </Link>
+            <p className="text-sm text-muted-foreground">{server.hostname}</p>
+          </div>
+        </div>
+        <div className="relative">
+          <button
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="p-1 hover:bg-muted rounded-lg transition-colors"
+          >
+            <MoreVertical className="h-4 w-4 text-muted-foreground" />
+          </button>
+          {menuOpen && (
+            <div className="absolute right-0 mt-1 w-40 bg-card border border-border rounded-lg shadow-lg z-10">
+              <button
+                onClick={() => {
+                  onTest(server.id);
+                  setMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Test Connection
+              </button>
+              <Link
+                href={`/dashboard/servers/${server.id}`}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+              >
+                <Settings className="h-4 w-4" />
+                Configure
+              </Link>
+              <button
+                onClick={() => {
+                  onDelete(server.id);
+                  setMenuOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-2 mb-4">
+        <StatusBadge status={server.status} />
+        <span className="text-xs text-muted-foreground">
+          IP: {server.ipAddress}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border">
+        <div className="text-center">
+          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+            <Globe className="h-3.5 w-3.5" />
+          </div>
+          <p className="text-lg font-semibold text-foreground">{server.domainCount ?? 0}</p>
+          <p className="text-xs text-muted-foreground">Domains</p>
+        </div>
+        <div className="text-center">
+          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+            <Mail className="h-3.5 w-3.5" />
+          </div>
+          <p className="text-lg font-semibold text-foreground">{server.inboxCount ?? 0}</p>
+          <p className="text-xs text-muted-foreground">Inboxes</p>
+        </div>
+        <div className="text-center">
+          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+            <Server className="h-3.5 w-3.5" />
+          </div>
+          <p className="text-lg font-semibold text-foreground">{server.ipCount ?? 0}</p>
+          <p className="text-xs text-muted-foreground">IPs</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function ServersPage() {
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const { data: servers, isLoading } = useServers();
+  const deleteServer = useDeleteServer();
+  const testConnection = useTestServerConnection();
+
+  const handleDelete = async (serverId: string) => {
+    if (!confirm("Are you sure you want to delete this server? This will also delete all associated domains and inboxes.")) {
+      return;
+    }
+
+    try {
+      await deleteServer.mutateAsync(serverId);
+      toast.success("Server deleted successfully");
+    } catch {
+      toast.error("Failed to delete server");
+    }
+  };
+
+  const handleTest = async (serverId: string) => {
+    try {
+      const result = await testConnection.mutateAsync(serverId);
+      if (result.connected) {
+        toast.success(`Connection successful! (${result.responseTime}ms)`);
+      } else {
+        toast.error(`Connection failed: ${result.error || 'Unknown error'}`);
+      }
+    } catch {
+      toast.error("Failed to test connection");
+    }
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen p-6">
+        <div className="max-w-7xl mx-auto">
+          <div className="animate-pulse space-y-4">
+            <div className="h-8 w-48 bg-muted rounded"></div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="h-48 bg-muted rounded-xl"></div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen p-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="flex items-center justify-between mb-8">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">Servers</h1>
+            <p className="text-muted-foreground mt-1">
+              Manage your SMTP servers, domains, and inboxes
+            </p>
+          </div>
+          <button
+            onClick={() => setIsAddModalOpen(true)}
+            className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+          >
+            <Plus className="h-4 w-4" />
+            Add Server
+          </button>
+        </div>
+
+        {!servers || servers.length === 0 ? (
+          <div className="text-center py-16 bg-card border border-border rounded-xl">
+            <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+            <h3 className="text-lg font-semibold text-foreground mb-2">No servers yet</h3>
+            <p className="text-muted-foreground mb-6">
+              Add your first SMTP server to start sending emails
+            </p>
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Add Server
+            </button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {servers.map((server) => (
+              <ServerCard
+                key={server.id}
+                server={server}
+                onDelete={handleDelete}
+                onTest={handleTest}
+              />
+            ))}
+          </div>
+        )}
+
+        <AddServerModal
+          isOpen={isAddModalOpen}
+          onClose={() => setIsAddModalOpen(false)}
+        />
+      </div>
+    </div>
+  );
+}

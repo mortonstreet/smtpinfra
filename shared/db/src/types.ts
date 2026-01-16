@@ -6,6 +6,36 @@ import {
   Session,
   Account,
   Notification,
+  Integration,
+  ApiKey,
+  Log,
+  EmailSendLog,
+  ServerConnectionLog,
+  BounceLog,
+  Server,
+  IpAddress,
+  Domain,
+  Inbox,
+  IpReputation,
+  DomainHealth,
+  WarmupStats,
+  ProviderDeliverability,
+  ReputationAlert,
+  List,
+  Lead,
+  LeadActivity,
+  BlockListEntry,
+  UnsubscribeEntry,
+  CsvImport,
+  Campaign,
+  Sequence,
+  SequenceVariant,
+  CampaignInbox,
+  CampaignLead,
+  Email,
+  InboundEmail,
+  EmailThread,
+  ReplyDraft,
 } from "./generated/types";
 
 
@@ -34,8 +64,295 @@ export type UpdateDBNotification = Updateable<Notification>;
 export type InsertDBNotification = Insertable<Notification>;
 export type CreateNotificationInput = Omit<DBNotification, 'id' | 'createdAt' | 'updatedAt'>;
 
+// Integration types
+export type DBIntegration = Selectable<Integration>;
+export type InsertDBIntegration = Insertable<Integration>;
+export type UpdateDBIntegration = Updateable<Integration>;
+
+// ApiKey types
+export type DBApiKey = Selectable<ApiKey>;
+export type InsertDBApiKey = Insertable<ApiKey>;
+export type UpdateDBApiKey = Updateable<ApiKey>;
+
+// Log types
+export type DBLog = Selectable<Log>;
+export type InsertDBLog = Insertable<Log>;
+
+export type DBEmailSendLog = Selectable<EmailSendLog>;
+export type InsertDBEmailSendLog = Insertable<EmailSendLog>;
+
+export type DBServerConnectionLog = Selectable<ServerConnectionLog>;
+export type InsertDBServerConnectionLog = Insertable<ServerConnectionLog>;
+
+export type DBBounceLog = Selectable<BounceLog>;
+export type InsertDBBounceLog = Insertable<BounceLog>;
+
+// SMTP Infrastructure types
+export type DBServer = Selectable<Server>;
+export type InsertDBServer = Insertable<Server>;
+export type UpdateDBServer = Updateable<Server>;
+
+export type DBIpAddress = Selectable<IpAddress>;
+export type InsertDBIpAddress = Insertable<IpAddress>;
+export type UpdateDBIpAddress = Updateable<IpAddress>;
+
+export type DBDomain = Selectable<Domain>;
+export type InsertDBDomain = Insertable<Domain>;
+export type UpdateDBDomain = Updateable<Domain>;
+
+export type DBInbox = Selectable<Inbox>;
+export type InsertDBInbox = Insertable<Inbox>;
+export type UpdateDBInbox = Updateable<Inbox>;
+
+// Reputation types
+export type DBIpReputation = Selectable<IpReputation>;
+export type InsertDBIpReputation = Insertable<IpReputation>;
+
+export type DBDomainHealth = Selectable<DomainHealth>;
+export type InsertDBDomainHealth = Insertable<DomainHealth>;
+
+export type DBWarmupStats = Selectable<WarmupStats>;
+export type InsertDBWarmupStats = Insertable<WarmupStats>;
+
+export type DBProviderDeliverability = Selectable<ProviderDeliverability>;
+export type InsertDBProviderDeliverability = Insertable<ProviderDeliverability>;
+
+export type DBReputationAlert = Selectable<ReputationAlert>;
+export type InsertDBReputationAlert = Insertable<ReputationAlert>;
+export type UpdateDBReputationAlert = Updateable<ReputationAlert>;
+
 export type DBPagination = {
   page: number;
   limit: number;
   offset: number;
 };
+
+// Lists & Leads types
+export type DBList = Selectable<List>;
+export type InsertDBList = Insertable<List>;
+export type UpdateDBList = Updateable<List>;
+
+export type DBLead = Selectable<Lead>;
+export type InsertDBLead = Insertable<Lead>;
+export type UpdateDBLead = Updateable<Lead>;
+
+export type DBLeadActivity = Selectable<LeadActivity>;
+export type InsertDBLeadActivity = Insertable<LeadActivity>;
+
+export type DBBlockListEntry = Selectable<BlockListEntry>;
+export type InsertDBBlockListEntry = Insertable<BlockListEntry>;
+
+export type DBUnsubscribeEntry = Selectable<UnsubscribeEntry>;
+export type InsertDBUnsubscribeEntry = Insertable<UnsubscribeEntry>;
+
+export type DBCsvImport = Selectable<CsvImport>;
+export type InsertDBCsvImport = Insertable<CsvImport>;
+export type UpdateDBCsvImport = Updateable<CsvImport>;
+
+// Lead status type
+export type LeadStatus =
+  | 'new'
+  | 'contacted'
+  | 'opened'
+  | 'clicked'
+  | 'replied'
+  | 'bounced'
+  | 'unsubscribed'
+  | 'blocked';
+
+// Lead activity types
+export type LeadActivityType =
+  | 'imported'
+  | 'emailed'
+  | 'opened'
+  | 'clicked'
+  | 'replied'
+  | 'bounced'
+  | 'unsubscribed'
+  | 'status_changed';
+
+// CSV Import status
+export type CsvImportStatus =
+  | 'pending'
+  | 'processing'
+  | 'completed'
+  | 'failed';
+
+// Block list entry type
+export type BlockListEntryType = 'email' | 'domain';
+
+// Campaign types
+export type DBCampaign = Selectable<Campaign>;
+export type InsertDBCampaign = Insertable<Campaign>;
+export type UpdateDBCampaign = Updateable<Campaign>;
+
+export type DBSequence = Selectable<Sequence>;
+export type InsertDBSequence = Insertable<Sequence>;
+export type UpdateDBSequence = Updateable<Sequence>;
+
+export type DBSequenceVariant = Selectable<SequenceVariant>;
+export type InsertDBSequenceVariant = Insertable<SequenceVariant>;
+export type UpdateDBSequenceVariant = Updateable<SequenceVariant>;
+
+export type DBCampaignInbox = Selectable<CampaignInbox>;
+export type InsertDBCampaignInbox = Insertable<CampaignInbox>;
+
+export type DBCampaignLead = Selectable<CampaignLead>;
+export type InsertDBCampaignLead = Insertable<CampaignLead>;
+export type UpdateDBCampaignLead = Updateable<CampaignLead>;
+
+export type DBEmail = Selectable<Email>;
+export type InsertDBEmail = Insertable<Email>;
+export type UpdateDBEmail = Updateable<Email>;
+
+// Campaign status type
+export type CampaignStatus =
+  | 'draft'
+  | 'scheduled'
+  | 'active'
+  | 'paused'
+  | 'completed'
+  | 'failed';
+
+// Campaign lead status type
+export type CampaignLeadStatus =
+  | 'queued'
+  | 'in_progress'
+  | 'completed'
+  | 'replied'
+  | 'bounced'
+  | 'unsubscribed'
+  | 'paused';
+
+// Email status type
+export type EmailStatus =
+  | 'queued'
+  | 'sending'
+  | 'sent'
+  | 'delivered'
+  | 'opened'
+  | 'clicked'
+  | 'replied'
+  | 'bounced'
+  | 'failed';
+
+// Campaign schedule type
+export interface CampaignSchedule {
+  timezone: string;
+  sendingDays: number[];
+  sendingWindow: {
+    start: string;
+    end: string;
+  };
+  startDate?: string;
+}
+
+// Campaign settings type
+export interface CampaignSettings {
+  throttlePerInbox: number;
+  dailyLimitPerInbox: number;
+  totalDailyLimit?: number;
+  trackOpens: boolean;
+  trackClicks: boolean;
+  stopOnReply: boolean;
+  stopOnClick: boolean;
+  useSmartDistribution: boolean;
+}
+
+// Campaign stats type
+export interface CampaignStats {
+  totalLeads: number;
+  queued: number;
+  sent: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
+  replied: number;
+  bounced: number;
+  unsubscribed: number;
+  openRate: number;
+  clickRate: number;
+  replyRate: number;
+  bounceRate: number;
+}
+
+// Sequence stats type
+export interface SequenceStats {
+  sent: number;
+  delivered: number;
+  opened: number;
+  clicked: number;
+  replied: number;
+  bounced: number;
+}
+
+// Variant stats type (same as sequence stats)
+export interface VariantStats extends SequenceStats {}
+
+// Variant label type
+export type VariantLabel = 'A' | 'B' | 'C';
+
+// UniBox types
+export type DBInboundEmail = Selectable<InboundEmail>;
+export type InsertDBInboundEmail = Insertable<InboundEmail>;
+export type UpdateDBInboundEmail = Updateable<InboundEmail>;
+
+export type DBEmailThread = Selectable<EmailThread>;
+export type InsertDBEmailThread = Insertable<EmailThread>;
+export type UpdateDBEmailThread = Updateable<EmailThread>;
+
+export type DBReplyDraft = Selectable<ReplyDraft>;
+export type InsertDBReplyDraft = Insertable<ReplyDraft>;
+export type UpdateDBReplyDraft = Updateable<ReplyDraft>;
+
+// UniBox view type
+export type UniboxView = 'all' | 'inbox' | 'replies' | 'sent' | 'starred' | 'archived' | 'important' | 'snoozed' | 'reminders' | 'scheduled' | 'untracked' | 'drafts';
+
+// Email direction type
+export type EmailDirection = 'inbound' | 'outbound';
+
+// Reply classification type
+export type ReplyClassification = 'positive' | 'negative' | 'neutral' | 'ooo';
+
+// Reply draft status type
+export type ReplyDraftStatus = 'draft' | 'scheduled' | 'sending' | 'sent' | 'failed';
+
+// Inbox issue type
+export type InboxIssueType = 'connection_failed' | 'auth_error' | 'quota_exceeded' | 'blacklisted' | 'dns_issue';
+
+// Inbox issue severity
+export type InboxIssueSeverity = 'info' | 'warning' | 'error' | 'critical';
+
+// Extended Campaign stats with unique metrics
+export interface ExtendedCampaignStats extends CampaignStats {
+  uniqueContacted: number;
+  uniqueReplied: number;
+  uniqueRepliedWithOOO: number;
+  uniquePositiveReplies: number;
+  oooCount: number;
+  totalDealValue: number;
+}
+
+// Warmup configuration
+export interface WarmupConfig {
+  enabled: boolean;
+  dailyLimit: number;
+  totalWarmupPerDay: number;
+  dailyRampUp: number;
+  replyRatePercent: number;
+  startDate?: string;
+  currentDay?: number;
+}
+
+// Unibox filters for saved views
+export interface UniboxFilters {
+  campaignId?: string;
+  inboxId?: string;
+  dateRange?: {
+    start: string;
+    end: string;
+  };
+  hasReplied?: boolean;
+  isUnread?: boolean;
+  labelIds?: string[];
+}

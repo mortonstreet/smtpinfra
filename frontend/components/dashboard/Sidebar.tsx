@@ -4,18 +4,30 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Home, Settings, LogOut, ChevronDown, Plus, Shield, Palette, PanelLeftClose, PanelLeft } from "lucide-react";
+import { LayoutDashboard, Settings, LogOut, ChevronDown, Plus, Shield, Palette, ScrollText, Inbox, Server, Send, List, Activity, Globe, Mail } from "lucide-react";
+import { LogoIcon, LogoFull } from "@/components/brand";
 import { useOrganizations, useSetActiveOrganizationMutation } from "@/hooks/api/useOrganization";
 import { toast } from "sonner";
 import { useActiveOrganization } from "@/lib/auth-client";
-import { useOrganizationSubscription } from "@/hooks/api/useStripe";
 import { useSession } from "@/lib/auth-client";
 
-const nav = [
-  { href: "/dashboard",  label: "Home",  icon: Home },
+// Navigation organized by sections
+const salesCenterNav = [
+  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard/campaigns", label: "Campaigns", icon: Send },
+  { href: "/dashboard/lists", label: "Lists", icon: List },
+  { href: "/dashboard/unibox", label: "Unified Inbox", icon: Inbox },
 ];
 
-const bottom = [
+const infrastructureNav = [
+  { href: "/dashboard/domains", label: "Domains", icon: Globe },
+  { href: "/dashboard/mailboxes", label: "Mailboxes", icon: Mail },
+  { href: "/dashboard/servers", label: "Servers", icon: Server },
+  { href: "/dashboard/logs", label: "Logs", icon: ScrollText },
+  { href: "/dashboard/reputation", label: "Reputation", icon: Activity },
+];
+
+const settingsNav = [
   { href: "/dashboard/settings", label: "Settings", icon: Settings },
 ];
 
@@ -29,13 +41,11 @@ export default function Sidebar({
   onOpenCreateOrg,
   variant = "fixed",
   collapsed = false,
-  onToggleCollapse,
-}: { 
+}: {
   onLogout?: () => void;
   onOpenCreateOrg?: () => void;
   variant?: "fixed" | "embedded";
   collapsed?: boolean;
-  onToggleCollapse?: () => void;
 }) {
   const isEmbedded = variant === "embedded";
   const pathname = usePathname();
@@ -45,7 +55,6 @@ export default function Sidebar({
   const activeOrganization = useActiveOrganization();
   const { data: organizations } = useOrganizations();
   const setActiveMutation = useSetActiveOrganizationMutation();
-  const { data: subscription } = useOrganizationSubscription(activeOrganization?.data?.id);
   const { data: session } = useSession();
   const isAdmin = (session?.user as any)?.role === "admin";
   
@@ -101,29 +110,28 @@ export default function Sidebar({
       <aside
         className="w-full h-full px-2 py-4 md:px-3 md:py-6 flex flex-col"
       >
-        {/* Top: logo / app name + collapse toggle */}
-        <div className={`mt-2 mb-8 flex items-center ${collapsed ? 'justify-center' : 'justify-between px-2'}`}>
-          {!collapsed && (
-          <Link href="/dashboard" className="text-xl font-semibold tracking-tight text-foreground hover:opacity-80 transition">
-            Update Me
+        {/* Top: logo / app name */}
+        <div className={`mt-2 mb-8 flex items-center ${collapsed ? 'justify-center' : 'px-2'}`}>
+          <Link href="/dashboard" className="hover:opacity-80 transition">
+            {collapsed ? (
+              <LogoIcon size={32} />
+            ) : (
+              <LogoFull height={28} />
+            )}
           </Link>
-          )}
-          {onToggleCollapse && (
-            <button
-              onClick={onToggleCollapse}
-              className="p-2 hover:bg-muted rounded-lg transition text-muted-foreground hover:text-foreground"
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            >
-              {collapsed ? <PanelLeft className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
-            </button>
-          )}
         </div>
         
         <div className="border-b border-border mb-6" />
 
         {/* Primary nav */}
-        <nav className="space-y-2">
-          {nav.map((n) => (
+        <nav className="space-y-1">
+          {/* Sales Center Section */}
+          {!collapsed && (
+            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Sales Center
+            </div>
+          )}
+          {salesCenterNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}
@@ -133,7 +141,15 @@ export default function Sidebar({
               isCollapsed={collapsed}
             />
           ))}
-          {isAdmin && adminNav.map((n) => (
+
+          {/* Infrastructure Section */}
+          {!collapsed && (
+            <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Infrastructure
+            </div>
+          )}
+          {collapsed && <div className="my-2 border-t border-border" />}
+          {infrastructureNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}
@@ -143,134 +159,43 @@ export default function Sidebar({
               isCollapsed={collapsed}
             />
           ))}
+
+          {/* Settings - two icon spaces after Reputation */}
+          <div className={collapsed ? "mt-6" : "mt-8"} />
+          {settingsNav.map((n) => (
+            <Item
+              key={n.href}
+              href={n.href}
+              label={n.label}
+              icon={n.icon}
+              active={pathname?.startsWith(n.href)}
+              isCollapsed={collapsed}
+            />
+          ))}
+
+          {isAdmin && (
+            <>
+              {!collapsed && (
+                <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Admin
+                </div>
+              )}
+              {collapsed && <div className="my-2 border-t border-border" />}
+              {adminNav.map((n) => (
+                <Item
+                  key={n.href}
+                  href={n.href}
+                  label={n.label}
+                  icon={n.icon}
+                  active={pathname?.startsWith(n.href)}
+                  isCollapsed={collapsed}
+                />
+              ))}
+            </>
+          )}
         </nav>
 
-        {/* Subscription Card - Only show if not subscribed and not collapsed */}
-        {!subscription && !collapsed && (
-          <div className="flex-1 flex items-center justify-center px-2">
-            <div className="rounded-xl bg-gradient-to-b from-muted to-card p-6 py-8 flex flex-col items-center justify-center w-full border border-border">
-              <h3 className="text-base font-semibold text-foreground mb-1">
-                Make it happen
-              </h3>
-              <p className="text-xs text-muted-foreground mb-3 text-center">
-                Subscribe to get full access to Update Me
-              </p>
-              <Link 
-                href="/dashboard/settings"
-                className="w-full bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium py-2 px-4 rounded-lg transition text-center"
-              >
-                Subscribe
-              </Link>
-            </div>
-          </div>
-        )}
 
-        {/* Bottom actions pinned */}
-        <div className="mt-auto space-y-2 pt-6 border-t border-border">
-          {bottom.map((n) => (
-            <Item
-              key={n.href}
-              href={n.href}
-              label={n.label}
-              icon={n.icon}
-              active={pathname?.startsWith(n.href)}
-              isCollapsed={collapsed}
-            />
-          ))}
-
-          {/* Organization Switcher */}
-          <div className={`relative ${collapsed ? 'flex justify-center' : ''}`} ref={dropdownRef}>
-            <button
-              onClick={() => setOrgDropdownOpen(!orgDropdownOpen)}
-              title={collapsed ? (activeOrganization?.data?.name || "Organization") : undefined}
-              className={`
-                group flex items-center rounded-xl text-sm font-medium
-                text-foreground hover:bg-muted transition
-                ${collapsed ? 'p-1.5' : 'w-full justify-between pl-1 pr-3 py-2 gap-3 border border-border'}
-              `}
-            >
-              {collapsed ? (
-                <div className="w-9 h-9 rounded-lg bg-primary flex items-center justify-center">
-                  <span className="text-primary-foreground font-semibold text-sm">
-                    {activeOrganization?.data?.name?.charAt(0).toUpperCase() || "O"}
-                  </span>
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center flex-shrink-0">
-                  <span className="text-primary-foreground font-semibold text-sm">
-                    {activeOrganization?.data?.name?.charAt(0).toUpperCase() || "O"}
-                  </span>
-                </div>
-                <span className="truncate text-foreground">{activeOrganization?.data?.name || "Organization"}</span>
-              </div>
-              <ChevronDown className={`h-4 w-4 transition-transform flex-shrink-0 ${orgDropdownOpen ? 'rotate-180' : ''}`} />
-                </>
-              )}
-            </button>
-
-            {/* Dropdown */}
-            {orgDropdownOpen && (
-              <div className={`absolute bottom-full mb-2 bg-card border border-border rounded-xl shadow-lg overflow-hidden z-50 ${collapsed ? 'left-full ml-2 w-48' : 'left-0 right-0'}`}>
-                <div className="max-h-64 overflow-y-auto">
-                  {organizations?.data?.map((org) => (
-                    <button 
-                      key={org.id}
-                      onClick={() => handleSwitchOrg(org.id)}
-                      disabled={setActiveMutation.isPending}
-                      className={`
-                        w-full flex items-center gap-3 px-3 py-2 text-sm
-                        hover:bg-muted/50 transition text-left
-                        ${org.id === activeOrganization?.data?.id ? 'bg-muted' : ''}
-                        disabled:opacity-50 disabled:cursor-not-allowed
-                      `}
-                    >
-                      <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center flex-shrink-0">
-                        <span className="text-primary-foreground font-semibold text-sm">
-                          {org.name.charAt(0).toUpperCase()}
-                        </span>
-                      </div>
-                      <span className="truncate text-foreground">{org.name}</span>
-                      {org.id === activeOrganization?.data?.id && (
-                        <span className="ml-auto text-xs text-primary">✓</span>
-                      )}
-                    </button>
-                  ))}
-                </div>
-                
-                <div className="border-t border-border">
-                  <button
-                    onClick={() => {
-                      setOrgDropdownOpen(false);
-                      onOpenCreateOrg?.();
-                    }}
-                    className="
-                      w-full flex items-center gap-3 px-3 py-2 text-sm font-medium
-                      text-primary hover:bg-muted/50 transition
-                    "
-                  >
-                    <Plus className="h-5 w-5" />
-                    <span>Create Organization</span>
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <button
-            onClick={onLogout}
-            title={collapsed ? "Logout" : undefined}
-            className={`
-              group flex w-full items-center rounded-xl px-3 py-2 text-sm font-medium
-              text-destructive hover:bg-destructive/10 transition
-              ${collapsed ? 'justify-center' : 'gap-3'}
-            `}
-          >
-            <LogOut className="h-5 w-5" />
-            {!collapsed && <span>Logout</span>}
-          </button>
-        </div>
       </aside>
     );
   }
@@ -280,8 +205,8 @@ export default function Sidebar({
       {/* Mobile Top Nav */}
       <div className="sm:hidden fixed top-2 left-2 right-2 z-30 bg-card rounded-2xl border border-border shadow-sm">
         <div className="flex items-center justify-between px-4 py-3">
-          <Link href="/dashboard" className="text-lg font-semibold tracking-tight text-foreground hover:opacity-80 transition">
-            Update Me
+          <Link href="/dashboard" className="hover:opacity-80 transition">
+            <LogoIcon size={28} />
           </Link>
           
           <button
@@ -317,8 +242,12 @@ export default function Sidebar({
             mobileMenuOpen ? "max-h-screen opacity-100" : "max-h-0 opacity-0",
           ].join(" ")}
         >
-          <nav className="px-4 py-4 space-y-2 border-t border-border rounded-b-2xl">
-            {nav.map((n) => (
+          <nav className="px-4 py-4 space-y-1 border-t border-border rounded-b-2xl">
+            {/* Sales Center Section */}
+            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Sales Center
+            </div>
+            {salesCenterNav.map((n) => (
               <Item
                 key={n.href}
                 href={n.href}
@@ -329,7 +258,11 @@ export default function Sidebar({
               />
             ))}
 
-            {isAdmin && adminNav.map((n) => (
+            {/* Infrastructure Section */}
+            <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+              Infrastructure
+            </div>
+            {infrastructureNav.map((n) => (
               <Item
                 key={n.href}
                 href={n.href}
@@ -339,19 +272,39 @@ export default function Sidebar({
                 onClick={() => setMobileMenuOpen(false)}
               />
             ))}
+
+            {/* Settings - two icon spaces after Reputation */}
+            <div className="mt-8" />
+            {settingsNav.map((n) => (
+              <Item
+                key={n.href}
+                href={n.href}
+                label={n.label}
+                icon={n.icon}
+                active={pathname?.startsWith(n.href)}
+                onClick={() => setMobileMenuOpen(false)}
+              />
+            ))}
+
+            {isAdmin && (
+              <>
+                <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                  Admin
+                </div>
+                {adminNav.map((n) => (
+                  <Item
+                    key={n.href}
+                    href={n.href}
+                    label={n.label}
+                    icon={n.icon}
+                    active={pathname?.startsWith(n.href)}
+                    onClick={() => setMobileMenuOpen(false)}
+                  />
+                ))}
+              </>
+            )}
               
             <div className="pt-2 mt-2 border-t border-border space-y-2">
-              {bottom.map((n) => (
-                <Item
-                  key={n.href}
-                  href={n.href}
-                  label={n.label}
-                  icon={n.icon}
-                  active={pathname?.startsWith(n.href)}
-                  onClick={() => setMobileMenuOpen(false)}
-                />
-              ))}
-
               {/* Mobile Organization Switcher */}
               <div className="space-y-2">
                 <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase">
@@ -430,16 +383,20 @@ export default function Sidebar({
       >
         {/* Top: logo / app name */}
         <div className="mt-2 mb-5 px-2">
-          <Link href="/dashboard" className="text-xl font-semibold tracking-tight text-foreground hover:opacity-80 transition">
-            Update Me
+          <Link href="/dashboard" className="hover:opacity-80 transition">
+            <LogoFull height={28} />
           </Link>
         </div>
         
         <div className="border-b border-border mb-6" />
 
         {/* Primary nav */}
-        <nav className="space-y-2">
-          {nav.map((n) => (
+        <nav className="space-y-1">
+          {/* Sales Center Section */}
+          <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            Sales Center
+          </div>
+          {salesCenterNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}
@@ -448,7 +405,12 @@ export default function Sidebar({
               active={n.href === "/dashboard" ? pathname === n.href : pathname?.startsWith(n.href)}
             />
           ))}
-          {isAdmin && adminNav.map((n) => (
+
+          {/* Infrastructure Section */}
+          <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+            Infrastructure
+          </div>
+          {infrastructureNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}
@@ -457,40 +419,40 @@ export default function Sidebar({
               active={pathname?.startsWith(n.href)}
             />
           ))}
+
+          {/* Settings - one icon space after Reputation */}
+          <div className="mt-4" />
+          {settingsNav.map((n) => (
+            <Item
+              key={n.href}
+              href={n.href}
+              label={n.label}
+              icon={n.icon}
+              active={pathname?.startsWith(n.href)}
+            />
+          ))}
+
+          {isAdmin && (
+            <>
+              <div className="px-3 py-2 mt-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                Admin
+              </div>
+              {adminNav.map((n) => (
+                <Item
+                  key={n.href}
+                  href={n.href}
+                  label={n.label}
+                  icon={n.icon}
+                  active={pathname?.startsWith(n.href)}
+                />
+              ))}
+            </>
+          )}
         </nav>
 
-        {/* Subscription Card - Only show if not subscribed */}
-        {!subscription && (
-          <div className="flex-1 flex items-center justify-center px-2">
-            <div className="rounded-xl bg-gradient-to-b from-muted to-card p-6 py-8 flex flex-col items-center justify-center w-full border border-border">
-              <h3 className="text-base font-semibold text-foreground mb-1">
-                Make it happen
-              </h3>
-              <p className="text-xs text-muted-foreground mb-3 text-center">
-                Subscribe to get full access to Update Me
-              </p>
-              <Link 
-                href="/dashboard/settings"
-                className="w-full bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium py-2 px-4 rounded-lg transition text-center"
-              >
-                Subscribe
-              </Link>
-            </div>
-          </div>
-        )}
 
         {/* Bottom actions pinned */}
         <div className="mt-auto space-y-2 pt-6 border-t border-border">
-          {bottom.map((n) => (
-            <Item
-              key={n.href}
-              href={n.href}
-              label={n.label}
-              icon={n.icon}
-              active={pathname?.startsWith(n.href)}
-            />
-          ))}
-
           {/* Organization Switcher */}
           <div className="relative" ref={dropdownRef}>
             <button

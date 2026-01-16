@@ -20,6 +20,70 @@ export type Account = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type ApiKey = {
+  id: string
+  organizationId: string
+  name: string
+  keyHash: string
+  keyPrefix: string
+  lastUsedAt: Timestamp | null
+  expiresAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+}
+export type BlockListEntry = {
+  id: string
+  organizationId: string
+  type: string
+  value: string
+  reason: string | null
+  addedBy: string | null
+  createdAt: Generated<Timestamp>
+}
+export type BounceLog = {
+  id: string
+  organizationId: string
+  inboxId: string | null
+  emailSendLogId: string | null
+  bounceType: string
+  bounceCode: string | null
+  bounceMessage: string | null
+  recipientEmail: string
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
+}
+export type Campaign = {
+  id: string
+  organizationId: string
+  name: string
+  status: Generated<string>
+  schedule: Generated<unknown>
+  settings: Generated<unknown>
+  stats: Generated<unknown>
+  listId: string | null
+  startedAt: Timestamp | null
+  pausedAt: Timestamp | null
+  completedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type CampaignInbox = {
+  id: string
+  campaignId: string
+  inboxId: string
+  isActive: Generated<boolean>
+  createdAt: Generated<Timestamp>
+}
+export type CampaignLead = {
+  id: string
+  campaignId: string
+  leadId: string
+  status: Generated<string>
+  currentStep: Generated<number>
+  nextSendAt: Timestamp | null
+  completedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type CreditTransaction = {
   id: string
   organizationId: string
@@ -30,9 +94,178 @@ export type CreditTransaction = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type CsvImport = {
+  id: string
+  organizationId: string
+  listId: string
+  fileName: string
+  totalRows: Generated<number>
+  processedRows: Generated<number>
+  importedCount: Generated<number>
+  skippedCount: Generated<number>
+  duplicateCount: Generated<number>
+  errorCount: Generated<number>
+  columnMapping: Generated<unknown>
+  status: Generated<string>
+  errors: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  completedAt: Timestamp | null
+}
+export type Domain = {
+  id: string
+  organizationId: string
+  serverId: string
+  name: string
+  dnsRecords: unknown
+  dnsStatus: Generated<unknown>
+  verifiedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type DomainHealth = {
+  id: string
+  domainId: string
+  authStatus: unknown
+  metrics: Generated<unknown>
+  checkedAt: Timestamp
+  createdAt: Generated<Timestamp>
+}
+export type Email = {
+  id: string
+  organizationId: string
+  campaignId: string
+  sequenceId: string
+  variantId: string
+  leadId: string
+  inboxId: string
+  toAddress: string
+  subject: string
+  body: string
+  status: Generated<string>
+  messageId: string | null
+  sentAt: Timestamp | null
+  deliveredAt: Timestamp | null
+  openedAt: Timestamp | null
+  clickedAt: Timestamp | null
+  repliedAt: Timestamp | null
+  bouncedAt: Timestamp | null
+  bounceType: string | null
+  replyClassification: string | null
+  createdAt: Generated<Timestamp>
+}
+export type EmailSendLog = {
+  id: string
+  organizationId: string
+  inboxId: string | null
+  campaignId: string | null
+  toEmail: string
+  subject: string | null
+  status: string
+  provider: string | null
+  messageId: string | null
+  errorMessage: string | null
+  metadata: Generated<unknown>
+  sentAt: Generated<Timestamp>
+  createdAt: Generated<Timestamp>
+}
+export type EmailThread = {
+  id: string
+  organizationId: string
+  contactEmail: string
+  contactName: string | null
+  lastEmailAt: Timestamp
+  emailCount: Generated<number>
+  unreadCount: Generated<number>
+  isStarred: Generated<boolean>
+  isArchived: Generated<boolean>
+  isImportant: Generated<boolean>
+  isSnoozed: Generated<boolean>
+  snoozeUntil: Timestamp | null
+  reminderAt: Timestamp | null
+  reminderNote: string | null
+  isTracked: Generated<boolean>
+  folderId: string | null
+  leadId: string | null
+  campaignIds: Generated<string[]>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Example = {
   id: string
   name: string
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type InboundEmail = {
+  id: string
+  organizationId: string
+  inboxId: string
+  threadId: string
+  fromAddress: string
+  toAddress: string
+  subject: string
+  bodyPreview: string
+  bodyHtml: string | null
+  bodyText: string
+  messageId: string | null
+  inReplyTo: string | null
+  campaignId: string | null
+  leadId: string | null
+  isRead: Generated<boolean>
+  isStarred: Generated<boolean>
+  isArchived: Generated<boolean>
+  receivedAt: Timestamp
+  createdAt: Generated<Timestamp>
+}
+export type Inbox = {
+  id: string
+  organizationId: string
+  serverId: string
+  domainId: string
+  email: string
+  displayName: string
+  smtpCredentials: unknown
+  imapCredentials: unknown | null
+  status: Generated<string>
+  warmupConfig: unknown | null
+  sendingLimits: unknown
+  stats: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type InboxDailyStats = {
+  id: string
+  inboxId: string
+  date: Timestamp
+  sentCount: Generated<number>
+  warmupSent: Generated<number>
+  campaignSent: Generated<number>
+  failedCount: Generated<number>
+  openedCount: Generated<number>
+  repliedCount: Generated<number>
+  bouncedCount: Generated<number>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type InboxIssue = {
+  id: string
+  organizationId: string
+  inboxId: string
+  type: string
+  severity: Generated<string>
+  message: string
+  details: Generated<unknown>
+  resolvedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type Integration = {
+  id: string
+  organizationId: string
+  provider: string
+  apiKey: string
+  isActive: Generated<boolean>
+  lastVerifiedAt: Timestamp | null
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
@@ -45,6 +278,72 @@ export type Invitation = {
   expiresAt: Timestamp
   createdAt: Timestamp
   inviterId: string
+}
+export type IpAddress = {
+  id: string
+  organizationId: string
+  serverId: string
+  address: string
+  type: Generated<string>
+  status: Generated<string>
+  reputationScore: number | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type IpReputation = {
+  id: string
+  ipAddressId: string
+  score: number
+  blacklistStatus: Generated<unknown>
+  metrics: Generated<unknown>
+  checkedAt: Timestamp
+  createdAt: Generated<Timestamp>
+}
+export type Lead = {
+  id: string
+  organizationId: string
+  listId: string
+  email: string
+  firstName: string | null
+  lastName: string | null
+  company: string | null
+  phone: string | null
+  website: string | null
+  location: string | null
+  customFields: Generated<unknown>
+  tags: Generated<string[]>
+  status: Generated<string>
+  source: string | null
+  dealValue: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type LeadActivity = {
+  id: string
+  leadId: string
+  type: string
+  campaignId: string | null
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
+}
+export type List = {
+  id: string
+  organizationId: string
+  name: string
+  description: string | null
+  leadCount: Generated<number>
+  importedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type Log = {
+  id: string
+  organizationId: string
+  level: string
+  category: string
+  message: string
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
 }
 export type Member = {
   id: string
@@ -70,6 +369,97 @@ export type Organization = {
   logo: string | null
   createdAt: Timestamp
   metadata: string | null
+  settings: unknown | null
+}
+export type ProviderDeliverability = {
+  id: string
+  organizationId: string
+  provider: string
+  date: Timestamp
+  sent: Generated<number>
+  delivered: Generated<number>
+  bounced: Generated<number>
+  opened: Generated<number>
+  deliveryRate: Generated<number>
+  createdAt: Generated<Timestamp>
+}
+export type ReplyDraft = {
+  id: string
+  organizationId: string
+  threadId: string
+  inboxId: string
+  toAddress: string
+  subject: string
+  body: string
+  inReplyTo: string | null
+  ccAddresses: Generated<string[]>
+  bccAddresses: Generated<string[]>
+  scheduledAt: Timestamp | null
+  createdByUserId: string | null
+  status: Generated<string>
+  sentAt: Timestamp | null
+  errorMessage: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type ReputationAlert = {
+  id: string
+  organizationId: string
+  type: string
+  severity: string
+  resourceType: string
+  resourceId: string
+  message: string
+  details: Generated<unknown>
+  acknowledgedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+}
+export type Sequence = {
+  id: string
+  campaignId: string
+  stepNumber: number
+  delayDays: Generated<number>
+  delayHours: Generated<number>
+  stats: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type SequenceVariant = {
+  id: string
+  sequenceId: string
+  label: string
+  weight: Generated<number>
+  subject: string
+  body: string
+  stats: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type Server = {
+  id: string
+  organizationId: string
+  name: string
+  hostname: string
+  ipAddress: string
+  provider: string | null
+  status: Generated<string>
+  smtpConfig: unknown
+  imapConfig: unknown | null
+  lastCheckedAt: Timestamp | null
+  errorMessage: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type ServerConnectionLog = {
+  id: string
+  organizationId: string
+  serverId: string | null
+  connectionType: string
+  status: string
+  responseTime: number | null
+  errorMessage: string | null
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
 }
 export type Session = {
   id: string
@@ -97,6 +487,50 @@ export type Subscription = {
   cancelAtPeriodEnd: Generated<boolean | null>
   seats: number | null
 }
+export type ThreadLabel = {
+  id: string
+  organizationId: string
+  name: string
+  color: Generated<string>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type ThreadLabelAssignment = {
+  id: string
+  threadId: string
+  labelId: string
+  createdAt: Generated<Timestamp>
+}
+export type UniboxFolder = {
+  id: string
+  organizationId: string
+  name: string
+  icon: string | null
+  color: string | null
+  sortOrder: Generated<number>
+  isSystem: Generated<boolean>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type UniboxSavedView = {
+  id: string
+  organizationId: string
+  userId: string
+  name: string
+  filters: Generated<unknown>
+  sortOrder: Generated<number>
+  isShared: Generated<boolean>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type UnsubscribeEntry = {
+  id: string
+  organizationId: string
+  email: string
+  campaignId: string | null
+  reason: string | null
+  unsubscribedAt: Generated<Timestamp>
+}
 export type User = {
   id: string
   createdAt: Generated<Timestamp>
@@ -120,16 +554,63 @@ export type Verification = {
   createdAt: Generated<Timestamp>
   updatedAt: Generated<Timestamp>
 }
+export type WarmupStats = {
+  id: string
+  inboxId: string
+  date: Timestamp
+  sent: Generated<number>
+  inbox: Generated<number>
+  spam: Generated<number>
+  replies: Generated<number>
+  inboxRate: Generated<number>
+  createdAt: Generated<Timestamp>
+}
 export type DB = {
   account: Account
+  api_key: ApiKey
+  block_list_entry: BlockListEntry
+  bounce_log: BounceLog
+  campaign: Campaign
+  campaign_inbox: CampaignInbox
+  campaign_lead: CampaignLead
   credit_transaction: CreditTransaction
+  csv_import: CsvImport
+  domain: Domain
+  domain_health: DomainHealth
+  email: Email
+  email_send_log: EmailSendLog
+  email_thread: EmailThread
   example: Example
+  inbound_email: InboundEmail
+  inbox: Inbox
+  inbox_daily_stats: InboxDailyStats
+  inbox_issue: InboxIssue
+  integration: Integration
   invitation: Invitation
+  ip_address: IpAddress
+  ip_reputation: IpReputation
+  lead: Lead
+  lead_activity: LeadActivity
+  list: List
+  log: Log
   member: Member
   notification: Notification
   organization: Organization
+  provider_deliverability: ProviderDeliverability
+  reply_draft: ReplyDraft
+  reputation_alert: ReputationAlert
+  sequence: Sequence
+  sequence_variant: SequenceVariant
+  server: Server
+  server_connection_log: ServerConnectionLog
   session: Session
   subscription: Subscription
+  thread_label: ThreadLabel
+  thread_label_assignment: ThreadLabelAssignment
+  unibox_folder: UniboxFolder
+  unibox_saved_view: UniboxSavedView
+  unsubscribe_entry: UnsubscribeEntry
   user: User
   verification: Verification
+  warmup_stats: WarmupStats
 }

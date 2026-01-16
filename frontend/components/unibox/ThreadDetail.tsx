@@ -1,0 +1,461 @@
+'use client';
+
+import { useState } from 'react';
+import { format } from 'date-fns';
+import Link from 'next/link';
+import {
+  ArrowLeft,
+  Star,
+  Info,
+  Copy,
+  DollarSign,
+  ListTodo,
+  StickyNote,
+  UserPlus,
+  MoreHorizontal,
+  Clock,
+  Download,
+  ChevronDown,
+  Mail,
+  MailOpen,
+  Eye,
+  MousePointer,
+  Reply,
+  ArrowRight,
+  CheckCircle2,
+  Send,
+  ExternalLink,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  DropdownMenuSeparator,
+} from '@/components/ui/dropdown-menu';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { cn } from '@/lib/utils';
+import { useUpdateThread, useUpdateEmail } from '@/hooks/api/useUnibox';
+import { ReplyComposer } from './ReplyComposer';
+import type { ThreadWithEmails, DBInboundEmail } from '@shared/types/src';
+
+interface ThreadDetailProps {
+  thread: ThreadWithEmails;
+  loading: boolean;
+  organizationId: string;
+  onBack: () => void;
+}
+
+type LeadStatus = 'new' | 'contacted' | 'interested' | 'completed' | 'not_interested';
+
+const STATUS_OPTIONS: { value: LeadStatus; label: string; color: string }[] = [
+  { value: 'new', label: 'New', color: 'bg-gray-500' },
+  { value: 'contacted', label: 'Contacted', color: 'bg-blue-500' },
+  { value: 'interested', label: 'Interested', color: 'bg-yellow-500' },
+  { value: 'completed', label: 'Completed', color: 'bg-green-500' },
+  { value: 'not_interested', label: 'Not Interested', color: 'bg-red-500' },
+];
+
+export function ThreadDetail({
+  thread,
+  loading,
+  organizationId,
+  onBack,
+}: ThreadDetailProps) {
+  const [showReplyComposer, setShowReplyComposer] = useState(false);
+  const [activityFilter, setActivityFilter] = useState('all');
+  const [leadStatus, setLeadStatus] = useState<LeadStatus>('completed');
+  const updateThread = useUpdateThread(organizationId);
+  const updateEmail = useUpdateEmail(organizationId);
+
+  const handleToggleStar = () => {
+    updateThread.mutate({
+      threadId: thread.id,
+      isStarred: !thread.isStarred,
+    });
+  };
+
+  const handleCopyEmail = () => {
+    navigator.clipboard.writeText(thread.contactEmail);
+  };
+
+  const handleMarkEmailRead = (emailId: string, isRead: boolean) => {
+    updateEmail.mutate({
+      emailId,
+      isRead,
+    });
+  };
+
+  if (loading) {
+    return (
+      <div className="flex h-full flex-col bg-white">
+        <div className="border-b px-4 py-3">
+          <Skeleton className="h-8 w-full" />
+        </div>
+        <div className="flex-1 p-4 space-y-4">
+          <Skeleton className="h-12 w-3/4" />
+          <Skeleton className="h-32" />
+          <Skeleton className="h-48" />
+        </div>
+      </div>
+    );
+  }
+
+  // Get campaign name from thread
+  const campaignName = (thread as ThreadWithEmails & { campaignName?: string }).campaignName || 'Campaign';
+  const statusConfig = STATUS_OPTIONS.find(s => s.value === leadStatus) || STATUS_OPTIONS[3];
+
+  return (
+    <div className="flex h-full flex-col bg-white">
+      {/* Top Action Toolbar */}
+      <div className="flex items-center justify-between border-b px-4 py-2 bg-gray-50">
+        <div className="flex items-center gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            onClick={onBack}
+          >
+            <ArrowLeft className="h-4 w-4 md:hidden" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-gray-600 hover:text-gray-900 gap-1.5"
+          >
+            <DollarSign className="h-4 w-4" />
+            <span className="hidden sm:inline">Deal</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-gray-600 hover:text-gray-900 gap-1.5"
+          >
+            <ListTodo className="h-4 w-4" />
+            <span className="hidden sm:inline">Task</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-gray-600 hover:text-gray-900 gap-1.5"
+          >
+            <StickyNote className="h-4 w-4" />
+            <span className="hidden sm:inline">Notes</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-gray-600 hover:text-gray-900 gap-1.5"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span className="hidden sm:inline">Push Lead To</span>
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="sm" className="text-gray-600 hover:text-gray-900 gap-1.5">
+                <MoreHorizontal className="h-4 w-4" />
+                <span className="hidden sm:inline">More</span>
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuItem>Mark as spam</DropdownMenuItem>
+              <DropdownMenuItem>Block sender</DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-red-600">Delete conversation</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500">
+            <Clock className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500">
+            <Download className="h-4 w-4" />
+          </Button>
+          <Select defaultValue="unassigned">
+            <SelectTrigger className="h-8 w-32 text-xs">
+              <SelectValue placeholder="Assign to" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="unassigned">Assign to</SelectItem>
+              <SelectItem value="me">Assign to me</SelectItem>
+              <SelectItem value="team">Assign to team</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* Campaign Breadcrumb & Filters */}
+      <div className="flex items-center justify-between border-b px-4 py-3">
+        <div className="flex items-center gap-2 text-sm">
+          <Mail className="h-4 w-4 text-gray-400" />
+          <Link href="#" className="text-violet-600 hover:underline font-medium">
+            {campaignName}
+          </Link>
+          <span className="text-gray-400">•</span>
+          <Link href="#" className="text-violet-600 hover:underline flex items-center gap-1">
+            <ArrowRight className="h-3 w-3" />
+            Push to Subsequence
+          </Link>
+        </div>
+        <div className="flex items-center gap-3">
+          <Select value={activityFilter} onValueChange={setActivityFilter}>
+            <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectValue placeholder="All Activities" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All Activities</SelectItem>
+              <SelectItem value="emails">Emails only</SelectItem>
+              <SelectItem value="opens">Opens only</SelectItem>
+              <SelectItem value="clicks">Clicks only</SelectItem>
+              <SelectItem value="replies">Replies only</SelectItem>
+            </SelectContent>
+          </Select>
+          <Select value={leadStatus} onValueChange={(v) => setLeadStatus(v as LeadStatus)}>
+            <SelectTrigger className="h-8 w-36 text-xs">
+              <SelectValue placeholder="Mark lead as" />
+            </SelectTrigger>
+            <SelectContent>
+              {STATUS_OPTIONS.map((status) => (
+                <SelectItem key={status.value} value={status.value}>
+                  {status.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {/* Lead Header */}
+      <div className="flex items-center justify-between border-b px-4 py-4">
+        <div className="flex items-center gap-3">
+          <h2 className="text-lg font-semibold text-gray-900">
+            {thread.contactName || thread.contactEmail.split('@')[0]}
+          </h2>
+          <Button
+            variant="ghost"
+            size="icon"
+            className={cn('h-7 w-7', thread.isStarred && 'text-yellow-500')}
+            onClick={handleToggleStar}
+          >
+            <Star className={cn('h-4 w-4', thread.isStarred && 'fill-current')} />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-7 w-7 text-gray-400">
+            <Info className="h-4 w-4" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-gray-400"
+            onClick={handleCopyEmail}
+          >
+            <Copy className="h-4 w-4" />
+          </Button>
+          <Badge className={cn('ml-2 text-white text-xs', statusConfig.color)}>
+            <CheckCircle2 className="h-3 w-3 mr-1" />
+            {statusConfig.label}
+          </Badge>
+        </div>
+      </div>
+
+      {/* Promotional Banner (Optional - can be removed) */}
+      <div className="border-b bg-gradient-to-r from-violet-600 to-violet-700 px-4 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20">
+              <Star className="h-5 w-5 text-white" />
+            </div>
+            <div>
+              <h3 className="font-semibold text-white">Reply Agent by SmartAgents</h3>
+              <p className="text-sm text-violet-200">
+                Let agent draft your replies while you focus on closing deals.
+              </p>
+            </div>
+          </div>
+          <Button variant="secondary" size="sm" className="bg-white text-violet-700 hover:bg-gray-100">
+            Learn More
+          </Button>
+        </div>
+      </div>
+
+      {/* Activity Timeline */}
+      <div className="flex-1 overflow-y-auto">
+        <div className="divide-y">
+          {thread.emails.map((email, index) => (
+            <ActivityItem
+              key={email.id}
+              email={email}
+              campaignName={campaignName}
+              sequenceStep={index + 1}
+              onMarkRead={(isRead) => handleMarkEmailRead(email.id, isRead)}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* Reply Section */}
+      {showReplyComposer ? (
+        <ReplyComposer
+          organizationId={organizationId}
+          threadId={thread.id}
+          toAddress={thread.contactEmail}
+          lastEmail={thread.emails[thread.emails.length - 1]}
+          onClose={() => setShowReplyComposer(false)}
+        />
+      ) : (
+        <div className="border-t p-4 bg-gray-50">
+          <Button
+            onClick={() => setShowReplyComposer(true)}
+            className="w-full bg-violet-600 hover:bg-violet-700"
+          >
+            <Reply className="mr-2 h-4 w-4" />
+            Reply
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface ActivityItemProps {
+  email: DBInboundEmail;
+  campaignName: string;
+  sequenceStep: number;
+  onMarkRead: (isRead: boolean) => void;
+}
+
+function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: ActivityItemProps) {
+  const [expanded, setExpanded] = useState(false);
+  const formattedDate = format(new Date(email.receivedAt), "MMM d, yyyy, h:mm a 'EST'");
+  const isReply = !email.isRead || email.fromAddress !== email.toAddress;
+
+  return (
+    <div className="py-4 px-4">
+      {/* Activity Header */}
+      <div className="flex items-start justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-green-100">
+            {isReply ? (
+              <Reply className="h-4 w-4 text-green-600" />
+            ) : (
+              <Send className="h-4 w-4 text-blue-600" />
+            )}
+          </div>
+          <div>
+            <p className="text-sm text-gray-700">
+              {isReply ? 'Replied to' : 'Sent via'}{' '}
+              <Link href="#" className="text-violet-600 hover:underline font-medium">
+                {campaignName}
+              </Link>{' '}
+              <span className="text-gray-500">(Email Sequence: {sequenceStep})</span>{' '}
+              on {formattedDate}
+            </p>
+          </div>
+        </div>
+        {isReply && (
+          <Button variant="ghost" size="sm" className="text-gray-500 hover:text-gray-700">
+            Ignore Reply
+          </Button>
+        )}
+      </div>
+
+      {/* Email Card */}
+      <div className="ml-10 rounded-lg border bg-white">
+        <button
+          onClick={() => {
+            setExpanded(!expanded);
+            if (!email.isRead) {
+              onMarkRead(true);
+            }
+          }}
+          className="w-full text-left"
+        >
+          {/* Subject */}
+          <div className="px-4 py-3 border-b">
+            <h4 className="font-medium text-gray-900">{email.subject || '(No Subject)'}</h4>
+          </div>
+
+          {/* From/To */}
+          <div className="px-4 py-3 space-y-2">
+            <div className="flex items-center gap-2 text-sm">
+              <Mail className="h-4 w-4 text-gray-400" />
+              <span className="font-medium text-gray-900">
+                {email.fromAddress.split('@')[0]}
+              </span>
+              <span className="text-gray-500">{email.fromAddress}</span>
+            </div>
+            <div className="flex items-center gap-2 text-sm">
+              <ArrowRight className="h-4 w-4 text-gray-400" />
+              <span className="text-gray-500">To: {email.toAddress}</span>
+            </div>
+          </div>
+
+          {/* Preview */}
+          {!expanded && (
+            <div className="px-4 py-3 border-t">
+              <p className="text-sm text-gray-600 line-clamp-2">
+                {email.bodyPreview || email.bodyText?.slice(0, 200)}
+              </p>
+            </div>
+          )}
+        </button>
+
+        {/* Expanded Body */}
+        {expanded && (
+          <div className="px-4 py-4 border-t">
+            <div
+              className="prose prose-sm max-w-none text-gray-700"
+              dangerouslySetInnerHTML={{
+                __html: email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Expand/Collapse Indicator */}
+        <div className="flex justify-center py-2 border-t">
+          <button
+            onClick={() => setExpanded(!expanded)}
+            className="text-gray-400 hover:text-gray-600"
+          >
+            <ChevronDown className={cn('h-5 w-5 transition-transform', expanded && 'rotate-180')} />
+          </button>
+        </div>
+
+        {/* Reply Actions */}
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-gray-50 rounded-b-lg">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+            <Reply className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </div>
+      </div>
+
+      {/* Additional Activity Indicators */}
+      <div className="ml-10 mt-3 flex items-center gap-2 text-sm text-gray-500">
+        <Eye className="h-4 w-4" />
+        <span>
+          Lead opened the{' '}
+          <Link href="#" className="text-violet-600 hover:underline">
+            {campaignName}
+          </Link>{' '}
+          (Email Sequence: {sequenceStep}) on {formattedDate}
+        </span>
+      </div>
+    </div>
+  );
+}

@@ -4,7 +4,7 @@ import { useSession } from "@/lib/auth-client";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import AuthCard from "@/components/AuthCard";
-import Button from "@/components/ui/Button";
+import Button from "@/components/ui/button";
 
 export default function AcceptInvitationPage() {
   const { data: session, isPending } = useSession();

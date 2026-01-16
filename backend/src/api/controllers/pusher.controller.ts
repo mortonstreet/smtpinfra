@@ -1,6 +1,11 @@
 import { AuthRequestHandler } from '@/types/handlers'
 import { authorizeChannel } from '@/clients/pusher.client'
-import { privateUserChannelPrefix, PusherAuthRequest } from '@shared/types/src'
+import {
+  privateUserChannelPrefix,
+  privateOrgChannelPrefix,
+  PusherAuthRequest,
+} from '@shared/types/src'
+import * as organizationRepository from '@/repositories/organization.repository'
 
 export const authChannel: AuthRequestHandler<PusherAuthRequest> = async (
   req,
@@ -9,18 +14,35 @@ export const authChannel: AuthRequestHandler<PusherAuthRequest> = async (
   const { socket_id, channel_name } = req.validated
   const user = req.user
 
-  // Only allow private-user-{userId} channels where userId matches the authenticated user
-  if (!channel_name.startsWith(privateUserChannelPrefix)) {
-    res.status(403).json({ error: 'Invalid channel' })
+  // Handle private-user-{userId} channels
+  if (channel_name.startsWith(privateUserChannelPrefix)) {
+    const channelUserId = channel_name.replace(privateUserChannelPrefix, '')
+    if (channelUserId !== user.id) {
+      res.status(403).json({ error: 'Forbidden' })
+      return
+    }
+
+    const authResponse = authorizeChannel(socket_id, channel_name)
+    res.json(authResponse)
     return
   }
 
-  const channelUserId = channel_name.replace(privateUserChannelPrefix, '')
-  if (channelUserId !== user.id) {
-    res.status(403).json({ error: 'Forbidden' })
+  // Handle private-org-{orgId} channels
+  if (channel_name.startsWith(privateOrgChannelPrefix)) {
+    const channelOrgId = channel_name.replace(privateOrgChannelPrefix, '')
+
+    // Check if user is a member of this organization
+    try {
+      await organizationRepository.findMember(channelOrgId, user.id)
+    } catch {
+      res.status(403).json({ error: 'Forbidden' })
+      return
+    }
+
+    const authResponse = authorizeChannel(socket_id, channel_name)
+    res.json(authResponse)
     return
   }
 
-  const authResponse = authorizeChannel(socket_id, channel_name)
-  res.json(authResponse)
+  res.status(403).json({ error: 'Invalid channel' })
 }

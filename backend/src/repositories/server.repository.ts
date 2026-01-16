@@ -1,0 +1,149 @@
+import { db } from '@/lib/db'
+import { withIdAndTimestamps, withTimestamps } from './utils'
+import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
+
+export const findAll = async (organizationId: string): Promise<DBServer[]> => {
+  return await db
+    .selectFrom('server')
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .orderBy('createdAt', 'desc')
+    .execute()
+}
+
+export const findById = async (
+  organizationId: string,
+  id: string,
+): Promise<DBServer | undefined> => {
+  return await db
+    .selectFrom('server')
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const create = async (
+  data: Omit<InsertDBServer, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<DBServer> => {
+  const server = await db
+    .insertInto('server')
+    .values(withIdAndTimestamps(data, true))
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return server
+}
+
+export const update = async (
+  organizationId: string,
+  id: string,
+  data: Omit<UpdateDBServer, 'id' | 'organizationId' | 'createdAt'>,
+): Promise<DBServer | undefined> => {
+  return await db
+    .updateTable('server')
+    .set(withTimestamps(data))
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const remove = async (
+  organizationId: string,
+  id: string,
+): Promise<boolean> => {
+  const result = await db
+    .deleteFrom('server')
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .executeTakeFirst()
+  return result.numDeletedRows > 0n
+}
+
+export const updateStatus = async (
+  organizationId: string,
+  id: string,
+  status: string,
+  errorMessage?: string | null,
+): Promise<DBServer | undefined> => {
+  return await db
+    .updateTable('server')
+    .set({
+      status,
+      errorMessage,
+      lastCheckedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', id)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const getServerWithCounts = async (
+  organizationId: string,
+  id: string,
+) => {
+  const server = await findById(organizationId, id)
+  if (!server) return undefined
+
+  const [ipCount, domainCount, inboxCount] = await Promise.all([
+    db
+      .selectFrom('ip_address')
+      .where('serverId', '=', id)
+      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .executeTakeFirst(),
+    db
+      .selectFrom('domain')
+      .where('serverId', '=', id)
+      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .executeTakeFirst(),
+    db
+      .selectFrom('inbox')
+      .where('serverId', '=', id)
+      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .executeTakeFirst(),
+  ])
+
+  return {
+    ...server,
+    ipCount: ipCount?.count ?? 0,
+    domainCount: domainCount?.count ?? 0,
+    inboxCount: inboxCount?.count ?? 0,
+  }
+}
+
+export const getAllServersWithCounts = async (organizationId: string) => {
+  const servers = await findAll(organizationId)
+
+  const serversWithCounts = await Promise.all(
+    servers.map(async (server) => {
+      const [ipCount, domainCount, inboxCount] = await Promise.all([
+        db
+          .selectFrom('ip_address')
+          .where('serverId', '=', server.id)
+          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .executeTakeFirst(),
+        db
+          .selectFrom('domain')
+          .where('serverId', '=', server.id)
+          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .executeTakeFirst(),
+        db
+          .selectFrom('inbox')
+          .where('serverId', '=', server.id)
+          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .executeTakeFirst(),
+      ])
+
+      return {
+        ...server,
+        ipCount: ipCount?.count ?? 0,
+        domainCount: domainCount?.count ?? 0,
+        inboxCount: inboxCount?.count ?? 0,
+      }
+    }),
+  )
+
+  return serversWithCounts
+}

@@ -1,10 +1,20 @@
 import { Router } from 'express'
-import exampleRoutes from './example'
 import adminRoutes from './admin'
 import organizationRoutes from './organization'
 import userRoutes from './user'
 import notificationRoutes from './notification'
 import pusherRoutes from './pusher'
+import settingsRoutes from './settings'
+import reputationRoutes from './reputation'
+import logRoutes from './logs'
+import dashboardRoutes from './dashboard'
+import uniboxRoutes from './unibox'
+import listsRoutes from './lists'
+import leadsRoutes from './leads'
+import blocklistRoutes from './blocklist'
+import unsubscribesRoutes from './unsubscribes'
+import campaignsRoutes from './campaigns'
+import serversRoutes from './servers'
 
 const router = Router()
 
@@ -12,12 +22,22 @@ router.get('/health', (req, res) => {
   res.json({ status: 'ok' })
 })
 
-router.use('/example', exampleRoutes)
 router.use('/admin', adminRoutes)
 router.use('/organization', organizationRoutes)
 router.use('/user', userRoutes)
 router.use('/notifications', notificationRoutes)
 router.use('/pusher', pusherRoutes)
+router.use('/workspaces', settingsRoutes)
+router.use('/reputation', reputationRoutes)
+router.use('/logs', logRoutes)
+router.use('/dashboard', dashboardRoutes)
+router.use('/unibox', uniboxRoutes)
+router.use('/lists', listsRoutes)
+router.use('/leads', leadsRoutes)
+router.use('/blocklist', blocklistRoutes)
+router.use('/unsubscribes', unsubscribesRoutes)
+router.use('/campaigns', campaignsRoutes)
+router.use('/infrastructure', serversRoutes)
 router.use('/sentry', (req, res) => {
   throw new Error('Testing sentry error')
 })

@@ -9,40 +9,40 @@ export const themeConfig = {
   // Layout: "sidebar" | "topnavWithSidebar" | "sidebarWithTopbar"
   layout: "sidebarWithTopbar" as LayoutType,
 
-  // Theme colors (hex values)
+  // Theme colors (hex values) - Light Black & White Theme
   colors: {
-    // Core
-    primary: "#6366f1",
+    // Core - Clean white backgrounds with black primary
+    primary: "#000000",
     primaryForeground: "#ffffff",
-    secondary: "#1e1b4b",
-    secondaryForeground: "#e0e7ff",
-    background: "#0f0f23",
-    foreground: "#e2e8f0",
-    card: "#1a1a2e",
-    cardForeground: "#e2e8f0",
-    muted: "#1e293b",
-    mutedForeground: "#94a3b8",
-    accent: "#312e81",
-    accentForeground: "#c7d2fe",
-    destructive: "#ef4444",
+    secondary: "#f5f5f5",
+    secondaryForeground: "#262626",
+    background: "#ffffff",
+    foreground: "#0a0a0a",
+    card: "#ffffff",
+    cardForeground: "#0a0a0a",
+    muted: "#f5f5f5",
+    mutedForeground: "#737373",
+    accent: "#f5f5f5",
+    accentForeground: "#0a0a0a",
+    destructive: "#dc2626",
     destructiveForeground: "#ffffff",
-    border: "#334155",
-    input: "#334155",
-    ring: "#6366f1",
-    // Charts
-    chart1: "#6366f1",
-    chart2: "#8b5cf6",
-    chart3: "#a78bfa",
-    chart4: "#818cf8",
-    chart5: "#c084fc",
-    // Sidebar
-    sidebar: "#1a1a2e",
-    sidebarForeground: "#e2e8f0",
-    sidebarPrimary: "#6366f1",
+    border: "#e5e5e5",
+    input: "#e5e5e5",
+    ring: "#000000",
+    // Charts - Grayscale palette
+    chart1: "#0a0a0a",
+    chart2: "#404040",
+    chart3: "#737373",
+    chart4: "#a3a3a3",
+    chart5: "#d4d4d4",
+    // Sidebar - Light gray sidebar
+    sidebar: "#fafafa",
+    sidebarForeground: "#262626",
+    sidebarPrimary: "#000000",
     sidebarPrimaryForeground: "#ffffff",
-    sidebarAccent: "#312e81",
-    sidebarAccentForeground: "#c7d2fe",
-    sidebarBorder: "#334155",
+    sidebarAccent: "#f5f5f5",
+    sidebarAccentForeground: "#0a0a0a",
+    sidebarBorder: "#e5e5e5",
   },
 
   // Border radius (in pixels)
@@ -53,10 +53,10 @@ export const themeConfig = {
     xl: 14,
   },
 
-  // Typography
+  // Typography - Inter for UI, JetBrains Mono for code
   typography: {
-    fontFamily: "var(--font-geist-sans)",
-    fontMono: "var(--font-geist-mono)",
+    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    fontMono: "'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, Consolas, monospace",
   },
 };
 

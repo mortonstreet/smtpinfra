@@ -1,0 +1,407 @@
+import { Worker, Job } from 'bullmq'
+import { ImapSyncEvent, ImapSyncEventType, QueueName } from '@/types/queues'
+import { config } from '@/config'
+import { setRequestContext } from '@/lib/context'
+import logger from '@/lib/logger'
+import Sentry from '@/lib/sentry'
+import { db } from '@/lib/db'
+import * as uniboxRepository from '@/repositories/unibox.repository'
+import { pushNewEmail, pushThreadUpdated } from '@/clients/pusher.client'
+import type { NewEmailPayload, ThreadUpdatedPayload } from '@shared/types/src'
+
+// Types for IMAP credentials
+interface ImapCredentials {
+  host: string
+  port: number
+  user: string
+  password: string
+  tls?: boolean
+}
+
+interface ParsedEmail {
+  messageId: string
+  inReplyTo?: string
+  from: string
+  to: string
+  subject: string
+  text: string
+  html?: string
+  date: Date
+}
+
+/**
+ * Mock IMAP fetch - in production, use imapflow library
+ * Note: Install imapflow with `pnpm add imapflow --filter backend`
+ */
+async function fetchEmailsFromImap(
+  credentials: ImapCredentials,
+  since: Date,
+): Promise<ParsedEmail[]> {
+  // In production, implement actual IMAP connection:
+  // const { ImapFlow } = require('imapflow')
+  // const client = new ImapFlow({
+  //   host: credentials.host,
+  //   port: credentials.port,
+  //   secure: credentials.tls,
+  //   auth: { user: credentials.user, pass: credentials.password }
+  // })
+  // await client.connect()
+  // const mailbox = await client.mailboxOpen('INBOX')
+  // const messages = await client.fetch({ since }, { source: true, envelope: true })
+  // ...
+
+  logger.info(
+    { host: credentials.host, since },
+    'IMAP fetch called (mock implementation)',
+  )
+
+  // Return empty array for mock - implement actual IMAP in production
+  return []
+}
+
+/**
+ * Generate or get thread ID for an email
+ */
+async function getOrCreateThread(
+  organizationId: string,
+  contactEmail: string,
+  contactName: string | undefined,
+): Promise<string> {
+  // Try to find existing thread
+  const existingThread = await db
+    .selectFrom('email_thread')
+    .where('organizationId', '=', organizationId)
+    .where('contactEmail', '=', contactEmail)
+    .selectAll()
+    .executeTakeFirst()
+
+  if (existingThread) {
+    return existingThread.id
+  }
+
+  // Create new thread
+  const thread = await uniboxRepository.createThread({
+    organizationId,
+    contactEmail,
+    contactName: contactName ?? null,
+    lastEmailAt: new Date(),
+    emailCount: 0,
+    unreadCount: 0,
+  })
+
+  return thread.id
+}
+
+/**
+ * Link email to campaign/lead if it's a reply
+ */
+async function findOriginalEmail(
+  organizationId: string,
+  inReplyTo: string | undefined,
+): Promise<{ campaignId?: string; leadId?: string } | null> {
+  if (!inReplyTo) return null
+
+  // Check sent emails table for the original message
+  const sentEmail = await db
+    .selectFrom('email')
+    .where('organizationId', '=', organizationId)
+    .where('messageId', '=', inReplyTo)
+    .select(['campaignId', 'leadId'])
+    .executeTakeFirst()
+
+  if (sentEmail) {
+    return {
+      campaignId: sentEmail.campaignId ?? undefined,
+      leadId: sentEmail.leadId ?? undefined,
+    }
+  }
+
+  return null
+}
+
+/**
+ * Update lead status when they reply
+ */
+async function updateLeadStatusOnReply(leadId: string) {
+  await db
+    .updateTable('lead')
+    .set({
+      status: 'replied',
+      updatedAt: new Date(),
+    })
+    .where('id', '=', leadId)
+    .execute()
+
+  logger.info({ leadId }, 'Updated lead status to replied')
+}
+
+/**
+ * Process emails from a single inbox
+ */
+async function processInboxSync(organizationId: string, inboxId: string) {
+  logger.info({ organizationId, inboxId }, 'Processing inbox IMAP sync')
+
+  // Get inbox with credentials
+  const inbox = await db
+    .selectFrom('inbox')
+    .where('id', '=', inboxId)
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .executeTakeFirst()
+
+  if (!inbox) {
+    logger.warn({ inboxId }, 'Inbox not found')
+    return
+  }
+
+  if (!inbox.imapCredentials) {
+    logger.debug({ inboxId }, 'Inbox has no IMAP credentials, skipping')
+    return
+  }
+
+  const credentials = inbox.imapCredentials as ImapCredentials
+
+  // Get last sync time from stats
+  const stats = inbox.stats as { lastImapSyncAt?: string }
+  const lastSyncAt = stats?.lastImapSyncAt
+    ? new Date(stats.lastImapSyncAt)
+    : new Date(Date.now() - 24 * 60 * 60 * 1000) // Default to 24 hours ago
+
+  // Fetch new emails
+  const emails = await fetchEmailsFromImap(credentials, lastSyncAt)
+
+  logger.info({ inboxId, count: emails.length }, 'Fetched emails from IMAP')
+
+  // Process each email
+  for (const email of emails) {
+    try {
+      // Get or create thread
+      const threadId = await getOrCreateThread(
+        organizationId,
+        email.from,
+        undefined, // Extract name from email address if needed
+      )
+
+      // Check if this is a reply to one of our campaigns
+      const original = await findOriginalEmail(organizationId, email.inReplyTo)
+
+      // Create preview (first 200 chars of text)
+      const bodyPreview = email.text.substring(0, 200).replace(/\s+/g, ' ')
+
+      // Create inbound email record
+      const inboundEmail = await uniboxRepository.createEmail({
+        organizationId,
+        inboxId,
+        threadId,
+        fromAddress: email.from,
+        toAddress: email.to,
+        subject: email.subject,
+        bodyPreview,
+        bodyHtml: email.html ?? null,
+        bodyText: email.text,
+        messageId: email.messageId,
+        inReplyTo: email.inReplyTo ?? null,
+        campaignId: original?.campaignId ?? null,
+        leadId: original?.leadId ?? null,
+        isRead: false,
+        isStarred: false,
+        isArchived: false,
+        receivedAt: email.date,
+      })
+
+      // Update thread stats
+      const thread = await uniboxRepository.incrementThreadCounts(
+        organizationId,
+        threadId,
+      )
+
+      // Update lead status if this is a campaign reply
+      if (original?.leadId) {
+        await updateLeadStatusOnReply(original.leadId)
+      }
+
+      // Send real-time notification
+      const newEmailPayload: NewEmailPayload = {
+        threadId,
+        emailId: inboundEmail.id,
+        fromAddress: email.from,
+        subject: email.subject,
+        bodyPreview,
+        receivedAt: email.date.toISOString(),
+        inboxId,
+      }
+      await pushNewEmail(organizationId, newEmailPayload)
+
+      // Send thread updated notification
+      if (thread) {
+        const threadUpdatedPayload: ThreadUpdatedPayload = {
+          threadId,
+          unreadCount: thread.unreadCount,
+          lastEmailAt: thread.lastEmailAt.toISOString(),
+          emailCount: thread.emailCount,
+        }
+        await pushThreadUpdated(organizationId, threadUpdatedPayload)
+      }
+
+      logger.info(
+        { emailId: inboundEmail.id, from: email.from, threadId },
+        'Processed inbound email',
+      )
+    } catch (error) {
+      logger.error(
+        { error, messageId: email.messageId },
+        'Failed to process email',
+      )
+      Sentry.captureException(error, {
+        extra: { messageId: email.messageId, from: email.from },
+      })
+    }
+  }
+
+  // Update last sync time
+  await db
+    .updateTable('inbox')
+    .set({
+      stats: {
+        ...stats,
+        lastImapSyncAt: new Date().toISOString(),
+      },
+      updatedAt: new Date(),
+    })
+    .where('id', '=', inboxId)
+    .execute()
+
+  logger.info(
+    { inboxId, processed: emails.length },
+    'Inbox IMAP sync completed',
+  )
+}
+
+/**
+ * Process IMAP sync for all inboxes
+ */
+async function processAllInboxesSync(organizationId?: string) {
+  logger.info({ organizationId }, 'Processing all inboxes IMAP sync')
+
+  // Get all active inboxes with IMAP credentials
+  let query = db
+    .selectFrom('inbox')
+    .where('status', '=', 'active')
+    .where('imapCredentials', 'is not', null)
+    .select(['id', 'organizationId'])
+
+  if (organizationId) {
+    query = query.where('organizationId', '=', organizationId)
+  }
+
+  const inboxes = await query.execute()
+
+  logger.info({ count: inboxes.length }, 'Found inboxes to sync')
+
+  // Process each inbox with a small delay
+  for (const inbox of inboxes) {
+    try {
+      await processInboxSync(inbox.organizationId, inbox.id)
+      // Small delay between inboxes
+      await new Promise((resolve) => setTimeout(resolve, 2000))
+    } catch (error) {
+      logger.error({ error, inboxId: inbox.id }, 'Failed to sync inbox')
+      Sentry.captureException(error, {
+        extra: { inboxId: inbox.id },
+      })
+    }
+  }
+
+  logger.info({ count: inboxes.length }, 'All inboxes IMAP sync completed')
+}
+
+export class ImapSyncWorker {
+  private worker: Worker<ImapSyncEvent>
+
+  constructor() {
+    this.worker = new Worker<ImapSyncEvent>(
+      QueueName.IMAP_SYNC,
+      async (job: Job<ImapSyncEvent>) => {
+        setRequestContext('jobId', job.id)
+
+        try {
+          await Sentry.withScope(async (scope) => {
+            scope.setContext('job', {
+              id: job.id,
+              name: job.name,
+              data: job.data,
+            })
+
+            logger.info(
+              { jobId: job.id, type: job.data.type },
+              'Processing IMAP sync job',
+            )
+
+            switch (job.data.type) {
+              case ImapSyncEventType.SYNC_ALL_INBOXES:
+                await processAllInboxesSync(job.data.organizationId)
+                break
+
+              case ImapSyncEventType.SYNC_INBOX:
+                await processInboxSync(
+                  job.data.organizationId,
+                  job.data.inboxId,
+                )
+                break
+
+              default:
+                // TypeScript exhaustiveness check
+                const _exhaustive: never = job.data
+                throw new Error(
+                  `Unknown event type: ${(_exhaustive as ImapSyncEvent).type}`,
+                )
+            }
+          })
+        } catch (error) {
+          logger.error(
+            { error, jobId: job.id },
+            'Failed to process IMAP sync job',
+          )
+          Sentry.captureException(error, {
+            extra: {
+              jobId: job.id,
+              jobName: job.name,
+              jobData: job.data,
+            },
+          })
+          throw error
+        }
+      },
+      {
+        connection: {
+          url: config.redis.url,
+          ...(config.redis.useTLS && {
+            tls: {
+              rejectUnauthorized: false,
+            },
+          }),
+        },
+        concurrency: 3, // Process up to 3 inbox syncs concurrently
+      },
+    )
+
+    // Event listeners for monitoring
+    this.worker.on('completed', (job) => {
+      logger.info(
+        { jobId: job.id, type: job.data.type },
+        'IMAP sync job completed',
+      )
+    })
+
+    this.worker.on('failed', (job, error) => {
+      logger.error(
+        { jobId: job?.id, type: job?.data.type, error: error.message },
+        'IMAP sync job failed',
+      )
+    })
+  }
+
+  async close() {
+    await this.worker.close()
+  }
+}

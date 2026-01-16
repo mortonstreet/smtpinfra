@@ -1,0 +1,403 @@
+"use client";
+
+import { useState, useMemo } from "react";
+import { Plus, Mail, Download, Search, Filter, Settings } from "lucide-react";
+import {
+  useMailboxes,
+  useMailboxesStats,
+  useToggleWarmup,
+  useConfigureWarmup,
+  useBulkMailboxOperation,
+  useDeleteMailbox,
+  useTestMailboxConnection,
+  type MailboxWithStats,
+} from "@/hooks/api/useMailboxes";
+import { toast } from "sonner";
+import {
+  MailboxesTable,
+  BulkActionsBar,
+  WarmupConfigModal,
+  type MailboxRowData,
+} from "@/components/mailboxes";
+import AddInboxModal from "@/components/servers/AddInboxModal";
+
+function StatsCard({ label, value, subtext }: { label: string; value: string | number; subtext?: string }) {
+  return (
+    <div className="rounded-lg border bg-white p-4">
+      <p className="text-sm text-gray-500">{label}</p>
+      <p className="text-2xl font-semibold text-gray-900">{value}</p>
+      {subtext && <p className="text-xs text-gray-400 mt-1">{subtext}</p>}
+    </div>
+  );
+}
+
+export default function MailboxesPage() {
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
+  const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const [warmupFilter, setWarmupFilter] = useState<string>("all");
+
+  const { data: mailboxes, isLoading } = useMailboxes();
+  const { data: stats } = useMailboxesStats();
+  const toggleWarmup = useToggleWarmup();
+  const configureWarmup = useConfigureWarmup();
+  const bulkOperation = useBulkMailboxOperation();
+  const deleteMailbox = useDeleteMailbox();
+  const testConnection = useTestMailboxConnection();
+
+  // Filter mailboxes
+  const filteredMailboxes = useMemo(() => {
+    if (!mailboxes) return [];
+
+    return mailboxes.filter((m) => {
+      // Search filter
+      if (searchQuery) {
+        const query = searchQuery.toLowerCase();
+        if (!m.email.toLowerCase().includes(query) &&
+            !m.displayName.toLowerCase().includes(query) &&
+            !(m.serverName?.toLowerCase().includes(query))) {
+          return false;
+        }
+      }
+
+      // Status filter
+      if (statusFilter !== "all" && m.status !== statusFilter) {
+        return false;
+      }
+
+      // Warmup filter
+      if (warmupFilter === "enabled" && !m.warmupEnabled) return false;
+      if (warmupFilter === "disabled" && m.warmupEnabled) return false;
+      if (warmupFilter === "issues" && !m.hasIssue) return false;
+
+      return true;
+    });
+  }, [mailboxes, searchQuery, statusFilter, warmupFilter]);
+
+  // Convert to table row data
+  const tableData: MailboxRowData[] = useMemo(() => {
+    return filteredMailboxes.map((m) => ({
+      id: m.id,
+      email: m.email,
+      displayName: m.displayName,
+      serverId: m.serverId,
+      serverName: m.serverName,
+      status: m.status,
+      dailySent: m.dailySent,
+      dailyLimit: m.dailyLimit,
+      warmupEnabled: m.warmupEnabled,
+      warmupReputation: m.warmupReputation,
+      hasIssue: m.hasIssue,
+      issueSeverity: m.issueSeverity,
+      issueMessage: m.issueMessage,
+    }));
+  }, [filteredMailboxes]);
+
+  const handleSelectAll = (selected: boolean) => {
+    if (selected) {
+      setSelectedIds(tableData.map((m) => m.id));
+    } else {
+      setSelectedIds([]);
+    }
+  };
+
+  const handleSelectOne = (id: string, selected: boolean) => {
+    if (selected) {
+      setSelectedIds([...selectedIds, id]);
+    } else {
+      setSelectedIds(selectedIds.filter((i) => i !== id));
+    }
+  };
+
+  const handleToggleWarmup = async (id: string, enabled: boolean) => {
+    try {
+      await toggleWarmup.mutateAsync({ inboxId: id, enabled });
+      toast.success(`Warmup ${enabled ? "enabled" : "disabled"}`);
+    } catch {
+      toast.error("Failed to update warmup status");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm("Are you sure you want to delete this mailbox?")) return;
+    try {
+      await deleteMailbox.mutateAsync(id);
+      toast.success("Mailbox deleted successfully");
+      setSelectedIds(selectedIds.filter((i) => i !== id));
+    } catch {
+      toast.error("Failed to delete mailbox");
+    }
+  };
+
+  const handleConfigure = (id: string) => {
+    const mailbox = mailboxes?.find((m) => m.id === id);
+    if (mailbox) {
+      setConfigMailbox(mailbox);
+      setIsConfigModalOpen(true);
+    }
+  };
+
+  const handleTestConnection = async (id: string) => {
+    try {
+      const result = await testConnection.mutateAsync(id);
+      if (result.smtp.success && result.imap.success) {
+        toast.success("Connection test successful!");
+      } else if (result.smtp.success) {
+        toast.warning("SMTP connected, but IMAP failed");
+      } else if (result.imap.success) {
+        toast.warning("IMAP connected, but SMTP failed");
+      } else {
+        toast.error("Connection test failed");
+      }
+    } catch {
+      toast.error("Failed to test connection");
+    }
+  };
+
+  const handleBulkEnableWarmup = async () => {
+    try {
+      await bulkOperation.mutateAsync({ action: "enable_warmup", inboxIds: selectedIds });
+      toast.success(`Warmup enabled for ${selectedIds.length} mailbox(es)`);
+      setSelectedIds([]);
+    } catch {
+      toast.error("Failed to enable warmup");
+    }
+  };
+
+  const handleBulkDisableWarmup = async () => {
+    try {
+      await bulkOperation.mutateAsync({ action: "disable_warmup", inboxIds: selectedIds });
+      toast.success(`Warmup disabled for ${selectedIds.length} mailbox(es)`);
+      setSelectedIds([]);
+    } catch {
+      toast.error("Failed to disable warmup");
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (!confirm(`Are you sure you want to delete ${selectedIds.length} mailbox(es)?`)) return;
+    try {
+      await bulkOperation.mutateAsync({ action: "delete", inboxIds: selectedIds });
+      toast.success(`${selectedIds.length} mailbox(es) deleted`);
+      setSelectedIds([]);
+    } catch {
+      toast.error("Failed to delete mailboxes");
+    }
+  };
+
+  const handleSaveWarmupConfig = async (config: Parameters<typeof configureWarmup.mutateAsync>[0]["data"]) => {
+    if (!configMailbox) return;
+    await configureWarmup.mutateAsync({ inboxId: configMailbox.id, data: config });
+    toast.success("Warmup configuration saved");
+  };
+
+  const handleExport = () => {
+    if (!filteredMailboxes || filteredMailboxes.length === 0) {
+      toast.error("No mailboxes to export");
+      return;
+    }
+
+    const csvContent = [
+      ["Email", "Display Name", "Status", "Server", "Daily Sent", "Daily Limit", "Warmup Enabled", "Warmup Reputation", "Has Issue"].join(","),
+      ...filteredMailboxes.map(m => [
+        m.email,
+        m.displayName || "",
+        m.status,
+        m.serverName || "",
+        m.dailySent,
+        m.dailyLimit,
+        m.warmupEnabled ? "Yes" : "No",
+        `${m.warmupReputation}%`,
+        m.hasIssue ? "Yes" : "No",
+      ].map(cell => `"${cell}"`).join(","))
+    ].join("\n");
+
+    const blob = new Blob([csvContent], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "mailboxes.csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    toast.success("Mailboxes exported successfully");
+  };
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen p-6">
+        <div className="max-w-7xl mx-auto">
+          <div className="animate-pulse space-y-4">
+            <div className="h-8 w-48 bg-gray-200 rounded"></div>
+            <div className="grid grid-cols-4 gap-4">
+              {[1, 2, 3, 4].map((i) => (
+                <div key={i} className="h-24 bg-gray-200 rounded-lg"></div>
+              ))}
+            </div>
+            <div className="h-96 bg-gray-200 rounded-xl"></div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6">
+      <div className="max-w-7xl mx-auto space-y-6">
+        {/* Header */}
+        <div className="flex items-center justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900">Email Accounts</h1>
+            <p className="text-gray-500 mt-1">
+              Manage your mailboxes, warmup settings, and daily limits
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleExport}
+              disabled={!filteredMailboxes || filteredMailboxes.length === 0}
+              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Download className="h-4 w-4" />
+              Export
+            </button>
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Add Mailbox
+            </button>
+          </div>
+        </div>
+
+        {/* Stats */}
+        {stats && (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <StatsCard label="Total Mailboxes" value={stats.totalMailboxes} />
+            <StatsCard
+              label="Warmup Enabled"
+              value={stats.warmupEnabled}
+              subtext={`${((stats.warmupEnabled / (stats.totalMailboxes || 1)) * 100).toFixed(0)}% of total`}
+            />
+            <StatsCard
+              label="Avg Reputation"
+              value={`${stats.avgWarmupReputation?.toFixed(0) ?? 0}%`}
+            />
+            <StatsCard
+              label="Issues"
+              value={stats.withIssues}
+              subtext={stats.withIssues > 0 ? "Need attention" : "All healthy"}
+            />
+          </div>
+        )}
+
+        {/* Filters */}
+        <div className="flex items-center gap-4">
+          <div className="relative flex-1 max-w-md">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+            <input
+              type="text"
+              placeholder="Search mailboxes..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-neutral-500 focus:border-transparent"
+            />
+          </div>
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-gray-400" />
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+            >
+              <option value="all">All Status</option>
+              <option value="active">Active</option>
+              <option value="paused">Paused</option>
+              <option value="disabled">Disabled</option>
+            </select>
+            <select
+              value={warmupFilter}
+              onChange={(e) => setWarmupFilter(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+            >
+              <option value="all">All Warmup</option>
+              <option value="enabled">Warmup Enabled</option>
+              <option value="disabled">Warmup Disabled</option>
+              <option value="issues">With Issues</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Bulk Actions */}
+        <BulkActionsBar
+          selectedCount={selectedIds.length}
+          onEnableWarmup={handleBulkEnableWarmup}
+          onDisableWarmup={handleBulkDisableWarmup}
+          onDelete={handleBulkDelete}
+          onClear={() => setSelectedIds([])}
+        />
+
+        {/* Table */}
+        {!tableData || tableData.length === 0 ? (
+          <div className="text-center py-16 bg-white border border-gray-200 rounded-xl">
+            <Mail className="h-12 w-12 text-gray-400 mx-auto mb-4" />
+            <h3 className="text-lg font-semibold text-gray-900 mb-2">
+              {searchQuery || statusFilter !== "all" || warmupFilter !== "all"
+                ? "No mailboxes match your filters"
+                : "No mailboxes yet"}
+            </h3>
+            <p className="text-gray-500 mb-6">
+              {searchQuery || statusFilter !== "all" || warmupFilter !== "all"
+                ? "Try adjusting your search or filters"
+                : "Add your first mailbox to start sending emails"}
+            </p>
+            {!searchQuery && statusFilter === "all" && warmupFilter === "all" && (
+              <button
+                onClick={() => setIsAddModalOpen(true)}
+                className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+              >
+                <Plus className="h-4 w-4" />
+                Add Mailbox
+              </button>
+            )}
+          </div>
+        ) : (
+          <MailboxesTable
+            mailboxes={tableData}
+            selectedIds={selectedIds}
+            onSelectAll={handleSelectAll}
+            onSelectOne={handleSelectOne}
+            onToggleWarmup={handleToggleWarmup}
+            onDelete={handleDelete}
+            onConfigure={handleConfigure}
+            onTestConnection={handleTestConnection}
+          />
+        )}
+
+        {/* Modals */}
+        <AddInboxModal
+          isOpen={isAddModalOpen}
+          onClose={() => setIsAddModalOpen(false)}
+        />
+
+        {configMailbox && (
+          <WarmupConfigModal
+            isOpen={isConfigModalOpen}
+            onClose={() => {
+              setIsConfigModalOpen(false);
+              setConfigMailbox(null);
+            }}
+            mailboxEmail={configMailbox.email}
+            currentConfig={configMailbox.warmupConfig}
+            onSave={handleSaveWarmupConfig}
+          />
+        )}
+      </div>
+    </div>
+  );
+}

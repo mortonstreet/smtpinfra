@@ -1,6 +1,6 @@
 "use client"
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card"
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { cn } from "@/lib/utils"
 
 type Size = "md" | "lg" | "xl" | "2xl" | "3xl" | "4xl"

@@ -3,8 +3,8 @@
 "use client";
 import { useState } from "react";
 import AuthCard from "@/components/AuthCard";
-import Input from "@/components/ui/Input";
-import Button from "@/components/ui/Button";
+import Input from '@/components/ui/input';
+import Button from "@/components/ui/button";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForgotPassword, useResetPassword } from "@/hooks/api/useAuth";

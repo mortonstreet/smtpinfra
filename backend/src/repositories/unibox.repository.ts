@@ -1,0 +1,535 @@
+import { db } from '@/lib/db'
+import { sql } from 'kysely'
+import { withId, withIdAndTimestamps, withPagination } from './utils'
+import {
+  DBEmailThread,
+  DBInboundEmail,
+  DBReplyDraft,
+  InsertDBEmailThread,
+  InsertDBInboundEmail,
+  InsertDBReplyDraft,
+  UpdateDBEmailThread,
+  UpdateDBInboundEmail,
+  UpdateDBReplyDraft,
+  PaginationRequest,
+  PaginatedResponse,
+  UniboxView,
+  DBPagination,
+} from '@shared/types/src'
+
+// ============================================
+// Email Threads
+// ============================================
+
+export interface FindThreadsOptions extends PaginationRequest {
+  organizationId: string
+  view?: UniboxView
+  inboxId?: string
+  campaignId?: string
+  isRead?: boolean
+  search?: string
+}
+
+export const findThreads = async (
+  options: FindThreadsOptions,
+): Promise<PaginatedResponse<DBEmailThread>> => {
+  const {
+    organizationId,
+    view,
+    inboxId,
+    campaignId,
+    isRead,
+    search,
+    page,
+    limit,
+  } = options
+
+  let query = db
+    .selectFrom('email_thread')
+    .where('organizationId', '=', organizationId)
+    .orderBy('lastEmailAt', 'desc')
+
+  // Apply view filters
+  if (view === 'starred') {
+    query = query.where('isStarred', '=', true)
+  } else if (view === 'archived') {
+    query = query.where('isArchived', '=', true)
+  } else if (view !== 'all') {
+    query = query.where('isArchived', '=', false)
+  }
+
+  // Filter by read status
+  if (isRead !== undefined) {
+    if (isRead) {
+      query = query.where('unreadCount', '=', 0)
+    } else {
+      query = query.where('unreadCount', '>', 0)
+    }
+  }
+
+  // Search by contact email or name
+  if (search) {
+    query = query.where((eb) =>
+      eb.or([
+        eb('contactEmail', 'ilike', `%${search}%`),
+        eb('contactName', 'ilike', `%${search}%`),
+      ]),
+    )
+  }
+
+  // Filter by campaign if specified
+  if (campaignId) {
+    query = query.where(
+      sql<boolean>`${sql.lit(campaignId)} = ANY("campaignIds")`,
+    )
+  }
+
+  // Get total count
+  const countResult = await query
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+  const total = countResult?.count ?? 0
+
+  // Apply pagination
+  const offset = (page - 1) * limit
+  const threads = await query.selectAll().limit(limit).offset(offset).execute()
+
+  const totalPages = Math.ceil(total / limit)
+
+  return {
+    data: threads,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    },
+  }
+}
+
+export const findThreadById = async (
+  organizationId: string,
+  threadId: string,
+): Promise<DBEmailThread | undefined> => {
+  return db
+    .selectFrom('email_thread')
+    .where('id', '=', threadId)
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const findThreadByContactEmail = async (
+  organizationId: string,
+  contactEmail: string,
+): Promise<DBEmailThread | undefined> => {
+  return db
+    .selectFrom('email_thread')
+    .where('organizationId', '=', organizationId)
+    .where('contactEmail', '=', contactEmail)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const createThread = async (
+  data: Omit<InsertDBEmailThread, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<DBEmailThread> => {
+  const result = await db
+    .insertInto('email_thread')
+    .values(withIdAndTimestamps(data, true))
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return result
+}
+
+export const updateThread = async (
+  organizationId: string,
+  threadId: string,
+  data: Partial<UpdateDBEmailThread>,
+): Promise<DBEmailThread | undefined> => {
+  return db
+    .updateTable('email_thread')
+    .set({ ...data, updatedAt: new Date() })
+    .where('id', '=', threadId)
+    .where('organizationId', '=', organizationId)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const incrementThreadEmailCount = async (
+  threadId: string,
+  incrementUnread: boolean = true,
+): Promise<void> => {
+  await db
+    .updateTable('email_thread')
+    .set((eb) => ({
+      emailCount: eb('emailCount', '+', 1),
+      unreadCount: incrementUnread
+        ? eb('unreadCount', '+', 1)
+        : eb.ref('unreadCount'),
+      lastEmailAt: new Date(),
+      updatedAt: new Date(),
+    }))
+    .where('id', '=', threadId)
+    .execute()
+}
+
+export const incrementThreadCounts = async (
+  organizationId: string,
+  threadId: string,
+  incrementUnread: boolean = true,
+): Promise<DBEmailThread | null> => {
+  await incrementThreadEmailCount(threadId, incrementUnread)
+  const thread = await findThreadById(organizationId, threadId)
+  return thread ?? null
+}
+
+export const decrementThreadUnreadCount = async (
+  threadId: string,
+): Promise<void> => {
+  await db
+    .updateTable('email_thread')
+    .set((eb) => ({
+      unreadCount: sql`GREATEST(0, "unreadCount" - 1)`,
+      updatedAt: new Date(),
+    }))
+    .where('id', '=', threadId)
+    .execute()
+}
+
+// ============================================
+// Inbound Emails
+// ============================================
+
+export interface FindEmailsOptions extends PaginationRequest {
+  organizationId: string
+  view?: UniboxView
+  inboxId?: string
+  campaignId?: string
+  threadId?: string
+  isRead?: boolean
+  search?: string
+}
+
+export const findEmails = async (
+  options: FindEmailsOptions,
+): Promise<PaginatedResponse<DBInboundEmail>> => {
+  const {
+    organizationId,
+    view,
+    inboxId,
+    campaignId,
+    threadId,
+    isRead,
+    search,
+    page,
+    limit,
+  } = options
+
+  let query = db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .orderBy('receivedAt', 'desc')
+
+  // Apply view filters
+  if (view === 'starred') {
+    query = query.where('isStarred', '=', true)
+  } else if (view === 'archived') {
+    query = query.where('isArchived', '=', true)
+  } else if (view !== 'all') {
+    query = query.where('isArchived', '=', false)
+  }
+
+  // Filter by inbox
+  if (inboxId) {
+    query = query.where('inboxId', '=', inboxId)
+  }
+
+  // Filter by campaign
+  if (campaignId) {
+    query = query.where('campaignId', '=', campaignId)
+  }
+
+  // Filter by thread
+  if (threadId) {
+    query = query.where('threadId', '=', threadId)
+  }
+
+  // Filter by read status
+  if (isRead !== undefined) {
+    query = query.where('isRead', '=', isRead)
+  }
+
+  // Search by content
+  if (search) {
+    query = query.where((eb) =>
+      eb.or([
+        eb('subject', 'ilike', `%${search}%`),
+        eb('fromAddress', 'ilike', `%${search}%`),
+        eb('bodyText', 'ilike', `%${search}%`),
+      ]),
+    )
+  }
+
+  // Get total count
+  const countResult = await query
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+  const total = countResult?.count ?? 0
+
+  // Apply pagination
+  const offset = (page - 1) * limit
+  const emails = await query.selectAll().limit(limit).offset(offset).execute()
+
+  const totalPages = Math.ceil(total / limit)
+
+  return {
+    data: emails,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    },
+  }
+}
+
+export const findEmailById = async (
+  organizationId: string,
+  emailId: string,
+): Promise<DBInboundEmail | undefined> => {
+  return db
+    .selectFrom('inbound_email')
+    .where('id', '=', emailId)
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const findEmailsByThreadId = async (
+  organizationId: string,
+  threadId: string,
+): Promise<DBInboundEmail[]> => {
+  return db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .where('threadId', '=', threadId)
+    .orderBy('receivedAt', 'asc')
+    .selectAll()
+    .execute()
+}
+
+export const createEmail = async (
+  data: Omit<InsertDBInboundEmail, 'id' | 'createdAt'>,
+): Promise<DBInboundEmail> => {
+  const result = await db
+    .insertInto('inbound_email')
+    .values({
+      ...withId(data),
+      createdAt: new Date(),
+    })
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return result
+}
+
+export const updateEmail = async (
+  organizationId: string,
+  emailId: string,
+  data: Partial<UpdateDBInboundEmail>,
+): Promise<DBInboundEmail | undefined> => {
+  return db
+    .updateTable('inbound_email')
+    .set(data)
+    .where('id', '=', emailId)
+    .where('organizationId', '=', organizationId)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const bulkUpdateEmails = async (
+  organizationId: string,
+  emailIds: string[],
+  data: Partial<UpdateDBInboundEmail>,
+): Promise<number> => {
+  const result = await db
+    .updateTable('inbound_email')
+    .set(data)
+    .where('organizationId', '=', organizationId)
+    .where('id', 'in', emailIds)
+    .execute()
+  return Number(result[0]?.numUpdatedRows ?? 0)
+}
+
+// ============================================
+// Reply Drafts
+// ============================================
+
+export interface FindDraftsOptions extends PaginationRequest {
+  organizationId: string
+  threadId?: string
+}
+
+export const findDrafts = async (
+  options: FindDraftsOptions,
+): Promise<PaginatedResponse<DBReplyDraft>> => {
+  const { organizationId, threadId, page, limit } = options
+
+  let query = db
+    .selectFrom('reply_draft')
+    .where('organizationId', '=', organizationId)
+    .orderBy('updatedAt', 'desc')
+
+  if (threadId) {
+    query = query.where('threadId', '=', threadId)
+  }
+
+  // Get total count
+  const countResult = await query
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+  const total = countResult?.count ?? 0
+
+  // Apply pagination
+  const offset = (page - 1) * limit
+  const drafts = await query.selectAll().limit(limit).offset(offset).execute()
+
+  const totalPages = Math.ceil(total / limit)
+
+  return {
+    data: drafts,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+      hasPrevPage: page > 1,
+    },
+  }
+}
+
+export const findDraftById = async (
+  organizationId: string,
+  draftId: string,
+): Promise<DBReplyDraft | undefined> => {
+  return db
+    .selectFrom('reply_draft')
+    .where('id', '=', draftId)
+    .where('organizationId', '=', organizationId)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const createDraft = async (
+  data: Omit<InsertDBReplyDraft, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<DBReplyDraft> => {
+  const result = await db
+    .insertInto('reply_draft')
+    .values(withIdAndTimestamps(data, true))
+    .returningAll()
+    .executeTakeFirstOrThrow()
+  return result
+}
+
+export const updateDraft = async (
+  organizationId: string,
+  draftId: string,
+  data: Partial<UpdateDBReplyDraft>,
+): Promise<DBReplyDraft | undefined> => {
+  return db
+    .updateTable('reply_draft')
+    .set({ ...data, updatedAt: new Date() })
+    .where('id', '=', draftId)
+    .where('organizationId', '=', organizationId)
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const deleteDraft = async (
+  organizationId: string,
+  draftId: string,
+): Promise<boolean> => {
+  const result = await db
+    .deleteFrom('reply_draft')
+    .where('id', '=', draftId)
+    .where('organizationId', '=', organizationId)
+    .execute()
+  return Number(result[0]?.numDeletedRows ?? 0) > 0
+}
+
+// ============================================
+// Stats
+// ============================================
+
+export interface UniboxStatsResult {
+  totalUnread: number
+  totalReplies: number
+  totalSent: number
+  totalStarred: number
+}
+
+export const getUniboxStats = async (
+  organizationId: string,
+): Promise<UniboxStatsResult> => {
+  const unreadResult = await db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .where('isRead', '=', false)
+    .where('isArchived', '=', false)
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+
+  const repliesResult = await db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .where('campaignId', 'is not', null)
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+
+  const starredResult = await db
+    .selectFrom('email_thread')
+    .where('organizationId', '=', organizationId)
+    .where('isStarred', '=', true)
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+
+  return {
+    totalUnread: unreadResult?.count ?? 0,
+    totalReplies: repliesResult?.count ?? 0,
+    totalSent: 0, // Outbound emails would come from the Email model
+    totalStarred: starredResult?.count ?? 0,
+  }
+}
+
+export interface InboxStatsResult {
+  inboxId: string
+  inboxEmail: string
+  totalEmails: number
+  unreadCount: number
+}
+
+export const getInboxStats = async (
+  organizationId: string,
+): Promise<InboxStatsResult[]> => {
+  const result = await db
+    .selectFrom('inbound_email')
+    .innerJoin('inbox', 'inbox.id', 'inbound_email.inboxId')
+    .where('inbound_email.organizationId', '=', organizationId)
+    .groupBy(['inbound_email.inboxId', 'inbox.email'])
+    .select([
+      'inbound_email.inboxId as inboxId',
+      'inbox.email as inboxEmail',
+      sql<number>`count(*)::int`.as('totalEmails'),
+      sql<number>`count(*) FILTER (WHERE "inbound_email"."isRead" = false)::int`.as(
+        'unreadCount',
+      ),
+    ])
+    .execute()
+
+  return result
+}

@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import AuthCard from "@/components/AuthCard";
-import Input from "@/components/ui/Input";
-import Button from "@/components/ui/Button";
+import Input from '@/components/ui/input';
+import Button from "@/components/ui/button";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSignInEmail, useSignInSocial } from "@/hooks/api/useAuth";
@@ -71,7 +71,7 @@ export default function LoginPage() {
     <div className="min-h-screen grid place-items-center p-6">
       <AuthCard title="Welcome back">
         {inviteId && (
-          <div className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg text-sm text-blue-800">
+          <div className="mb-4 p-3 bg-muted border border-border rounded-lg text-sm text-foreground">
             Please sign in before accepting the invitation.
           </div>
         )}

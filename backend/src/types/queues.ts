@@ -1,5 +1,8 @@
 export enum QueueName {
   EXAMPLE = 'example',
+  CAMPAIGN_SENDING = 'campaign-sending',
+  REPUTATION = 'reputation',
+  IMAP_SYNC = 'imap-sync',
 }
 
 export enum ExampleEventType {
@@ -10,3 +13,95 @@ export interface ExampleEvent {
   id: string
   type: ExampleEventType
 }
+
+export enum CampaignEventType {
+  PROCESS_CAMPAIGN = 'processCampaign',
+  SEND_EMAIL = 'sendEmail',
+}
+
+export interface ProcessCampaignEvent {
+  type: CampaignEventType.PROCESS_CAMPAIGN
+  campaignId: string
+  batchSize: number
+}
+
+export interface SendEmailEvent {
+  type: CampaignEventType.SEND_EMAIL
+  campaignId: string
+  campaignLeadId: string
+  sequenceId: string
+  variantId: string
+  inboxId: string
+  leadId: string
+  toAddress: string
+  subject: string
+  body: string
+  trackOpens: boolean
+  trackClicks: boolean
+}
+
+export type CampaignEvent = ProcessCampaignEvent | SendEmailEvent
+
+// Reputation Events
+export enum ReputationEventType {
+  CHECK_ALL_BLACKLISTS = 'checkAllBlacklists',
+  CHECK_IP_BLACKLIST = 'checkIpBlacklist',
+  CHECK_DOMAIN_DNS = 'checkDomainDns',
+  SYNC_WARMUP_STATS = 'syncWarmupStats',
+  CALCULATE_REPUTATION_SCORES = 'calculateReputationScores',
+}
+
+export interface CheckAllBlacklistsEvent {
+  type: ReputationEventType.CHECK_ALL_BLACKLISTS
+  organizationId?: string // If specified, only check IPs for this org
+}
+
+export interface CheckIpBlacklistEvent {
+  type: ReputationEventType.CHECK_IP_BLACKLIST
+  ipAddressId: string
+  organizationId: string
+}
+
+export interface CheckDomainDnsEvent {
+  type: ReputationEventType.CHECK_DOMAIN_DNS
+  domainId: string
+  organizationId: string
+}
+
+export interface SyncWarmupStatsEvent {
+  type: ReputationEventType.SYNC_WARMUP_STATS
+  inboxId: string
+  organizationId: string
+  provider: 'instantly' | 'smartlead'
+}
+
+export interface CalculateReputationScoresEvent {
+  type: ReputationEventType.CALCULATE_REPUTATION_SCORES
+  organizationId?: string
+}
+
+export type ReputationEvent =
+  | CheckAllBlacklistsEvent
+  | CheckIpBlacklistEvent
+  | CheckDomainDnsEvent
+  | SyncWarmupStatsEvent
+  | CalculateReputationScoresEvent
+
+// IMAP Sync Events
+export enum ImapSyncEventType {
+  SYNC_INBOX = 'syncInbox',
+  SYNC_ALL_INBOXES = 'syncAllInboxes',
+}
+
+export interface SyncInboxEvent {
+  type: ImapSyncEventType.SYNC_INBOX
+  inboxId: string
+  organizationId: string
+}
+
+export interface SyncAllInboxesEvent {
+  type: ImapSyncEventType.SYNC_ALL_INBOXES
+  organizationId?: string // If specified, only sync inboxes for this org
+}
+
+export type ImapSyncEvent = SyncInboxEvent | SyncAllInboxesEvent

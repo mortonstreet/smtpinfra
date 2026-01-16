@@ -1,0 +1,150 @@
+"use client";
+
+import { useState } from "react";
+import { X, Globe } from "lucide-react";
+import { useCreateDomain, useServers } from "@/hooks/api/useServers";
+import { toast } from "sonner";
+
+interface AddDomainModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  serverId?: string;
+}
+
+export default function AddDomainModal({ isOpen, onClose, serverId: initialServerId }: AddDomainModalProps) {
+  const [domainName, setDomainName] = useState("");
+  const [selectedServerId, setSelectedServerId] = useState(initialServerId || "");
+  const createDomain = useCreateDomain();
+  const { data: servers, isLoading: serversLoading } = useServers();
+
+  // Use initialServerId if provided, otherwise use local state
+  const effectiveServerId = initialServerId || selectedServerId;
+  const showServerSelector = !initialServerId;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+
+    if (!domainName.trim()) {
+      toast.error("Please enter a domain name");
+      return;
+    }
+
+    if (!effectiveServerId) {
+      toast.error("Please select a server");
+      return;
+    }
+
+    try {
+      await createDomain.mutateAsync({
+        serverId: effectiveServerId,
+        name: domainName.trim().toLowerCase(),
+      });
+      toast.success("Domain added successfully");
+      handleClose();
+    } catch (error: unknown) {
+      if (error instanceof Error && error.message.includes("409")) {
+        toast.error("Domain already exists");
+      } else {
+        toast.error("Failed to add domain");
+      }
+    }
+  };
+
+  const handleClose = () => {
+    setDomainName("");
+    if (!initialServerId) {
+      setSelectedServerId("");
+    }
+    onClose();
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-black/50" onClick={handleClose} />
+      <div className="relative bg-card border border-border rounded-xl shadow-xl w-full max-w-md mx-4">
+        <div className="px-6 py-4 border-b border-border flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-primary/10 rounded-lg">
+              <Globe className="h-5 w-5 text-primary" />
+            </div>
+            <h2 className="text-lg font-semibold text-foreground">Add Domain</h2>
+          </div>
+          <button
+            onClick={handleClose}
+            className="p-2 hover:bg-muted rounded-lg transition-colors"
+          >
+            <X className="h-4 w-4 text-muted-foreground" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-6">
+          {showServerSelector && (
+            <div className="mb-4">
+              <label className="block text-sm font-medium text-foreground mb-2">
+                Server
+              </label>
+              {serversLoading ? (
+                <div className="w-full px-3 py-2 bg-background border border-border rounded-lg text-muted-foreground">
+                  Loading servers...
+                </div>
+              ) : !servers || servers.length === 0 ? (
+                <div className="text-sm text-muted-foreground p-3 bg-muted/50 rounded-lg">
+                  No servers available. Please add a server first.
+                </div>
+              ) : (
+                <select
+                  value={selectedServerId}
+                  onChange={(e) => setSelectedServerId(e.target.value)}
+                  className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                >
+                  <option value="">Select a server...</option>
+                  {servers.map((server) => (
+                    <option key={server.id} value={server.id}>
+                      {server.name} ({server.hostname})
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
+
+          <div className="mb-6">
+            <label className="block text-sm font-medium text-foreground mb-2">
+              Domain Name
+            </label>
+            <input
+              type="text"
+              value={domainName}
+              onChange={(e) => setDomainName(e.target.value)}
+              placeholder="example.com"
+              className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+              autoFocus={!showServerSelector}
+            />
+            <p className="mt-2 text-xs text-muted-foreground">
+              Enter the domain name you want to use for sending emails. You&apos;ll need to configure DNS records after adding the domain.
+            </p>
+          </div>
+
+          <div className="flex justify-end gap-3">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="px-4 py-2 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!domainName.trim() || !effectiveServerId || createDomain.isPending}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {createDomain.isPending ? "Adding..." : "Add Domain"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

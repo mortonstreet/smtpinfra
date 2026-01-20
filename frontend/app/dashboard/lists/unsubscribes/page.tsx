@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+
+export const dynamic = "force-dynamic";
 import { Plus, Search, Trash2, MailX } from "lucide-react";
 import { useUnsubscribes, useAddToUnsubscribes, useRemoveFromUnsubscribes } from "@/hooks/api/useLists";
 import { Button } from "@/components/ui/button";

@@ -29,6 +29,13 @@ RUN pnpm --filter @shared/db db:generate
 # Build backend
 RUN pnpm --filter backend build
 
+# Create a pruned production deployment
+RUN pnpm --filter backend deploy --prod /app/prod
+
+# Copy Prisma generated client to prod folder
+RUN cp -r /app/node_modules/.prisma /app/prod/node_modules/.prisma || true
+RUN cp -r /app/node_modules/@prisma /app/prod/node_modules/@prisma || true
+
 # Production stage
 FROM node:20-alpine AS runner
 
@@ -37,10 +44,9 @@ RUN apk add --no-cache openssl
 
 WORKDIR /app
 
-# Copy built files and dependencies
+# Copy production deployment from builder
+COPY --from=builder /app/prod/node_modules ./node_modules
 COPY --from=builder /app/backend/dist ./dist
-COPY --from=builder /app/backend/package.json ./
-COPY --from=builder /app/node_modules ./node_modules
 
 # Set environment
 ENV NODE_ENV=production

@@ -8,7 +8,7 @@ RUN apk add --no-cache openssl
 WORKDIR /app
 
 # Copy workspace configuration first
-COPY pnpm-workspace.yaml package.json ./
+COPY pnpm-workspace.yaml package.json tsconfig.json ./
 COPY pnpm-lock.yaml* ./
 
 # Copy package.json files for all workspaces

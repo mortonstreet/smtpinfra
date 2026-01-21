@@ -33,6 +33,11 @@ app.use('/api/auth', authRoutes)
 app.use(requestLogger)
 app.use(bodyParser.json())
 
+// Health check endpoint
+app.get('/api/health', (_req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() })
+})
+
 // Routes
 app.use('/api', apiRoutes)
 

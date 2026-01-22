@@ -26,9 +26,6 @@
       "@types/react-dom": "19.2.3"
     }
   },
-  "dependencies": {
-    "next": "16.1.2"
-  },
   "devDependencies": {
     "husky": "^8.0.0",
     "lint-staged": "^16.2.5",

@@ -32,11 +32,9 @@ RUN pnpm --filter backend build
 # Create a pruned production deployment
 RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
-# Copy Prisma schema and generate client in production folder
-# Install prisma globally since it's a dev dependency not available in /app/prod
-RUN npm install -g prisma@6.19.0 && \
-    cp -r /app/shared/db/prisma /app/prod/prisma && \
-    cd /app/prod && prisma generate --schema=prisma/schema.prisma
+# Copy already-generated Prisma client to production folder
+# No need to regenerate - step 13 already generated it, and kysely generator is dev-only
+RUN cp -r /app/node_modules/.prisma /app/prod/node_modules/.prisma
 
 # Production stage
 FROM node:20-alpine AS runner

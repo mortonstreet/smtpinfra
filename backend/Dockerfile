@@ -33,8 +33,9 @@ RUN pnpm --filter backend build
 RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
 # Copy Prisma schema and generate client in production folder
+# Use prisma from main install since it's a dev dependency not in /app/prod
 RUN cp -r /app/shared/db/prisma /app/prod/prisma && \
-    cd /app/prod && npx prisma generate --schema=prisma/schema.prisma
+    cd /app/prod && /app/node_modules/.bin/prisma generate --schema=prisma/schema.prisma
 
 # Production stage
 FROM node:20-alpine AS runner

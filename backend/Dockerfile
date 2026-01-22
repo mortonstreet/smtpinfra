@@ -30,7 +30,7 @@ RUN pnpm --filter @shared/db db:generate
 RUN pnpm --filter backend build
 
 # Create a pruned production deployment
-RUN pnpm --filter backend deploy --prod /app/prod
+RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
 # Copy Prisma generated client to prod folder
 RUN cp -r /app/node_modules/.prisma /app/prod/node_modules/.prisma || true

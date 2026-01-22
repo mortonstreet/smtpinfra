@@ -1,1 +1,2 @@
-export { PrismaClient } from "@prisma/client";
+import pkg from "@prisma/client";
+export const { PrismaClient } = pkg;

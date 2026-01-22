@@ -16,7 +16,7 @@ export default defineConfig({
     '.prisma/client',
   ],
   // Bundle workspace packages
-  noExternal: [/@shared\/.*/],
+  noExternal: [/@shared\/.*/, 'dotenv'],
   plugins: [
     {
       name: 'typescript-transform-paths',

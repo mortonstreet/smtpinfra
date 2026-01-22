@@ -32,9 +32,8 @@ RUN pnpm --filter backend build
 # Create a pruned production deployment
 RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
-# Copy already-generated Prisma client to production folder
-# No need to regenerate - step 13 already generated it, and kysely generator is dev-only
-RUN cp -r /app/node_modules/.prisma /app/prod/node_modules/.prisma
+# Regenerate Prisma client in the prod folder (pnpm stores .prisma in a nested location)
+RUN cd /app/prod && npx prisma generate --schema=/app/shared/db/prisma/schema.prisma
 
 # Production stage
 FROM node:20-alpine AS runner

@@ -38,8 +38,12 @@ router.use('/blocklist', blocklistRoutes)
 router.use('/unsubscribes', unsubscribesRoutes)
 router.use('/campaigns', campaignsRoutes)
 router.use('/infrastructure', serversRoutes)
-router.use('/sentry', (req, res) => {
-  throw new Error('Testing sentry error')
-})
+
+// Sentry test route - only available in development
+if (process.env.NODE_ENV === 'development') {
+  router.use('/sentry', (req, res) => {
+    throw new Error('Testing sentry error')
+  })
+}
 
 export const apiRoutes = router

@@ -23,8 +23,15 @@ export function simpleCache(options: SimpleCacheOptions) {
       if (cached) {
         // Parse and return cached response
         logger.info(`Cache hit for key: ${cacheKey}`)
-        const cachedData = JSON.parse(cached)
-        if (options.isPublic) {
+        let cachedData
+        try {
+          cachedData = JSON.parse(cached)
+        } catch (parseError) {
+          logger.error({ parseError, cacheKey }, 'Failed to parse cached data')
+          // Continue to handler if cache is corrupted
+          await redis.del(cacheKey)
+        }
+        if (cachedData && options.isPublic) {
           res.setHeader('X-Cache', 'HIT')
           res.setHeader(
             'Cloudflare-CDN-Cache-Control',
@@ -49,7 +56,9 @@ export function simpleCache(options: SimpleCacheOptions) {
         logger.info(`Caching response for key: ${cacheKey}`)
         redis
           .setex(cacheKey, options.ttl, JSON.stringify(body))
-          .catch(console.error)
+          .catch((err) =>
+            logger.error({ err, cacheKey }, 'Failed to cache response'),
+          )
         return originalJson(body)
       }
 

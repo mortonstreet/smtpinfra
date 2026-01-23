@@ -115,22 +115,25 @@ export default function CampaignDetailPage() {
   const [schedule, setSchedule] = useState<CampaignSchedule>(initialSchedule);
   const [settings, setSettings] = useState<CampaignSettings>(initialSettings);
 
-  // Track initialization to sync state when data loads
-  const [sequencesInitialized, setSequencesInitialized] = useState(false);
-  const [scheduleInitialized, setScheduleInitialized] = useState(false);
-  const [settingsInitialized, setSettingsInitialized] = useState(false);
+  // Track previous values to detect when API data changes
+  const [prevCampaignSequences, setPrevCampaignSequences] = useState(campaignSequences);
+  const [prevCampaignSchedule, setPrevCampaignSchedule] = useState(campaignSchedule);
+  const [prevCampaignSettings, setPrevCampaignSettings] = useState(campaignSettings);
 
-  if (campaignSequences && !sequencesInitialized) {
+  // Adjust state during render when source data changes (React recommended pattern)
+  if (campaignSequences !== prevCampaignSequences) {
+    setPrevCampaignSequences(campaignSequences);
     setSequences(initialSequences);
-    setSequencesInitialized(true);
   }
-  if (campaignSchedule && !scheduleInitialized) {
+
+  if (campaignSchedule !== prevCampaignSchedule) {
+    setPrevCampaignSchedule(campaignSchedule);
     setSchedule(initialSchedule);
-    setScheduleInitialized(true);
   }
-  if (campaignSettings && !settingsInitialized) {
+
+  if (campaignSettings !== prevCampaignSettings) {
+    setPrevCampaignSettings(campaignSettings);
     setSettings(initialSettings);
-    setSettingsInitialized(true);
   }
 
   const startCampaign = useStartCampaign();

@@ -36,6 +36,13 @@ import {
   InboundEmail,
   EmailThread,
   ReplyDraft,
+  Verification,
+  UniboxFolder,
+  UniboxSavedView,
+  ThreadLabel,
+  ThreadLabelAssignment,
+  InboxDailyStats,
+  InboxIssue,
 } from "./generated/types";
 
 
@@ -356,3 +363,37 @@ export interface UniboxFilters {
   isUnread?: boolean;
   labelIds?: string[];
 }
+
+// Verification types
+export type DBVerification = Selectable<Verification>;
+export type InsertDBVerification = Insertable<Verification>;
+export type UpdateDBVerification = Updateable<Verification>;
+
+// UniboxFolder types
+export type DBUniboxFolder = Selectable<UniboxFolder>;
+export type InsertDBUniboxFolder = Insertable<UniboxFolder>;
+export type UpdateDBUniboxFolder = Updateable<UniboxFolder>;
+
+// UniboxSavedView types
+export type DBUniboxSavedView = Selectable<UniboxSavedView>;
+export type InsertDBUniboxSavedView = Insertable<UniboxSavedView>;
+export type UpdateDBUniboxSavedView = Updateable<UniboxSavedView>;
+
+// ThreadLabel types
+export type DBThreadLabel = Selectable<ThreadLabel>;
+export type InsertDBThreadLabel = Insertable<ThreadLabel>;
+export type UpdateDBThreadLabel = Updateable<ThreadLabel>;
+
+// ThreadLabelAssignment types
+export type DBThreadLabelAssignment = Selectable<ThreadLabelAssignment>;
+export type InsertDBThreadLabelAssignment = Insertable<ThreadLabelAssignment>;
+
+// InboxDailyStats types
+export type DBInboxDailyStats = Selectable<InboxDailyStats>;
+export type InsertDBInboxDailyStats = Insertable<InboxDailyStats>;
+export type UpdateDBInboxDailyStats = Updateable<InboxDailyStats>;
+
+// InboxIssue types
+export type DBInboxIssue = Selectable<InboxIssue>;
+export type InsertDBInboxIssue = Insertable<InboxIssue>;
+export type UpdateDBInboxIssue = Updateable<InboxIssue>;

@@ -132,8 +132,24 @@ const processCampaignBatch = async (event: ProcessCampaignEvent) => {
   }
 
   // Parse schedule and settings
-  const schedule = JSON.parse(campaign.schedule as string) as CampaignSchedule
-  const settings = JSON.parse(campaign.settings as string) as CampaignSettings
+  let schedule: CampaignSchedule
+  let settings: CampaignSettings
+  try {
+    schedule =
+      typeof campaign.schedule === 'string'
+        ? JSON.parse(campaign.schedule)
+        : (campaign.schedule as CampaignSchedule)
+    settings =
+      typeof campaign.settings === 'string'
+        ? JSON.parse(campaign.settings)
+        : (campaign.settings as CampaignSettings)
+  } catch (parseError) {
+    logger.error(
+      { parseError, campaignId: event.campaignId },
+      'Failed to parse campaign schedule or settings',
+    )
+    return
+  }
 
   // Check if within sending window
   if (!campaignService.isWithinSendingWindow(schedule)) {

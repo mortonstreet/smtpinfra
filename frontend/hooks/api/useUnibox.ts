@@ -46,7 +46,10 @@ export function useThreads(options: UseThreadsOptions) {
       if (filters.page) params.set('page', String(filters.page));
       if (filters.limit) params.set('limit', String(filters.limit));
 
-      const url = `${ENDPOINTS.UNIBOX.THREADS.LIST(organizationId)}&${params.toString()}`;
+      const queryString = params.toString();
+      const url = queryString
+        ? `${ENDPOINTS.UNIBOX.THREADS.LIST(organizationId)}&${queryString}`
+        : ENDPOINTS.UNIBOX.THREADS.LIST(organizationId);
       return get<ThreadsResponse>(url);
     },
     enabled: !!organizationId,
@@ -115,7 +118,10 @@ export function useEmails(options: UseEmailsOptions) {
       if (filters.page) params.set('page', String(filters.page));
       if (filters.limit) params.set('limit', String(filters.limit));
 
-      const url = `${ENDPOINTS.UNIBOX.EMAILS.LIST(organizationId)}&${params.toString()}`;
+      const queryString = params.toString();
+      const url = queryString
+        ? `${ENDPOINTS.UNIBOX.EMAILS.LIST(organizationId)}&${queryString}`
+        : ENDPOINTS.UNIBOX.EMAILS.LIST(organizationId);
       return get<EmailsResponse>(url);
     },
     enabled: !!organizationId,
@@ -213,7 +219,10 @@ export function useDrafts(organizationId: string, threadId?: string) {
       const params = new URLSearchParams();
       if (threadId) params.set('threadId', threadId);
 
-      const url = `${ENDPOINTS.UNIBOX.DRAFTS.LIST(organizationId)}&${params.toString()}`;
+      const queryString = params.toString();
+      const url = queryString
+        ? `${ENDPOINTS.UNIBOX.DRAFTS.LIST(organizationId)}&${queryString}`
+        : ENDPOINTS.UNIBOX.DRAFTS.LIST(organizationId);
       return get<DraftsResponse>(url);
     },
     enabled: !!organizationId,
@@ -294,7 +303,10 @@ export function useSearchEmails(organizationId: string, query: string, enabled =
       const params = new URLSearchParams();
       params.set('query', query);
 
-      const url = `${ENDPOINTS.UNIBOX.SEARCH(organizationId)}&${params.toString()}`;
+      const queryString = params.toString();
+      const url = queryString
+        ? `${ENDPOINTS.UNIBOX.SEARCH(organizationId)}&${queryString}`
+        : ENDPOINTS.UNIBOX.SEARCH(organizationId);
       return get<EmailsResponse>(url);
     },
     enabled: !!organizationId && !!query && enabled,

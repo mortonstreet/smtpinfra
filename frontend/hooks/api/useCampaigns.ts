@@ -75,7 +75,7 @@ export function useCreateCampaign() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
     },
   });
 }
@@ -92,7 +92,7 @@ export function useUpdateCampaign(campaignId: string) {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
     },
   });
@@ -106,7 +106,7 @@ export function useDeleteCampaign() {
       await del(ENDPOINTS.CAMPAIGNS.DELETE(campaignId));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
     },
   });
 }
@@ -123,7 +123,7 @@ export function useDuplicateCampaign() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
     },
   });
 }
@@ -144,7 +144,7 @@ export function useStartCampaign() {
       return result;
     },
     onSuccess: (_, campaignId) => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
     },
   });
@@ -162,7 +162,7 @@ export function usePauseCampaign() {
       return result;
     },
     onSuccess: (_, campaignId) => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
     },
   });
@@ -180,7 +180,7 @@ export function useResumeCampaign() {
       return result;
     },
     onSuccess: (_, campaignId) => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
     },
   });
@@ -198,7 +198,7 @@ export function useStopCampaign() {
       return result;
     },
     onSuccess: (_, campaignId) => {
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
     },
   });
@@ -363,7 +363,7 @@ export function useAssignList(campaignId: string) {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaign(campaignId) });
-      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
     },
   });
 }

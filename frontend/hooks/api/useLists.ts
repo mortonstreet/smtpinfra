@@ -253,10 +253,7 @@ export function useRemoveTags(leadId: string) {
 
   return useMutation({
     mutationFn: async (tags: string[]) => {
-      const result = await del<{ data: LeadResponse }>(ENDPOINTS.LEADS.REMOVE_TAGS(leadId), {
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tags }),
-      });
+      const result = await del<{ data: LeadResponse }>(ENDPOINTS.LEADS.REMOVE_TAGS(leadId), { tags });
       return result.data;
     },
     onSuccess: () => {

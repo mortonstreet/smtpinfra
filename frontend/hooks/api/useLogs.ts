@@ -234,7 +234,10 @@ export function useCleanupLogs(orgId: string | undefined) {
   return useMutation<LogCleanupResponse, Error, { olderThanDays: number }>({
     mutationFn: async ({ olderThanDays }) => {
       if (!orgId) throw new Error('Organization ID required');
-      const url = `${ENDPOINTS.LOGS.CLEANUP(orgId)}&olderThanDays=${olderThanDays}`;
+      const baseUrl = ENDPOINTS.LOGS.CLEANUP(orgId);
+      const url = baseUrl.includes('?')
+        ? `${baseUrl}&olderThanDays=${olderThanDays}`
+        : `${baseUrl}?olderThanDays=${olderThanDays}`;
       return await del<LogCleanupResponse>(url);
     },
     onSuccess: () => {
@@ -270,7 +273,9 @@ export function useExportLogs(orgId: string | undefined) {
 
       const queryString = params.toString();
       if (queryString) {
-        url = `${url}&${queryString}`;
+        url = url.includes('?')
+          ? `${url}&${queryString}`
+          : `${url}?${queryString}`;
       }
 
       // Fetch as blob for file download

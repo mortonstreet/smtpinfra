@@ -32,10 +32,9 @@ RUN pnpm --filter backend build
 # Create a pruned production deployment
 RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
-# Copy prisma schema and regenerate client in prod folder
-RUN mkdir -p /app/prod/prisma && \
-    cp /app/shared/db/prisma/schema.prisma /app/prod/prisma/ && \
-    pnpm exec prisma generate --schema=/app/prod/prisma/schema.prisma
+# Copy the generated Prisma client to prod (already generated in step 27)
+RUN mkdir -p /app/prod/node_modules/.prisma && \
+    cp -r /app/node_modules/.prisma/client /app/prod/node_modules/.prisma/
 
 # Production stage
 FROM node:20-alpine AS runner

@@ -2,7 +2,14 @@
   "name": "@shared/db",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "type": "module",
+  "main": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./src": "./src/index.ts",
+    "./src/types": "./src/types.ts",
+    "./src/*": "./src/*"
+  },
   "scripts": {
     "db:generate": "prisma generate",
     "db:push": "prisma db push",

@@ -1,16 +1,17 @@
 import { createAuthClient } from "better-auth/react";
-import { organizationClient } from "better-auth/client/plugins"
+import { organizationClient, emailOTPClient } from "better-auth/client/plugins"
 import { stripeClient } from "@better-auth/stripe/client"
 import { adminClient } from "better-auth/client/plugins"
 import { env } from "./config";
 
 export const authClient = createAuthClient({
   plugins: [
-    organizationClient(), 
+    organizationClient(),
     stripeClient({
       subscription: true,
     }),
-    adminClient()
+    adminClient(),
+    emailOTPClient(),
   ],
   baseURL: env.API_URL.toString() + "/auth",
   fetchOptions: {

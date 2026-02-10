@@ -127,6 +127,64 @@ export const sendResetPasswordEmail = async (to: string, url: string) => {
   })
 }
 
+export const sendMagicLinkOTP = async (to: string, otp: string) => {
+  await transporter.sendMail({
+    from: 'SMTP INFRA <noreply@smtpinfra.com>',
+    to,
+    subject: `${otp} is your verification code`,
+    html: `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+      </head>
+      <body style="margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; background-color: #f7f7f8;">
+        <table role="presentation" style="width: 100%; border-collapse: collapse;">
+          <tr>
+            <td style="padding: 40px 20px;">
+              <table role="presentation" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);">
+                <tr>
+                  <td style="padding: 48px 40px; text-align: center;">
+                    <table role="presentation" style="margin: 0 auto 32px;">
+                      <tr>
+                        <td style="background-color: #000000; border-radius: 16px; width: 64px; height: 64px; text-align: center; vertical-align: middle;">
+                          <span style="color: #ffffff; font-size: 22px; font-weight: 800; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; letter-spacing: -0.5px;">SI</span>
+                        </td>
+                      </tr>
+                    </table>
+                    <h1 style="margin: 0 0 16px 0; font-size: 28px; font-weight: 700; color: #171717; letter-spacing: -0.5px;">
+                      Verification code
+                    </h1>
+                    <p style="margin: 0 0 24px 0; font-size: 16px; line-height: 1.6; color: #666;">
+                      Enter the following verification code when prompted:
+                    </p>
+                    <p style="margin: 0 0 24px 0; font-size: 42px; font-weight: 700; color: #171717; letter-spacing: 8px; font-family: 'SF Mono', 'Fira Code', 'JetBrains Mono', monospace;">
+                      ${otp}
+                    </p>
+                    <p style="margin: 0; font-size: 14px; line-height: 1.5; color: #999;">
+                      To protect your account, do not share this code.
+                    </p>
+                  </td>
+                </tr>
+                <tr>
+                  <td style="padding: 24px 40px; background-color: #f9f9fa; border-radius: 0 0 12px 12px; border-top: 1px solid #e5e5e5;">
+                    <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #999; text-align: center;">
+                      This code expires in 5 minutes.<br>
+                      If you didn't request this code, you can safely ignore this email.
+                    </p>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </body>
+      </html>
+    `,
+  })
+}
+
 export const sendOrganizationInvitation = async ({
   email,
   invitedByUsername,

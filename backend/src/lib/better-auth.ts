@@ -1,11 +1,12 @@
 import { betterAuth, Session } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
 import { prisma_OnlyForBetterAuth } from '@/lib/db'
-import { organization } from 'better-auth/plugins'
+import { organization, emailOTP } from 'better-auth/plugins'
 import {
   sendResetPasswordEmail,
   sendVerificationEmail,
   sendOrganizationInvitation,
+  sendMagicLinkOTP,
 } from '@/clients/email.client'
 import { stripe } from '@better-auth/stripe'
 import logger from '@/lib/logger'
@@ -76,6 +77,11 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    emailOTP({
+      async sendVerificationOTP({ email, otp }) {
+        await sendMagicLinkOTP(email, otp)
+      },
+    }),
     organization({
       async sendInvitationEmail(data) {
         const frontendUrl = config.frontendUrl

@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
   "buildCommand": "pnpm exec nx run frontend:build",
   "outputDirectory": "frontend/.next",
   "installCommand": "pnpm install"

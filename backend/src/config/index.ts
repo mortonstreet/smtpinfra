@@ -34,10 +34,8 @@ const envSchema = z.object({
   STRIPE_PUBLISHABLE_KEY: z.string(),
   STRIPE_SECRET_KEY: z.string(),
   STRIPE_WEBHOOK_SECRET: z.string(),
-  GOOGLE_CLIENT_ID: z.string(),
-  GOOGLE_CLIENT_SECRET: z.string(),
-  RESEND_API_KEY: z.string(),
-  MCP_API_KEY: z.string(),
+  RESEND_API_KEY: z.string().default(''),
+  MCP_API_KEY: z.string().default(''),
   // Pusher/Soketi
   PUSHER_ENABLED: z
     .string()
@@ -98,12 +96,6 @@ export const config = {
     secretKey: env.STRIPE_SECRET_KEY,
     webhookSecret: env.STRIPE_WEBHOOK_SECRET,
     publishableKey: env.STRIPE_PUBLISHABLE_KEY,
-  },
-  providers: {
-    google: {
-      clientId: env.GOOGLE_CLIENT_ID,
-      clientSecret: env.GOOGLE_CLIENT_SECRET,
-    },
   },
   resend: {
     apiKey: env.RESEND_API_KEY,

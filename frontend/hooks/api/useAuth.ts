@@ -3,6 +3,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { get, post } from '@/lib/api';
 import { signIn, signUp, signOut, sendVerificationEmail as sendVerificationEmailClient } from '@/lib/auth-client';
+
 import { ENDPOINTS } from '@/lib/config';
 
 // Types
@@ -59,15 +60,6 @@ export function useSignUpEmail() {
   return useMutation({
     mutationFn: async (params: SignUpEmailParams) => {
       return await signUp.email(params);
-    },
-  });
-}
-
-// Sign in with social provider (Google)
-export function useSignInSocial() {
-  return useMutation({
-    mutationFn: async (params: { provider: 'google'; callbackURL: string }) => {
-      return await signIn.social(params);
     },
   });
 }

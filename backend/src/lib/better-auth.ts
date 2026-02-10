@@ -70,12 +70,6 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
   },
-  socialProviders: {
-    google: {
-      clientId: config.providers.google.clientId,
-      clientSecret: config.providers.google.clientSecret,
-    },
-  },
   plugins: [
     emailOTP({
       async sendVerificationOTP({ email, otp }) {

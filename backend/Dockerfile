@@ -45,6 +45,7 @@ RUN apk add --no-cache openssl
 WORKDIR /app
 
 # Copy production deployment from builder
+COPY --from=builder /app/prod/package.json ./package.json
 COPY --from=builder /app/prod/node_modules ./node_modules
 COPY --from=builder /app/backend/dist ./dist
 

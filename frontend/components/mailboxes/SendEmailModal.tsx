@@ -39,6 +39,8 @@ export function SendEmailModal({
     try {
       await onSend({ to, subject, body });
       handleClose();
+    } catch {
+      // error already displayed by caller via toast — stay open so user can retry
     } finally {
       setIsLoading(false);
     }

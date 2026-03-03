@@ -1,7 +1,4 @@
-import { EventProcessor } from '@/queues/workers'
 import {
-  exampleQueue,
-  scheduleRecurringExampleCheck,
   reputationQueue,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
@@ -18,22 +15,8 @@ logger.info('Starting Worker services...')
 
 export const startWorker = async () => {
   logger.info('Initializing Worker services...')
-  const eventProcessor = new EventProcessor()
   const reputationWorker = new ReputationWorker()
   const imapSyncWorker = new ImapSyncWorker()
-
-  // Schedule example queue jobs
-  try {
-    const jobs = await exampleQueue.getJobSchedulers()
-    for (const job of jobs) {
-      logger.info(`Removing repeatable: ${job.key}`)
-      await exampleQueue.removeJobScheduler(job.key)
-    }
-    await scheduleRecurringExampleCheck()
-    logger.info('Scheduled recurring example check (every n minute)')
-  } catch (error) {
-    logger.error('Failed to schedule recurring example check:', error)
-  }
 
   // Schedule reputation queue jobs
   try {
@@ -65,7 +48,6 @@ export const startWorker = async () => {
 
   const shutdown = async () => {
     logger.info('Shutting down Worker services...')
-    await eventProcessor.close()
     await reputationWorker.close()
     await imapSyncWorker.close()
     logger.info('Worker services stopped.')

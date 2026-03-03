@@ -1,17 +1,7 @@
 export enum QueueName {
-  EXAMPLE = 'example',
   CAMPAIGN_SENDING = 'campaign-sending',
   REPUTATION = 'reputation',
   IMAP_SYNC = 'imap-sync',
-}
-
-export enum ExampleEventType {
-  GET_EXAMPLE = 'getExample',
-}
-
-export interface ExampleEvent {
-  id: string
-  type: ExampleEventType
 }
 
 export enum CampaignEventType {

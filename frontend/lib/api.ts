@@ -3,9 +3,10 @@
 import { env } from './config';
 
 export const get = <T>(url: string, options?: RequestInit): Promise<T> =>
-  fetch(`${env.API_URL.toString()}${url}`, { ...options, method: 'GET', credentials: 'include' }).then(response => {
+  fetch(`${env.API_URL.toString()}${url}`, { ...options, method: 'GET', credentials: 'include' }).then(async response => {
     if (!response.ok) {
-      throw new Error(response.statusText);
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.error || response.statusText);
     }
     return response.json();
   });
@@ -20,9 +21,10 @@ export const post = <T>(url: string, data?: any, options?: RequestInit): Promise
       'Content-Type': 'application/json',
       ...options?.headers,
     },
-  }).then(response => {
+  }).then(async response => {
     if (!response.ok) {
-      throw new Error(response.statusText);
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.error || response.statusText);
     }
     return response.json();
   });

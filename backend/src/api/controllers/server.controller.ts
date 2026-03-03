@@ -375,7 +375,9 @@ export const sendInboxEmailController: AuthRequestHandler<
       body,
     })
     if (!result.success) {
-      return res.status(500).json({ error: result.error || 'Failed to send email' })
+      return res
+        .status(500)
+        .json({ error: result.error || 'Failed to send email' })
     }
     return res.json({ success: true, messageId: result.messageId })
   } catch (error) {

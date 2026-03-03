@@ -158,9 +158,8 @@ export default function MailboxesPage() {
     try {
       await sendInboxEmail.mutateAsync({ inboxId: sendEmailMailbox.id, ...data });
       toast.success(`Email sent to ${data.to}`);
-    } catch {
-      toast.error('Failed to send email');
-      throw new Error('Failed to send email');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to send email');
     }
   };
 

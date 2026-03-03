@@ -46,6 +46,7 @@ function MailboxRow({
   onDelete,
   onConfigure,
   onTestConnection,
+  onSendEmail,
 }: {
   mailbox: MailboxRowData;
   isSelected: boolean;

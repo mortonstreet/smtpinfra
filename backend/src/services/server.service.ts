@@ -687,7 +687,36 @@ export const sendInboxEmail = async (
     throw new Error('Inbox not found')
   }
 
-  return await smtpSendService.sendEmail(inbox, {
+  // Get SMTP host/port/secure from the server, credentials from the inbox
+  const server = await serverRepository.findById(organizationId, inbox.serverId)
+  if (!server) {
+    throw new Error('Server not found for this inbox')
+  }
+
+  const smtpConfig =
+    typeof server.smtpConfig === 'string'
+      ? JSON.parse(server.smtpConfig)
+      : server.smtpConfig
+
+  const smtpCreds =
+    typeof inbox.smtpCredentials === 'string'
+      ? JSON.parse(inbox.smtpCredentials)
+      : inbox.smtpCredentials
+
+  // Build a merged credentials object that smtp-send.service can parse
+  // server.smtpConfig has host/port/secure; inbox.smtpCredentials has username/password
+  const mergedInbox = {
+    ...inbox,
+    smtpCredentials: {
+      host: smtpConfig?.host,
+      port: smtpConfig?.port || 587,
+      secure: smtpConfig?.secure ?? false,
+      username: smtpCreds?.username,
+      password: smtpCreds?.password,
+    },
+  }
+
+  return await smtpSendService.sendEmail(mergedInbox as typeof inbox, {
     from: `"${inbox.displayName}" <${inbox.email}>`,
     to,
     subject,

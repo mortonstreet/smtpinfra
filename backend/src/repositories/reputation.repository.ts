@@ -100,7 +100,11 @@ export const createIpReputation = async (data: {
 }) => {
   return await db
     .insertInto('ip_reputation')
-    .values(withId(data))
+    .values(withId({
+      ...data,
+      blacklistStatus: JSON.stringify(data.blacklistStatus),
+      metrics: JSON.stringify(data.metrics),
+    }))
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -239,7 +243,11 @@ export const createDomainHealth = async (data: {
 }) => {
   return await db
     .insertInto('domain_health')
-    .values(withId(data))
+    .values(withId({
+      ...data,
+      authStatus: JSON.stringify(data.authStatus),
+      metrics: JSON.stringify(data.metrics),
+    }))
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -517,7 +525,10 @@ export const createAlert = async (data: {
 }) => {
   return await db
     .insertInto('reputation_alert')
-    .values(withId(data))
+    .values(withId({
+      ...data,
+      details: JSON.stringify(data.details),
+    }))
     .returningAll()
     .executeTakeFirstOrThrow()
 }

@@ -256,7 +256,9 @@ export const triggerDnsCheck = async (
   const authStatus: AuthenticationStatus = {
     spf: {
       valid: dnsStatus?.spf?.verified ?? false,
-      issues: dnsStatus?.spf?.verified ? [] : ['SPF record not found or invalid'],
+      issues: dnsStatus?.spf?.verified
+        ? []
+        : ['SPF record not found or invalid'],
     },
     dkim: {
       valid: dnsStatus?.dkim?.verified ?? false,

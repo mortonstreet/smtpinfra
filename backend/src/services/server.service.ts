@@ -10,6 +10,7 @@ import {
   CreateInboxRequest,
   UpdateInboxRequest,
 } from '@shared/types/src/requests/servers'
+import * as smtpSendService from '@/services/smtp-send.service'
 import nodemailer from 'nodemailer'
 import dns from 'dns/promises'
 
@@ -673,4 +674,23 @@ export const getMailboxesWithStats = async (organizationId: string) => {
 
 export const getMailboxesStats = async (organizationId: string) => {
   return await inboxRepository.getMailboxesOverviewStats(organizationId)
+}
+
+// Send a one-off email from a mailbox
+export const sendInboxEmail = async (
+  organizationId: string,
+  inboxId: string,
+  { to, subject, body }: { to: string; subject: string; body: string },
+) => {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    throw new Error('Inbox not found')
+  }
+
+  return await smtpSendService.sendEmail(inbox, {
+    from: `"${inbox.displayName}" <${inbox.email}>`,
+    to,
+    subject,
+    html: body,
+  })
 }

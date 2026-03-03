@@ -259,6 +259,32 @@ export function useTestMailboxConnection() {
   });
 }
 
+// Send a one-off email from a mailbox
+export function useSendInboxEmail() {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async ({
+      inboxId,
+      to,
+      subject,
+      body,
+    }: {
+      inboxId: string;
+      to: string;
+      subject: string;
+      body: string;
+    }) => {
+      const result = await post<{ success: boolean; messageId?: string }>(
+        ENDPOINTS.INBOXES.SEND(orgId!, inboxId),
+        { to, subject, body }
+      );
+      return result;
+    },
+  });
+}
+
 // Delete inbox
 export function useDeleteMailbox() {
   const queryClient = useQueryClient();

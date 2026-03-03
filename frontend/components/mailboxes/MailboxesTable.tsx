@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { Mail, MoreVertical, Settings, Trash2, TestTube, RefreshCw } from 'lucide-react';
+import { Mail, MoreVertical, Settings, Trash2, TestTube, RefreshCw, Send } from 'lucide-react';
 import { DailyLimitBadge } from './DailyLimitBadge';
 import { WarmupToggle } from './WarmupToggle';
 import { WarmupReputationBadge } from './WarmupReputationBadge';
@@ -35,6 +35,7 @@ interface MailboxesTableProps {
   onDelete: (id: string) => void;
   onConfigure: (id: string) => void;
   onTestConnection: (id: string) => void;
+  onSendEmail: (id: string) => void;
 }
 
 function MailboxRow({
@@ -53,6 +54,7 @@ function MailboxRow({
   onDelete: () => void;
   onConfigure: () => void;
   onTestConnection: () => void;
+  onSendEmail: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuPos, setMenuPos] = useState({ top: 0, right: 0 });
@@ -81,6 +83,13 @@ function MailboxRow({
         >
           <TestTube className="h-4 w-4" />
           Test Connection
+        </button>
+        <button
+          onClick={() => { onSendEmail(); setMenuOpen(false); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+        >
+          <Send className="h-4 w-4" />
+          Send Email
         </button>
         <button
           onClick={() => { onConfigure(); setMenuOpen(false); }}
@@ -193,6 +202,7 @@ export function MailboxesTable({
   onDelete,
   onConfigure,
   onTestConnection,
+  onSendEmail,
 }: MailboxesTableProps) {
   const allSelected = mailboxes.length > 0 && selectedIds.length === mailboxes.length;
   const someSelected = selectedIds.length > 0 && selectedIds.length < mailboxes.length;
@@ -245,6 +255,7 @@ export function MailboxesTable({
               onDelete={() => onDelete(mailbox.id)}
               onConfigure={() => onConfigure(mailbox.id)}
               onTestConnection={() => onTestConnection(mailbox.id)}
+              onSendEmail={() => onSendEmail(mailbox.id)}
             />
           ))}
         </tbody>

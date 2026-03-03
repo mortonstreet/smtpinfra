@@ -10,6 +10,7 @@ import {
   useBulkMailboxOperation,
   useDeleteMailbox,
   useTestMailboxConnection,
+  useSendInboxEmail,
   type MailboxWithStats,
 } from "@/hooks/api/useMailboxes";
 import { toast } from "sonner";
@@ -17,6 +18,7 @@ import {
   MailboxesTable,
   BulkActionsBar,
   WarmupConfigModal,
+  SendEmailModal,
   type MailboxRowData,
 } from "@/components/mailboxes";
 import AddInboxModal from "@/components/servers/AddInboxModal";
@@ -35,6 +37,8 @@ export default function MailboxesPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
   const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(null);
+  const [isSendEmailModalOpen, setIsSendEmailModalOpen] = useState(false);
+  const [sendEmailMailbox, setSendEmailMailbox] = useState<MailboxWithStats | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -47,6 +51,7 @@ export default function MailboxesPage() {
   const bulkOperation = useBulkMailboxOperation();
   const deleteMailbox = useDeleteMailbox();
   const testConnection = useTestMailboxConnection();
+  const sendInboxEmail = useSendInboxEmail();
 
   // Filter mailboxes
   const filteredMailboxes = useMemo(() => {
@@ -137,6 +142,25 @@ export default function MailboxesPage() {
     if (mailbox) {
       setConfigMailbox(mailbox);
       setIsConfigModalOpen(true);
+    }
+  };
+
+  const handleSendEmail = (id: string) => {
+    const mailbox = mailboxes?.find((m) => m.id === id);
+    if (mailbox) {
+      setSendEmailMailbox(mailbox);
+      setIsSendEmailModalOpen(true);
+    }
+  };
+
+  const handleSendEmailSubmit = async (data: { to: string; subject: string; body: string }) => {
+    if (!sendEmailMailbox) return;
+    try {
+      await sendInboxEmail.mutateAsync({ inboxId: sendEmailMailbox.id, ...data });
+      toast.success(`Email sent to ${data.to}`);
+    } catch {
+      toast.error('Failed to send email');
+      throw new Error('Failed to send email');
     }
   };
 
@@ -376,6 +400,7 @@ export default function MailboxesPage() {
             onDelete={handleDelete}
             onConfigure={handleConfigure}
             onTestConnection={handleTestConnection}
+            onSendEmail={handleSendEmail}
           />
         )}
 
@@ -395,6 +420,18 @@ export default function MailboxesPage() {
             mailboxEmail={configMailbox.email}
             currentConfig={configMailbox.warmupConfig}
             onSave={handleSaveWarmupConfig}
+          />
+        )}
+
+        {sendEmailMailbox && (
+          <SendEmailModal
+            isOpen={isSendEmailModalOpen}
+            onClose={() => {
+              setIsSendEmailModalOpen(false);
+              setSendEmailMailbox(null);
+            }}
+            fromEmail={sendEmailMailbox.email}
+            onSend={handleSendEmailSubmit}
           />
         )}
       </div>

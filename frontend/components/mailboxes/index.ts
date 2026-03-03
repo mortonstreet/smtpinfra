@@ -6,4 +6,5 @@ export { MailboxesTable, BulkActionsBar } from './MailboxesTable';
 export { WarmupConfigModal } from './WarmupConfigModal';
 export { WarmupStatsChart, WarmupStatsSummary } from './WarmupStatsChart';
 export { TestConnectionButton } from './TestConnectionButton';
+export { SendEmailModal } from './SendEmailModal';
 export type { MailboxRowData } from './MailboxesTable';

@@ -228,6 +228,7 @@ export const ENDPOINTS = {
     ISSUES: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/issues`,
     BULK: (orgId: string) => `/infrastructure/${orgId}/inboxes/bulk`,
     TEST: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/test`,
+    SEND: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/send`,
   },
   MAILBOXES: {
     LIST: (orgId: string) => `/infrastructure/${orgId}/mailboxes`,

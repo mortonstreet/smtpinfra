@@ -27,6 +27,7 @@ import {
   BulkInboxOperationRequest,
   GetMailboxesRequest,
   GetMailboxesStatsRequest,
+  SendInboxEmailRequest,
 } from '@shared/types/src/requests/servers'
 
 // Server controllers
@@ -361,4 +362,26 @@ export const getMailboxesStatsController: AuthRequestHandler<
     req.validated.organizationId,
   )
   return res.json(stats)
+}
+
+export const sendInboxEmailController: AuthRequestHandler<
+  SendInboxEmailRequest
+> = async (req, res) => {
+  const { organizationId, inboxId, to, subject, body } = req.validated
+  try {
+    const result = await serverService.sendInboxEmail(organizationId, inboxId, {
+      to,
+      subject,
+      body,
+    })
+    if (!result.success) {
+      return res.status(500).json({ error: result.error || 'Failed to send email' })
+    }
+    return res.json({ success: true, messageId: result.messageId })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Inbox not found') {
+      return res.status(404).json({ error: 'Inbox not found' })
+    }
+    throw error
+  }
 }

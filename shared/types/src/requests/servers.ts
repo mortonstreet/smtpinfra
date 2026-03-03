@@ -214,6 +214,14 @@ export const BulkInboxOperationRequestSchema = z.object({
   inboxIds: z.array(z.string()).min(1).max(100),
 })
 
+export const SendInboxEmailRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxId: z.string(),
+  to: z.string().email(),
+  subject: z.string().min(1),
+  body: z.string().min(1),
+})
+
 // Mailboxes aggregated view
 export const GetMailboxesRequestSchema = z.object({
   organizationId: z.string(),
@@ -254,3 +262,4 @@ export type TestInboxConnectionRequest = z.infer<typeof TestInboxConnectionReque
 export type BulkInboxOperationRequest = z.infer<typeof BulkInboxOperationRequestSchema>
 export type GetMailboxesRequest = z.infer<typeof GetMailboxesRequestSchema>
 export type GetMailboxesStatsRequest = z.infer<typeof GetMailboxesStatsRequestSchema>
+export type SendInboxEmailRequest = z.infer<typeof SendInboxEmailRequestSchema>

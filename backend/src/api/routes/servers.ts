@@ -32,6 +32,7 @@ import {
   BulkInboxOperationRequestSchema,
   GetMailboxesRequestSchema,
   GetMailboxesStatsRequestSchema,
+  SendInboxEmailRequestSchema,
 } from '@shared/types/src/requests/servers'
 import {
   getServersController,
@@ -60,6 +61,7 @@ import {
   bulkInboxOperationController,
   getMailboxesController,
   getMailboxesStatsController,
+  sendInboxEmailController,
 } from '../controllers/server.controller'
 
 const router = Router()
@@ -275,6 +277,14 @@ router.get(
   validateAndMerge(GetMailboxesStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getMailboxesStatsController),
+)
+
+router.post(
+  '/:organizationId/inboxes/:inboxId/send',
+  withBetterAuth,
+  validateAndMerge(SendInboxEmailRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(sendInboxEmailController),
 )
 
 export default router

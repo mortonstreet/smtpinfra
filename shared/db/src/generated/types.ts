@@ -445,6 +445,7 @@ export type Server = {
   status: Generated<string>
   smtpConfig: unknown
   imapConfig: unknown | null
+  sshConfig: unknown | null
   lastCheckedAt: Timestamp | null
   errorMessage: string | null
   createdAt: Generated<Timestamp>

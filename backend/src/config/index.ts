@@ -50,6 +50,8 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((val) => val === 'true'),
+  // Optional — enables SSH-based mailbox provisioning
+  SSH_PROVISION_PRIVATE_KEY: z.string().optional(),
 })
 
 const env = envSchema.parse(process.env)
@@ -111,6 +113,9 @@ export const config = {
     host: env.PUSHER_HOST,
     port: env.PUSHER_PORT,
     useTLS: env.PUSHER_USE_TLS,
+  },
+  ssh: {
+    provisionPrivateKey: env.SSH_PROVISION_PRIVATE_KEY,
   },
 } as const
 

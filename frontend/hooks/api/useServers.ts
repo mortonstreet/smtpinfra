@@ -24,6 +24,11 @@ interface ImapConfig {
   tls?: boolean;
 }
 
+interface SshConfig {
+  host?: string;
+  port: number;
+}
+
 export interface Server {
   id: string;
   organizationId: string;
@@ -34,6 +39,7 @@ export interface Server {
   status: string;
   smtpConfig: SmtpConfig | string;
   imapConfig?: ImapConfig | string | null;
+  sshConfig?: SshConfig | string | null;
   lastCheckedAt?: string;
   errorMessage?: string;
   createdAt: string;
@@ -82,6 +88,7 @@ interface CreateServerData {
   provider?: string;
   smtpConfig: SmtpConfig;
   imapConfig?: ImapConfig;
+  sshConfig?: SshConfig;
 }
 
 interface UpdateServerData {
@@ -91,6 +98,7 @@ interface UpdateServerData {
   provider?: string;
   smtpConfig?: SmtpConfig;
   imapConfig?: ImapConfig;
+  sshConfig?: SshConfig;
 }
 
 interface CreateDomainData {

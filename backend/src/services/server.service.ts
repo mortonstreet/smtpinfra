@@ -1,6 +1,7 @@
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
+import { provisionMailbox, deprovisionMailbox } from '@/services/provision.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -35,6 +36,7 @@ export const createServer = async (data: CreateServerRequest) => {
     provider: data.provider ?? null,
     smtpConfig: data.smtpConfig,
     imapConfig: data.imapConfig ?? null,
+    sshConfig: data.sshConfig ?? null,
     status: 'disconnected',
   })
 
@@ -77,6 +79,7 @@ export const updateServer = async (
   if (data.provider !== undefined) updateData.provider = data.provider
   if (data.smtpConfig) updateData.smtpConfig = data.smtpConfig
   if (data.imapConfig) updateData.imapConfig = data.imapConfig
+  if (data.sshConfig) updateData.sshConfig = data.sshConfig
 
   const server = await serverRepository.update(
     organizationId,
@@ -480,6 +483,11 @@ export const createInbox = async (data: CreateInboxRequest) => {
     metadata: { inboxId: inbox.id },
   })
 
+  // Auto-provision Dovecot mailbox on the server (no-op if SSH not configured)
+  provisionMailbox(data.serverId, data.email).catch((err) => {
+    logger.warn({ error: err, email: data.email }, 'Background mailbox provisioning failed')
+  })
+
   return inbox
 }
 
@@ -511,6 +519,11 @@ export const deleteInbox = async (organizationId: string, inboxId: string) => {
       category: 'server',
       message: `Inbox "${inbox.email}" deleted`,
       metadata: { inboxId },
+    })
+
+    // Deprovision Dovecot mailbox (archives mail, does not hard-delete)
+    deprovisionMailbox(inbox.serverId, inbox.email).catch((err) => {
+      logger.warn({ error: err, email: inbox.email }, 'Background mailbox deprovisioning failed')
     })
   }
 

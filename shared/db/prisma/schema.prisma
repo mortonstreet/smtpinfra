@@ -355,6 +355,7 @@ model Server {
   status         String    @default("disconnected")
   smtpConfig     Json
   imapConfig     Json?
+  sshConfig      Json?
   lastCheckedAt  DateTime?
   errorMessage   String?
   createdAt      DateTime  @default(now())

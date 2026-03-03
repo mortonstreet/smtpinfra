@@ -31,6 +31,8 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
     imapPassword: "",
     imapSecure: true,
     imapTls: true,
+    enableSsh: false,
+    sshPort: 22,
   });
 
   const createServer = useCreateServer();
@@ -89,6 +91,9 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
               tls: formData.imapTls,
             }
           : undefined,
+        sshConfig: formData.enableSsh
+          ? { port: formData.sshPort }
+          : undefined,
       });
       const serverName = formData.name;
       const serverId = result.id;
@@ -129,6 +134,8 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
       imapPassword: "",
       imapSecure: true,
       imapTls: true,
+      enableSsh: false,
+      sshPort: 22,
     });
     onClose();
   };
@@ -395,6 +402,36 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
                         className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
                       />
                     </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-border pt-6">
+                <label className="flex items-center gap-2 mb-2">
+                  <input
+                    type="checkbox"
+                    name="enableSsh"
+                    checked={formData.enableSsh}
+                    onChange={handleChange}
+                    className="rounded border-border"
+                  />
+                  <span className="text-sm font-semibold text-foreground">Enable SSH Provisioning</span>
+                </label>
+                <p className="text-xs text-muted-foreground mb-4 ml-6">
+                  Automatically creates Dovecot mailboxes when inboxes are added. Requires <code>SSH_PROVISION_PRIVATE_KEY</code> env var and <code>setup-provision-user.sh</code> run on the server.
+                </p>
+
+                {formData.enableSsh && (
+                  <div className="pl-6 border-l-2 border-primary/20">
+                    <label className="block text-sm font-medium text-foreground mb-1">SSH Port</label>
+                    <input
+                      type="number"
+                      name="sshPort"
+                      value={formData.sshPort}
+                      onChange={handleChange}
+                      className="w-32 px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                    />
+                    <p className="text-xs text-muted-foreground mt-1">Host defaults to server hostname. User is always <code>provision</code>.</p>
                   </div>
                 )}
               </div>

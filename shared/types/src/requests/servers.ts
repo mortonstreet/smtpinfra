@@ -10,6 +10,12 @@ export const SmtpConfigSchema = z.object({
   tls: z.boolean().default(true),
 })
 
+// SSH Config schema (for automated mailbox provisioning)
+export const SshConfigSchema = z.object({
+  host: z.string().optional(), // defaults to server.hostname if not set
+  port: z.number().int().min(1).max(65535).default(22),
+})
+
 // IMAP Config schema
 export const ImapConfigSchema = z.object({
   host: z.string().min(1),
@@ -38,6 +44,7 @@ export const CreateServerRequestSchema = z.object({
   provider: z.string().optional(),
   smtpConfig: SmtpConfigSchema,
   imapConfig: ImapConfigSchema.optional(),
+  sshConfig: SshConfigSchema.optional(),
 })
 
 export const UpdateServerRequestSchema = z.object({
@@ -45,10 +52,11 @@ export const UpdateServerRequestSchema = z.object({
   serverId: z.string(),
   name: z.string().min(1).max(100).optional(),
   hostname: z.string().min(1).optional(),
-  ipAddress: z.string().regex(/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/, 'Invalid IP address').optional(),
+  ipAddress: z.string().regex(/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.)/, 'Invalid IP address').optional(),
   provider: z.string().optional(),
   smtpConfig: SmtpConfigSchema.optional(),
   imapConfig: ImapConfigSchema.optional(),
+  sshConfig: SshConfigSchema.optional(),
 })
 
 export const DeleteServerRequestSchema = z.object({
@@ -233,6 +241,7 @@ export const GetMailboxesStatsRequestSchema = z.object({
 
 // Type exports
 export type SmtpConfig = z.infer<typeof SmtpConfigSchema>
+export type SshConfig = z.infer<typeof SshConfigSchema>
 export type ImapConfig = z.infer<typeof ImapConfigSchema>
 export type GetServersRequest = z.infer<typeof GetServersRequestSchema>
 export type GetServerRequest = z.infer<typeof GetServerRequestSchema>

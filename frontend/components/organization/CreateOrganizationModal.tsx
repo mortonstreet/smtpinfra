@@ -25,20 +25,23 @@ function generateSlug(name: string): string {
 
 async function findUniqueSlug(baseSlug: string): Promise<string> {
   let slug = baseSlug;
-  let counter = 1;
 
-  while (true) {
-    const { data } = await authClientOrganization.checkSlug({ slug });
-    
-    // status: true means slug is available
-    if (data?.status === true) {
-      return slug;
+  for (let counter = 1; counter <= 10; counter++) {
+    try {
+      const { data } = await authClientOrganization.checkSlug({ slug });
+      // status: true means slug is available
+      if (data?.status === true) {
+        return slug;
+      }
+    } catch {
+      // API failure — fall through to timestamp fallback
+      break;
     }
-    
-    // If slug is taken, append a number and try again
     slug = `${baseSlug}-${counter}`;
-    counter++;
   }
+
+  // Fallback: append a short timestamp segment to guarantee uniqueness
+  return `${baseSlug}-${Date.now().toString(36)}`;
 }
 
 export default function CreateOrganizationModal({
@@ -77,7 +80,8 @@ export default function CreateOrganizationModal({
         {
           onSuccess: (result) => {
             if (result.error) {
-              toast.error(result.error.message || "Failed to create organization");
+              console.error('[CreateOrg] error response:', JSON.stringify(result.error));
+              toast.error(result.error.message || `Error ${result.error.status ?? ''}: Failed to create organization`);
               setIsCreating(false);
             } else {
               toast.success("Organization created successfully!");
@@ -87,8 +91,9 @@ export default function CreateOrganizationModal({
               onClose();
             }
           },
-          onError: () => {
-            toast.error("An error occurred. Please try again.");
+          onError: (err) => {
+            console.error('[CreateOrg] mutation error:', err);
+            toast.error(`Error: ${err instanceof Error ? err.message : "An error occurred. Please try again."}`);
             setIsCreating(false);
           },
         }
@@ -120,10 +125,10 @@ export default function CreateOrganizationModal({
         <div className="flex gap-3 pt-2">
           <Button
             type="submit"
-            disabled={isCreating}
+            disabled={isCreating || createMutation.isPending}
             className="flex-1"
           >
-            Create
+            {isCreating || createMutation.isPending ? "Creating..." : "Create"}
           </Button>
         </div>
       </form>

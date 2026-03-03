@@ -20,16 +20,10 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     }
   }, [session, isPending, router, isAcceptInvitationPage, isVerifyWithInvitation]);
 
-  if (isPending) {
-    return (
-      <div className="min-h-screen grid place-items-center bg-background">
-        <div className="text-muted-foreground">Loading...</div>
-      </div>
-    );
-  }
-
-  // Only return null if logged in AND being redirected (not on special pages)
-  if (session && !isAcceptInvitationPage && !isVerifyWithInvitation) {
+  // Never unmount children during isPending — doing so destroys in-progress form
+  // state (e.g. the OTP step) when better-auth refetches the session on tab focus.
+  // Logged-in users will be redirected by the useEffect above once isPending settles.
+  if (!isPending && session && !isAcceptInvitationPage && !isVerifyWithInvitation) {
     return null; // Will redirect, so return nothing
   }
 

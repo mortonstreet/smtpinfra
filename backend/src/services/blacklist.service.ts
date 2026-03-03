@@ -78,11 +78,36 @@ const parseListType = (
     if (lastOctet >= 2 && lastOctet <= 3) return 'SBL'
     if (lastOctet >= 4 && lastOctet <= 7) return 'XBL'
     if (lastOctet >= 10 && lastOctet <= 11) return 'PBL'
-    return 'Unknown'
+    return 'SBL'
   }
 
-  // For other providers, just return the response
-  return firstAddress
+  // Barracuda return codes
+  if (providerCode === 'barracuda') {
+    if (lastOctet === 2) return 'BRBL'
+    return 'BRBL'
+  }
+
+  // SORBS return codes
+  if (providerCode === 'sorbs') {
+    if (lastOctet === 2) return 'SPAM'
+    if (lastOctet === 8) return 'DUHL'
+    if (lastOctet === 9) return 'ZOMBIE'
+    return 'SPAM'
+  }
+
+  // SpamCop
+  if (providerCode === 'spamcop') return 'SCL'
+
+  // UCEPROTECT
+  if (providerCode === 'uceprotect') {
+    if (lastOctet === 2) return 'L1'
+    if (lastOctet === 3) return 'L2'
+    if (lastOctet === 4) return 'L3'
+    return 'L1'
+  }
+
+  // Unknown provider — don't show raw IP
+  return undefined
 }
 
 /**

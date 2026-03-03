@@ -25,6 +25,7 @@ import {
   useDeleteDomain,
   useVerifyDomainDns,
   useDeleteInbox,
+  useUpdateServer,
   type Domain,
   type Inbox,
 } from "@/hooks/api/useServers";
@@ -173,6 +174,8 @@ export default function ServerDetailPage() {
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [isAddDomainOpen, setIsAddDomainOpen] = useState(false);
   const [isAddInboxOpen, setIsAddInboxOpen] = useState(false);
+  const [editingSsh, setEditingSsh] = useState(false);
+  const [sshForm, setSshForm] = useState({ host: "", port: 22 });
 
   const { data: server, isLoading } = useServer(serverId);
   const { data: domains } = useDomains(serverId);
@@ -182,6 +185,7 @@ export default function ServerDetailPage() {
   const deleteDomain = useDeleteDomain();
   const verifyDns = useVerifyDomainDns();
   const deleteInbox = useDeleteInbox();
+  const updateServer = useUpdateServer();
 
   const handleTestConnection = async () => {
     try {
@@ -553,6 +557,113 @@ export default function ServerDetailPage() {
                   })()}
                 </div>
               )}
+
+              <div className="border-b border-border pb-6">
+                <div className="flex items-center justify-between mb-4">
+                  <h4 className="text-sm font-medium text-foreground">SSH Provisioning</h4>
+                  <button
+                    onClick={() => {
+                      if (!editingSsh) {
+                        const cfg = typeof server.sshConfig === 'string'
+                          ? JSON.parse(server.sshConfig)
+                          : server.sshConfig;
+                        setSshForm({ host: cfg?.host ?? '', port: cfg?.port ?? 22 });
+                      }
+                      setEditingSsh(!editingSsh);
+                    }}
+                    className="text-xs text-primary hover:underline"
+                  >
+                    {editingSsh ? 'Cancel' : server.sshConfig ? 'Edit' : 'Configure'}
+                  </button>
+                </div>
+                {editingSsh ? (
+                  <div className="space-y-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs text-muted-foreground mb-1">SSH Host (optional)</label>
+                        <input
+                          type="text"
+                          placeholder={server.hostname}
+                          value={sshForm.host}
+                          onChange={(e) => setSshForm((p) => ({ ...p, host: e.target.value }))}
+                          className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-muted-foreground mb-1">SSH Port</label>
+                        <input
+                          type="number"
+                          value={sshForm.port}
+                          onChange={(e) => setSshForm((p) => ({ ...p, port: Number(e.target.value) }))}
+                          className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        disabled={updateServer.isPending}
+                        onClick={async () => {
+                          try {
+                            await updateServer.mutateAsync({
+                              serverId,
+                              data: {
+                                sshConfig: {
+                                  ...(sshForm.host ? { host: sshForm.host } : {}),
+                                  port: sshForm.port,
+                                },
+                              },
+                            });
+                            toast.success('SSH config saved');
+                            setEditingSsh(false);
+                          } catch {
+                            toast.error('Failed to save SSH config');
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50"
+                      >
+                        {updateServer.isPending ? 'Saving...' : 'Save'}
+                      </button>
+                      {server.sshConfig && (
+                        <button
+                          disabled={updateServer.isPending}
+                          onClick={async () => {
+                            try {
+                              await updateServer.mutateAsync({ serverId, data: { sshConfig: undefined } });
+                              toast.success('SSH provisioning disabled');
+                              setEditingSsh(false);
+                            } catch {
+                              toast.error('Failed to update server');
+                            }
+                          }}
+                          className="px-3 py-1.5 text-xs border border-destructive text-destructive rounded-lg hover:bg-destructive/10 disabled:opacity-50"
+                        >
+                          Disable
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : server.sshConfig ? (
+                  (() => {
+                    const cfg = typeof server.sshConfig === 'string'
+                      ? JSON.parse(server.sshConfig)
+                      : server.sshConfig;
+                    return (
+                      <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <span className="text-muted-foreground">Host:</span>
+                          <span className="ml-2 font-mono text-foreground">{cfg?.host || server.hostname}</span>
+                        </div>
+                        <div>
+                          <span className="text-muted-foreground">Port:</span>
+                          <span className="ml-2 font-mono text-foreground">{cfg?.port ?? 22}</span>
+                        </div>
+                      </div>
+                    );
+                  })()
+                ) : (
+                  <p className="text-sm text-muted-foreground">Not configured — SSH provisioning disabled.</p>
+                )}
+              </div>
 
               {server.errorMessage && (
                 <div className="border-b border-border pb-6">

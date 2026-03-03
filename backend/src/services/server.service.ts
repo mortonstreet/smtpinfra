@@ -1,7 +1,10 @@
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
-import { provisionMailbox, deprovisionMailbox } from '@/services/provision.service'
+import {
+  provisionMailbox,
+  deprovisionMailbox,
+} from '@/services/provision.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -485,7 +488,10 @@ export const createInbox = async (data: CreateInboxRequest) => {
 
   // Auto-provision Dovecot mailbox on the server (no-op if SSH not configured)
   provisionMailbox(data.serverId, data.email).catch((err) => {
-    logger.warn({ error: err, email: data.email }, 'Background mailbox provisioning failed')
+    logger.warn(
+      { error: err, email: data.email },
+      'Background mailbox provisioning failed',
+    )
   })
 
   return inbox
@@ -523,7 +529,10 @@ export const deleteInbox = async (organizationId: string, inboxId: string) => {
 
     // Deprovision Dovecot mailbox (archives mail, does not hard-delete)
     deprovisionMailbox(inbox.serverId, inbox.email).catch((err) => {
-      logger.warn({ error: err, email: inbox.email }, 'Background mailbox deprovisioning failed')
+      logger.warn(
+        { error: err, email: inbox.email },
+        'Background mailbox deprovisioning failed',
+      )
     })
   }
 

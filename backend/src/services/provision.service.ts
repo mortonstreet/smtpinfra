@@ -54,7 +54,10 @@ export async function provisionMailbox(
     return
   }
 
-  logger.info({ serverId, email, host: target.host }, 'Provisioning IMAP mailbox')
+  logger.info(
+    { serverId, email, host: target.host },
+    'Provisioning IMAP mailbox',
+  )
 
   const result = await execSsh(
     target,
@@ -92,7 +95,10 @@ export async function deprovisionMailbox(
   const target = await getSshTarget(serverId)
   if (!target) return
 
-  logger.info({ serverId, email, host: target.host }, 'Deprovisioning IMAP mailbox')
+  logger.info(
+    { serverId, email, host: target.host },
+    'Deprovisioning IMAP mailbox',
+  )
 
   const result = await execSsh(
     target,

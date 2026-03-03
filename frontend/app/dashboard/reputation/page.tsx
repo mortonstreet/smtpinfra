@@ -25,12 +25,12 @@ import { toast } from "sonner";
 
 export default function ReputationPage() {
   // Data hooks
-  const { data: overview, isLoading: isLoadingOverview } = useReputationOverview();
-  const { data: ips, isLoading: isLoadingIps } = useIpReputations();
-  const { data: domains, isLoading: isLoadingDomains } = useDomainHealths();
-  const { data: warmup, isLoading: isLoadingWarmup } = useWarmupOverview();
-  const { data: deliverability, isLoading: isLoadingDeliverability } = useDeliverability();
-  const { data: alerts, isLoading: isLoadingAlerts } = useReputationAlerts({ acknowledged: false });
+  const { data: overview, isPending: isLoadingOverview } = useReputationOverview();
+  const { data: ips, isPending: isLoadingIps } = useIpReputations();
+  const { data: domains, isPending: isLoadingDomains } = useDomainHealths();
+  const { data: warmup, isPending: isLoadingWarmup } = useWarmupOverview();
+  const { data: deliverability, isPending: isLoadingDeliverability } = useDeliverability();
+  const { data: alerts, isPending: isLoadingAlerts } = useReputationAlerts({ acknowledged: false });
 
   // Mutation hooks
   const { mutate: checkBlacklist, isPending: isCheckingBlacklist } = useTriggerBlacklistCheck();

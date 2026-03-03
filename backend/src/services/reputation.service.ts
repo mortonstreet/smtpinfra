@@ -1,6 +1,7 @@
 import * as reputationRepository from '@/repositories/reputation.repository'
 import * as blacklistService from './blacklist.service'
 import * as scoreService from './reputation-score.service'
+import { verifyDomainDns } from './server.service'
 import {
   IpReputationWithDetails,
   DomainHealthWithDetails,
@@ -239,38 +240,37 @@ export const triggerDnsCheck = async (
   organizationId: string,
   domainId: string,
 ): Promise<DomainHealthWithDetails | null> => {
-  const domain = await reputationRepository.findDomainById(
-    organizationId,
-    domainId,
-  )
-  if (!domain) return null
+  // Run real DNS lookups and persist updated dnsStatus to domain row
+  const updatedDomain = await verifyDomainDns(organizationId, domainId)
+  if (!updatedDomain) return null
 
-  // In production, this would do actual DNS lookups
-  // For now, we'll use the stored DNS status
-  const dnsStatus = domain.dnsStatus as {
-    spf?: { verified: boolean }
-    dkim?: { verified: boolean }
-    dmarc?: { verified: boolean }
+  const dnsStatus = updatedDomain.dnsStatus as {
+    spf?: { verified: boolean; record?: string; error?: string }
+    dkim?: { verified: boolean; record?: string; error?: string }
+    dmarc?: { verified: boolean; record?: string; error?: string }
   }
 
   const authStatus: AuthenticationStatus = {
     spf: {
       valid: dnsStatus?.spf?.verified ?? false,
+      record: dnsStatus?.spf?.record,
       issues: dnsStatus?.spf?.verified
         ? []
-        : ['SPF record not found or invalid'],
+        : [dnsStatus?.spf?.error ?? 'SPF record not found or invalid'],
     },
     dkim: {
       valid: dnsStatus?.dkim?.verified ?? false,
+      record: dnsStatus?.dkim?.record,
       issues: dnsStatus?.dkim?.verified
         ? []
-        : ['DKIM record not found or invalid'],
+        : [dnsStatus?.dkim?.error ?? 'DKIM record not found or invalid'],
     },
     dmarc: {
       valid: dnsStatus?.dmarc?.verified ?? false,
+      record: dnsStatus?.dmarc?.record,
       issues: dnsStatus?.dmarc?.verified
         ? []
-        : ['DMARC record not found or invalid'],
+        : [dnsStatus?.dmarc?.error ?? 'DMARC record not found or invalid'],
     },
   }
 

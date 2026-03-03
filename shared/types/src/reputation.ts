@@ -50,11 +50,13 @@ export interface AuthenticationStatus {
   }
   dkim: {
     valid: boolean
+    record?: string
     selector?: string
     issues?: string[]
   }
   dmarc: {
     valid: boolean
+    record?: string
     policy?: string
     issues?: string[]
   }

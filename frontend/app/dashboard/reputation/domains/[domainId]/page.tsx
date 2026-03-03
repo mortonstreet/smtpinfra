@@ -12,6 +12,23 @@ import {
 import { toast } from "sonner";
 import { AuthenticationStatus } from "@shared/types/src";
 import Link from "next/link";
+import { useState } from "react";
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      onClick={() => {
+        navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      }}
+      className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+    >
+      {copied ? "Copied!" : "Copy"}
+    </button>
+  );
+}
 
 export default function DomainDetailPage() {
   const params = useParams();
@@ -65,6 +82,7 @@ export default function DomainDetailPage() {
 
   const auth = domain.authStatus as AuthenticationStatus;
   const neverChecked = !domain.id;
+  const domainName = domain.name;
 
   const checks = [
     {
@@ -73,20 +91,26 @@ export default function DomainDetailPage() {
       valid: auth?.spf?.valid ?? false,
       record: auth?.spf?.record,
       issues: auth?.spf?.issues ?? [],
+      digCmd: `dig TXT ${domainName} +short`,
+      what: "Should contain a record starting with v=spf1",
     },
     {
       name: "DKIM",
       description: "DomainKeys Identified Mail",
       valid: auth?.dkim?.valid ?? false,
-      record: auth?.dkim?.selector ? `Selector: ${auth.dkim.selector}` : undefined,
+      record: auth?.dkim?.record,
       issues: auth?.dkim?.issues ?? [],
+      digCmd: `dig TXT default._domainkey.${domainName} +short`,
+      what: "Should contain a record with v=DKIM1",
     },
     {
       name: "DMARC",
       description: "Domain-based Message Authentication",
       valid: auth?.dmarc?.valid ?? false,
-      record: auth?.dmarc?.policy ? `Policy: ${auth.dmarc.policy}` : undefined,
+      record: auth?.dmarc?.record,
       issues: auth?.dmarc?.issues ?? [],
+      digCmd: `dig TXT _dmarc.${domainName} +short`,
+      what: "Should contain a record starting with v=DMARC1",
     },
   ];
 
@@ -145,8 +169,8 @@ export default function DomainDetailPage() {
         <CardContent className="p-0">
           <div className="divide-y">
             {checks.map((check) => (
-              <div key={check.name} className="px-4 py-4">
-                <div className="flex items-center justify-between mb-1">
+              <div key={check.name} className="px-4 py-4 space-y-2">
+                <div className="flex items-center justify-between">
                   <div>
                     <span className="font-medium">{check.name}</span>
                     <span className="text-sm text-muted-foreground ml-2">
@@ -159,20 +183,33 @@ export default function DomainDetailPage() {
                     label={neverChecked ? "Unknown" : check.valid ? "Pass" : "Fail"}
                   />
                 </div>
+
+                {/* Found record */}
                 {!neverChecked && check.record && (
-                  <p className="text-xs text-muted-foreground font-mono mt-1 truncate">
-                    {check.record}
-                  </p>
+                  <div className="bg-green-50 border border-green-200 rounded px-3 py-2">
+                    <div className="text-xs text-green-700 font-medium mb-0.5">Record found</div>
+                    <p className="text-xs font-mono text-green-800 break-all">{check.record}</p>
+                  </div>
                 )}
+
+                {/* Issues */}
                 {!neverChecked && !check.valid && check.issues.length > 0 && (
-                  <ul className="mt-1 space-y-0.5">
+                  <div className="bg-red-50 border border-red-200 rounded px-3 py-2">
                     {check.issues.map((issue, i) => (
-                      <li key={i} className="text-xs text-red-600">
-                        • {issue}
-                      </li>
+                      <p key={i} className="text-xs text-red-700">• {issue}</p>
                     ))}
-                  </ul>
+                  </div>
                 )}
+
+                {/* Dig command */}
+                <div className="bg-muted rounded px-3 py-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="text-xs text-muted-foreground">Verify manually</span>
+                    <CopyButton text={check.digCmd} />
+                  </div>
+                  <p className="text-xs font-mono">{check.digCmd}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{check.what}</p>
+                </div>
               </div>
             ))}
           </div>

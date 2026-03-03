@@ -8,18 +8,13 @@ import {
   sendOrganizationInvitation,
   sendMagicLinkOTP,
 } from '@/clients/email.client'
-import { stripe } from '@better-auth/stripe'
 import logger from '@/lib/logger'
 import {
   getLastActiveOrganization,
-  getOrganizationMember,
   updateUserLastActiveOrganizationId,
 } from '@/repositories/auth.repository'
-import { stripeClient } from '@/lib/stripe'
-import { STRIPE_PLANS } from '@shared/types/src/stripe'
 import { config } from '@/config'
 import { admin } from 'better-auth/plugins'
-import { handleInvoicePaid } from '@/services/subscription.service'
 
 export const auth = betterAuth({
   database: prismaAdapter(prisma_OnlyForBetterAuth, {
@@ -90,36 +85,5 @@ export const auth = betterAuth({
       },
     }),
     admin(),
-    stripe({
-      stripeClient,
-      stripeWebhookSecret: config.stripe.webhookSecret,
-      createCustomerOnSignUp: true,
-      onEvent: async (event: any) => {
-        // Handle any Stripe event
-        switch (event.type) {
-          case 'invoice.paid':
-            await handleInvoicePaid(event)
-            break
-        }
-      },
-      subscription: {
-        enabled: true,
-        authorizeReference: async ({ user, referenceId, action }) => {
-          const member = await getOrganizationMember(referenceId, user.id)
-          return member?.role === 'owner' || member?.role === 'admin'
-        },
-        getCheckoutSessionParams: async () => {
-          return {
-            params: {
-              allow_promotion_codes: true,
-            },
-          }
-        },
-        organization: {
-          enabled: true,
-        },
-        plans: STRIPE_PLANS,
-      },
-    }),
   ],
 })

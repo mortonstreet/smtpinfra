@@ -140,10 +140,14 @@ export const testServerConnection = async (
     }
 
     // Create transporter with server's SMTP config
+    // port 465 = implicit SSL/TLS (secure: true), port 587 = STARTTLS (secure: false)
+    const port = smtpConfig.port || 587
+    const secure =
+      port === 465 ? true : port === 587 ? false : (smtpConfig.secure ?? false)
     const transporter = nodemailer.createTransport({
       host: smtpConfig.host,
-      port: smtpConfig.port || 587,
-      secure: smtpConfig.secure ?? false,
+      port,
+      secure,
       auth: {
         user: smtpConfig.username || smtpConfig.user || '',
         pass: smtpConfig.password || smtpConfig.pass || '',

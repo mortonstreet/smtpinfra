@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { X, Flame, TrendingUp, Clock, Percent } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
+import { DialogTitle } from '@/components/ui/dialog';
 import type { WarmupConfig } from '@/hooks/api/useMailboxes';
 
 interface WarmupConfigModalProps {
@@ -60,6 +61,7 @@ export function WarmupConfigModal({
 
   return (
     <Modal isOpen={isOpen} onClose={onClose}>
+      <DialogTitle className="sr-only">Warmup Configuration</DialogTitle>
       <div className="p-6">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">

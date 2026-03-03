@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { X, Mail, Eye, EyeOff } from "lucide-react";
 import { useCreateInbox, useServers, useDomains, type Domain } from "@/hooks/api/useServers";
 import { toast } from "sonner";
@@ -37,6 +37,23 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
   // Use provided domains if available, otherwise use fetched domains
   const domains = initialDomains || (fetchedDomains ?? []);
   const isLoadingDomains = !initialDomains && domainsLoading;
+
+  // Auto-fill SMTP credentials from the selected server
+  useEffect(() => {
+    if (!effectiveServerId || !servers) return;
+    const server = servers.find((s) => s.id === effectiveServerId);
+    if (!server) return;
+    const smtp = typeof server.smtpConfig === 'string'
+      ? JSON.parse(server.smtpConfig)
+      : server.smtpConfig;
+    if (smtp?.username || smtp?.password) {
+      setFormData((prev) => ({
+        ...prev,
+        username: prev.username || smtp.username || '',
+        password: prev.password || smtp.password || '',
+      }));
+    }
+  }, [effectiveServerId, servers]);
 
   const selectedDomain = domains.find((d) => d.id === formData.domainId);
   const email = formData.localPart && selectedDomain

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { X, Server, Eye, EyeOff } from "lucide-react";
-import { useCreateServer } from "@/hooks/api/useServers";
+import { useCreateServer, useTestServerConnection } from "@/hooks/api/useServers";
 import { toast } from "sonner";
 
 interface AddServerModalProps {
@@ -22,7 +22,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
     smtpPort: 587,
     smtpUsername: "",
     smtpPassword: "",
-    smtpSecure: true,
+    smtpSecure: false,
     smtpTls: true,
     enableImap: false,
     imapHost: "",
@@ -34,6 +34,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
   });
 
   const createServer = useCreateServer();
+  const testConnection = useTestServerConnection();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
@@ -45,6 +46,18 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
       parsedValue = value === "" ? 0 : parseInt(value, 10);
     }
 
+    // Auto-set smtpSecure based on port: 465 = SSL/TLS, everything else = STARTTLS
+    if (name === "smtpPort") {
+      const port = value === "" ? 0 : parseInt(value, 10);
+      setFormData((prev) => ({
+        ...prev,
+        smtpPort: port,
+        smtpSecure: port === 465,
+        smtpTls: port !== 465,
+      }));
+      return;
+    }
+
     setFormData((prev) => ({
       ...prev,
       [name]: parsedValue,
@@ -53,7 +66,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
 
   const handleSubmit = async () => {
     try {
-      await createServer.mutateAsync({
+      const result = await createServer.mutateAsync({
         name: formData.name,
         hostname: formData.hostname,
         ipAddress: formData.ipAddress,
@@ -77,8 +90,20 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
             }
           : undefined,
       });
-      toast.success("Server added successfully");
+      const serverName = formData.name;
+      const serverId = result.id;
       handleClose();
+      // Auto-test connection immediately after creation
+      const toastId = toast.loading(`Testing connection to ${serverName}...`);
+      testConnection.mutateAsync(serverId).then((r) => {
+        if (r.connected) {
+          toast.success(`${serverName} connected! (${r.responseTime}ms)`, { id: toastId });
+        } else {
+          toast.error(`${serverName} added but connection failed: ${r.error || "Unknown error"}`, { id: toastId });
+        }
+      }).catch((err) => {
+        toast.error(`${serverName} added but connection failed: ${err?.message ?? "Unknown error"}`, { id: toastId });
+      });
     } catch {
       toast.error("Failed to add server");
     }
@@ -95,7 +120,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
       smtpPort: 587,
       smtpUsername: "",
       smtpPassword: "",
-      smtpSecure: true,
+      smtpSecure: false,
       smtpTls: true,
       enableImap: false,
       imapHost: "",
@@ -407,7 +432,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
               disabled={!formData.smtpUsername || !formData.smtpPassword || createServer.isPending}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {createServer.isPending ? "Adding..." : "Add Server"}
+              {createServer.isPending ? "Adding..." : testConnection.isPending ? "Testing..." : "Add Server"}
             </button>
           )}
         </div>

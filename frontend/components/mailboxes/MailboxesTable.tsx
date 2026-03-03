@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import { Mail, MoreVertical, Settings, Trash2, TestTube, RefreshCw } from 'lucide-react';
 import { DailyLimitBadge } from './DailyLimitBadge';
@@ -54,6 +55,51 @@ function MailboxRow({
   onTestConnection: () => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ top: 0, right: 0 });
+  const buttonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (menuOpen && buttonRef.current) {
+      const rect = buttonRef.current.getBoundingClientRect();
+      setMenuPos({
+        top: rect.bottom + window.scrollY + 4,
+        right: window.innerWidth - rect.right,
+      });
+    }
+  }, [menuOpen]);
+
+  const menu = menuOpen ? createPortal(
+    <>
+      <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} />
+      <div
+        className="fixed z-50 w-44 rounded-lg border bg-white shadow-lg"
+        style={{ top: menuPos.top, right: menuPos.right }}
+      >
+        <button
+          onClick={() => { onTestConnection(); setMenuOpen(false); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+        >
+          <TestTube className="h-4 w-4" />
+          Test Connection
+        </button>
+        <button
+          onClick={() => { onConfigure(); setMenuOpen(false); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+        >
+          <Settings className="h-4 w-4" />
+          Configure Warmup
+        </button>
+        <button
+          onClick={() => { onDelete(); setMenuOpen(false); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+        >
+          <Trash2 className="h-4 w-4" />
+          Delete
+        </button>
+      </div>
+    </>,
+    document.body
+  ) : null;
 
   return (
     <tr className="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
@@ -125,52 +171,13 @@ function MailboxRow({
       <td className="py-3 px-4">
         <div className="relative">
           <button
+            ref={buttonRef}
             onClick={() => setMenuOpen(!menuOpen)}
             className="rounded p-1 hover:bg-gray-100"
           >
             <MoreVertical className="h-4 w-4 text-gray-500" />
           </button>
-
-          {menuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-10"
-                onClick={() => setMenuOpen(false)}
-              />
-              <div className="absolute right-0 z-20 mt-1 w-44 rounded-lg border bg-white shadow-lg">
-                <button
-                  onClick={() => {
-                    onTestConnection();
-                    setMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                >
-                  <TestTube className="h-4 w-4" />
-                  Test Connection
-                </button>
-                <button
-                  onClick={() => {
-                    onConfigure();
-                    setMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
-                >
-                  <Settings className="h-4 w-4" />
-                  Configure Warmup
-                </button>
-                <button
-                  onClick={() => {
-                    onDelete();
-                    setMenuOpen(false);
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
-                >
-                  <Trash2 className="h-4 w-4" />
-                  Delete
-                </button>
-              </div>
-            </>
-          )}
+          {menu}
         </div>
       </td>
     </tr>

@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { withIdAndTimestamps } from './utils'
+import { withId, withIdAndTimestamps } from './utils'
 import { sql } from 'kysely'
 
 // ==========================================
@@ -100,7 +100,7 @@ export const createIpReputation = async (data: {
 }) => {
   return await db
     .insertInto('ip_reputation')
-    .values(withIdAndTimestamps(data, true))
+    .values(withId(data))
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -239,7 +239,7 @@ export const createDomainHealth = async (data: {
 }) => {
   return await db
     .insertInto('domain_health')
-    .values(withIdAndTimestamps(data, true))
+    .values(withId(data))
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -361,7 +361,7 @@ export const upsertWarmupStats = async (data: {
 }) => {
   return await db
     .insertInto('warmup_stats')
-    .values(withIdAndTimestamps(data, true))
+    .values(withId(data))
     .onConflict((oc) =>
       oc.columns(['inboxId', 'date']).doUpdateSet({
         sent: data.sent,
@@ -431,7 +431,7 @@ export const upsertProviderDeliverability = async (data: {
 }) => {
   return await db
     .insertInto('provider_deliverability')
-    .values(withIdAndTimestamps(data, true))
+    .values(withId(data))
     .onConflict((oc) =>
       oc.columns(['organizationId', 'provider', 'date']).doUpdateSet({
         sent: data.sent,
@@ -517,7 +517,7 @@ export const createAlert = async (data: {
 }) => {
   return await db
     .insertInto('reputation_alert')
-    .values(withIdAndTimestamps(data, true))
+    .values(withId(data))
     .returningAll()
     .executeTakeFirstOrThrow()
 }

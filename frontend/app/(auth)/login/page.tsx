@@ -21,6 +21,14 @@ export default function LoginPage() {
   const inviteId = searchParams.get("inviteId");
   const redirectUrl = searchParams.get("redirect");
 
+  // Redirect to dashboard if already authenticated
+  const { data: session, isPending: isSessionPending } = authClient.useSession();
+  useEffect(() => {
+    if (!isSessionPending && session) {
+      router.replace(redirectUrl || "/dashboard");
+    }
+  }, [session, isSessionPending, redirectUrl, router]);
+
   // Countdown timer for resend
   useEffect(() => {
     if (resendCountdown > 0) {
@@ -148,6 +156,14 @@ export default function LoginPage() {
   }
 
   // ─── Step 2: OTP Verification ───
+  if (isSessionPending) {
+    return (
+      <div className="min-h-screen grid place-items-center bg-background">
+        <div className="text-muted-foreground">Loading...</div>
+      </div>
+    );
+  }
+
   if (step === "otp") {
     return (
       <div className="min-h-screen grid place-items-center bg-background p-6">

@@ -248,25 +248,25 @@ export const triggerDnsCheck = async (
   // In production, this would do actual DNS lookups
   // For now, we'll use the stored DNS status
   const dnsStatus = domain.dnsStatus as {
-    spf?: { valid: boolean }
-    dkim?: { valid: boolean }
-    dmarc?: { valid: boolean }
+    spf?: { verified: boolean }
+    dkim?: { verified: boolean }
+    dmarc?: { verified: boolean }
   }
 
   const authStatus: AuthenticationStatus = {
     spf: {
-      valid: dnsStatus?.spf?.valid ?? false,
-      issues: dnsStatus?.spf?.valid ? [] : ['SPF record not found or invalid'],
+      valid: dnsStatus?.spf?.verified ?? false,
+      issues: dnsStatus?.spf?.verified ? [] : ['SPF record not found or invalid'],
     },
     dkim: {
-      valid: dnsStatus?.dkim?.valid ?? false,
-      issues: dnsStatus?.dkim?.valid
+      valid: dnsStatus?.dkim?.verified ?? false,
+      issues: dnsStatus?.dkim?.verified
         ? []
         : ['DKIM record not found or invalid'],
     },
     dmarc: {
-      valid: dnsStatus?.dmarc?.valid ?? false,
-      issues: dnsStatus?.dmarc?.valid
+      valid: dnsStatus?.dmarc?.verified ?? false,
+      issues: dnsStatus?.dmarc?.verified
         ? []
         : ['DMARC record not found or invalid'],
     },

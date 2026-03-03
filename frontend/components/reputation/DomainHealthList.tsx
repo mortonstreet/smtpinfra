@@ -75,6 +75,7 @@ export function DomainHealthList({
             <tbody>
               {domains.map((domain) => {
                 const auth = domain.authStatus as AuthenticationStatus;
+                const neverChecked = !domain.id;
                 return (
                   <tr
                     key={domain.domainId}
@@ -85,28 +86,31 @@ export function DomainHealthList({
                     </td>
                     <td className="px-4 py-3">
                       <AuthStatusBadge
+                        unknown={neverChecked}
                         valid={auth?.spf?.valid ?? false}
-                        label={auth?.spf?.valid ? "Pass" : "Fail"}
+                        label={neverChecked ? "Unknown" : auth?.spf?.valid ? "Pass" : "Fail"}
                         size="sm"
                       />
                     </td>
                     <td className="px-4 py-3">
                       <AuthStatusBadge
+                        unknown={neverChecked}
                         valid={auth?.dkim?.valid ?? false}
-                        label={auth?.dkim?.valid ? "Pass" : "Fail"}
+                        label={neverChecked ? "Unknown" : auth?.dkim?.valid ? "Pass" : "Fail"}
                         size="sm"
                       />
                     </td>
                     <td className="px-4 py-3">
                       <AuthStatusBadge
+                        unknown={neverChecked}
                         valid={auth?.dmarc?.valid ?? false}
-                        label={auth?.dmarc?.valid ? "Pass" : "Fail"}
+                        label={neverChecked ? "Unknown" : auth?.dmarc?.valid ? "Pass" : "Fail"}
                         size="sm"
                       />
                     </td>
                     <td className="px-4 py-3">
                       <span className="text-sm font-medium">
-                        {domain.authScore}%
+                        {neverChecked ? "-" : `${domain.authScore}%`}
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right">

@@ -292,6 +292,7 @@ export const findWarmupOverviewByOrganization = async (
     )
     .where('inbox.organizationId', '=', organizationId)
     .where('inbox.status', 'in', ['active', 'warming'])
+    .where(sql`inbox."warmupConfig"->>'enabled' = 'true'`)
     .select([
       'inbox.id as inboxId',
       'inbox.email',

@@ -121,14 +121,16 @@ export default function IpDetailPage() {
           <div
             className={cn(
               "text-2xl font-semibold mt-1",
-              (metrics?.deliveryRate || 0) >= 90
+              !metrics?.totalSent
+                ? "text-muted-foreground"
+                : (metrics?.deliveryRate || 0) >= 90
                 ? "text-green-600"
                 : (metrics?.deliveryRate || 0) >= 80
                 ? "text-yellow-600"
                 : "text-red-600"
             )}
           >
-            {metrics?.deliveryRate?.toFixed(1) || 0}%
+            {metrics?.totalSent ? `${metrics.deliveryRate?.toFixed(1)}%` : "N/A"}
           </div>
         </Card>
         <Card className="p-4">
@@ -136,14 +138,16 @@ export default function IpDetailPage() {
           <div
             className={cn(
               "text-2xl font-semibold mt-1",
-              (metrics?.bounceRate || 0) <= 2
+              !metrics?.totalSent
+                ? "text-muted-foreground"
+                : (metrics?.bounceRate || 0) <= 2
                 ? "text-green-600"
                 : (metrics?.bounceRate || 0) <= 5
                 ? "text-yellow-600"
                 : "text-red-600"
             )}
           >
-            {metrics?.bounceRate?.toFixed(1) || 0}%
+            {metrics?.totalSent ? `${metrics.bounceRate?.toFixed(1)}%` : "N/A"}
           </div>
         </Card>
       </div>

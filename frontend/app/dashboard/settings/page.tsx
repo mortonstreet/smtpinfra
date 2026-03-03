@@ -28,7 +28,7 @@ export default function SettingsPage() {
   const canManageSettings = isAdmin || isOwner;
 
   return (
-    <Page title="Settings" subtitle="Manage your workspace and account settings">
+    <Page title="Settings" subtitle="Manage your organization and account settings">
       <Tabs defaultValue="general">
         <TabsList className="w-full justify-start">
           <TabsTrigger value="general">General</TabsTrigger>

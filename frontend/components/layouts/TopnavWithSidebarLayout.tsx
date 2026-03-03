@@ -121,7 +121,7 @@ export function TopnavWithSidebarLayout({ children, onLogout, onOpenCreateOrg }:
 
               {/* Organization Section */}
               <div className="p-2 border-b border-border">
-                <p className="text-xs font-medium text-muted-foreground px-2 mb-2">Workspace</p>
+                <p className="text-xs font-medium text-muted-foreground px-2 mb-2">Organization</p>
                 <div className="max-h-32 overflow-y-auto">
                   {organizations?.data?.map((org) => (
                     <button
@@ -155,7 +155,7 @@ export function TopnavWithSidebarLayout({ children, onLogout, onOpenCreateOrg }:
                   className="w-full flex items-center gap-2 px-2 py-2 text-sm text-primary hover:bg-muted/50 rounded-lg transition mt-1"
                 >
                   <Plus className="h-4 w-4" />
-                  <span>Create workspace</span>
+                  <span>Create organization</span>
                 </button>
               </div>
 

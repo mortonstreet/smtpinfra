@@ -91,11 +91,11 @@ export default function GeneralSettingsTab() {
 
   return (
     <div className="space-y-6">
-      <Card title="Workspace">
+      <Card title="Organization">
         <div className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-foreground mb-1">
-              Workspace Name
+              Organization Name
             </label>
             <p className="text-foreground">{activeOrganization?.name || "N/A"}</p>
           </div>

@@ -453,8 +453,8 @@ export default function MailboxesPage() {
               setIsImapModalOpen(false);
               setImapMailbox(null);
             }}
-            inboxId={imapMailbox.id}
-            inboxEmail={imapMailbox.email}
+            serverId={imapMailbox.serverId}
+            serverName={imapMailbox.serverName ?? imapMailbox.serverId}
           />
         )}
       </div>

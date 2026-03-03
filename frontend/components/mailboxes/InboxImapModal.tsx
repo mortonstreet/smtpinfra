@@ -4,29 +4,29 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { useUpdateInbox } from "@/hooks/api/useServers";
+import { useUpdateServer } from "@/hooks/api/useServers";
 
 interface InboxImapModalProps {
   isOpen: boolean;
   onClose: () => void;
-  inboxId: string;
-  inboxEmail: string;
+  serverId: string;
+  serverName: string;
 }
 
 export default function InboxImapModal({
   isOpen,
   onClose,
-  inboxId,
-  inboxEmail,
+  serverId,
+  serverName,
 }: InboxImapModalProps) {
-  const updateInbox = useUpdateInbox();
+  const updateServer = useUpdateServer();
 
   const [form, setForm] = useState({
     host: "",
     port: 993,
-    user: inboxEmail,
+    username: "",
     password: "",
-    tls: true,
+    secure: true,
   });
 
   const set = (key: keyof typeof form, value: string | number | boolean) =>
@@ -34,24 +34,24 @@ export default function InboxImapModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.host || !form.user || !form.password) {
-      toast.error("Host, username and password are required");
+    if (!form.host || !form.username || !form.password) {
+      toast.error("Host, master user and password are required");
       return;
     }
     try {
-      await updateInbox.mutateAsync({
-        inboxId,
+      await updateServer.mutateAsync({
+        serverId,
         data: {
-          imapCredentials: {
+          imapConfig: {
             host: form.host,
             port: form.port,
-            user: form.user,
+            username: form.username,
             password: form.password,
-            tls: form.tls,
+            secure: form.secure,
           },
         },
       });
-      toast.success("IMAP credentials saved");
+      toast.success("IMAP master credentials saved");
       onClose();
     } catch {
       toast.error("Failed to save IMAP credentials");
@@ -62,11 +62,11 @@ export default function InboxImapModal({
     <Dialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-w-md">
         <DialogHeader>
-          <DialogTitle>Configure IMAP — {inboxEmail}</DialogTitle>
+          <DialogTitle>Configure IMAP — {serverName}</DialogTitle>
         </DialogHeader>
 
         <p className="text-sm text-muted-foreground -mt-2 mb-1">
-          IMAP credentials are used to pull incoming replies into the Unified Inbox.
+          Set the Dovecot master user credentials for this server. All mailboxes on this server will be synced using these credentials.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -99,8 +99,8 @@ export default function InboxImapModal({
               <input
                 id="tls"
                 type="checkbox"
-                checked={form.tls}
-                onChange={(e) => set("tls", e.target.checked)}
+                checked={form.secure}
+                onChange={(e) => set("secure", e.target.checked)}
                 className="h-4 w-4 rounded border-gray-300"
               />
               <label htmlFor="tls" className="text-sm font-medium">Use TLS/SSL</label>
@@ -109,12 +109,12 @@ export default function InboxImapModal({
 
           {/* Username */}
           <div>
-            <label className="block text-sm font-medium mb-1">Username</label>
+            <label className="block text-sm font-medium mb-1">Dovecot Master User</label>
             <input
               type="text"
-              value={form.user}
-              onChange={(e) => set("user", e.target.value)}
-              placeholder={inboxEmail}
+              value={form.username}
+              onChange={(e) => set("username", e.target.value)}
+              placeholder="imapmaster"
               className="w-full rounded-md border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
               required
             />
@@ -141,8 +141,8 @@ export default function InboxImapModal({
             <Button type="button" variant="outline" onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={updateInbox.isPending}>
-              {updateInbox.isPending ? "Saving…" : "Save Credentials"}
+            <Button type="submit" disabled={updateServer.isPending}>
+              {updateServer.isPending ? "Saving…" : "Save Credentials"}
             </Button>
           </div>
         </form>

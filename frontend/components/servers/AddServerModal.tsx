@@ -79,12 +79,12 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
           secure: formData.smtpSecure,
           tls: formData.smtpTls,
         },
-        imapConfig: formData.enableImap
+        imapConfig: formData.enableImap && formData.imapUsername && formData.imapPassword
           ? {
               host: formData.imapHost || formData.hostname,
               port: formData.imapPort,
-              username: formData.imapUsername || formData.smtpUsername,
-              password: formData.imapPassword || formData.smtpPassword,
+              username: formData.imapUsername,
+              password: formData.imapPassword,
               secure: formData.imapSecure,
               tls: formData.imapTls,
             }
@@ -369,21 +369,22 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">
-                        Username (leave empty to use SMTP username)
+                        Dovecot Master User
                       </label>
+                      <p className="text-xs text-muted-foreground mb-1">Used to access all mailboxes on this server. Set up with <code>setup-dovecot.sh</code>.</p>
                       <input
                         type="text"
                         name="imapUsername"
                         value={formData.imapUsername}
                         onChange={handleChange}
-                        placeholder={formData.smtpUsername || "username"}
+                        placeholder="imapmaster"
                         className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
                       />
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-foreground mb-1">
-                        Password (leave empty to use SMTP password)
+                        Master User Password
                       </label>
                       <input
                         type="password"

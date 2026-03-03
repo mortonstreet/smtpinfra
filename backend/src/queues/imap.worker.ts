@@ -20,6 +20,16 @@ interface ImapCredentials {
   tls?: boolean
 }
 
+// Shape of server.imapConfig
+interface ServerImapConfig {
+  host: string
+  port: number
+  username: string // Dovecot master user
+  password: string
+  secure?: boolean
+  tls?: boolean
+}
+
 interface ParsedEmail {
   messageId: string
   inReplyTo?: string
@@ -72,11 +82,10 @@ async function fetchEmailsFromImap(
           const toEmail = toAddr?.address ?? ''
 
           emails.push({
-            messageId: message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
+            messageId:
+              message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
             inReplyTo: message.envelope.inReplyTo ?? undefined,
-            from: fromAddr.name
-              ? `${fromAddr.name} <${fromEmail}>`
-              : fromEmail,
+            from: fromAddr.name ? `${fromAddr.name} <${fromEmail}>` : fromEmail,
             to: toEmail,
             subject: message.envelope.subject ?? '(no subject)',
             text: parsed.text ?? parsed.html?.replace(/<[^>]*>/g, '') ?? '',
@@ -204,12 +213,28 @@ async function processInboxSync(organizationId: string, inboxId: string) {
     return
   }
 
-  if (!inbox.imapCredentials) {
-    logger.debug({ inboxId }, 'Inbox has no IMAP credentials, skipping')
+  // Get server IMAP master config
+  const server = await db
+    .selectFrom('server')
+    .where('id', '=', inbox.serverId)
+    .select(['imapConfig'])
+    .executeTakeFirst()
+
+  if (!server?.imapConfig) {
+    logger.debug({ inboxId }, 'Server has no IMAP config, skipping')
     return
   }
 
-  const credentials = inbox.imapCredentials as ImapCredentials
+  const imapConfig = server.imapConfig as ServerImapConfig
+
+  // Build credentials using Dovecot master user: targetInbox*masterUser
+  const credentials: ImapCredentials = {
+    host: imapConfig.host,
+    port: imapConfig.port,
+    user: `${inbox.email}*${imapConfig.username}`,
+    password: imapConfig.password,
+    tls: imapConfig.tls ?? imapConfig.secure ?? true,
+  }
 
   // Get last sync time from stats
   const stats = inbox.stats as { lastImapSyncAt?: string }
@@ -333,15 +358,16 @@ async function processInboxSync(organizationId: string, inboxId: string) {
 async function processAllInboxesSync(organizationId?: string) {
   logger.info({ organizationId }, 'Processing all inboxes IMAP sync')
 
-  // Get all active inboxes with IMAP credentials
+  // Get all active inboxes whose server has IMAP master config
   let query = db
     .selectFrom('inbox')
-    .where('status', '=', 'active')
-    .where('imapCredentials', 'is not', null)
-    .select(['id', 'organizationId'])
+    .innerJoin('server', 'server.id', 'inbox.serverId')
+    .where('inbox.status', '=', 'active')
+    .where('server.imapConfig', 'is not', null)
+    .select(['inbox.id as id', 'inbox.organizationId as organizationId'])
 
   if (organizationId) {
-    query = query.where('organizationId', '=', organizationId)
+    query = query.where('inbox.organizationId', '=', organizationId)
   }
 
   const inboxes = await query.execute()

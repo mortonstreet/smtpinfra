@@ -217,7 +217,7 @@ export const BulkInboxOperationRequestSchema = z.object({
 export const SendInboxEmailRequestSchema = z.object({
   organizationId: z.string(),
   inboxId: z.string(),
-  to: z.string().email(),
+  to: z.string().min(1),
   subject: z.string().min(1),
   body: z.string().min(1),
 })

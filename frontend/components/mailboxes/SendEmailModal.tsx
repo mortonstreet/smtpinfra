@@ -66,10 +66,10 @@ export function SendEmailModal({
               To
             </label>
             <input
-              type="email"
+              type="text"
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              placeholder="recipient@example.com"
+              placeholder="recipient@example.com, another@example.com"
               required
               disabled={isLoading}
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:opacity-50"

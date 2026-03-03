@@ -126,9 +126,7 @@ export const createIpAddress = async (data: {
         true,
       ),
     )
-    .onConflict((oc) =>
-      oc.columns(['organizationId', 'address']).doNothing(),
-    )
+    .onConflict((oc) => oc.columns(['organizationId', 'address']).doNothing())
     .returningAll()
     .executeTakeFirst()
 }

@@ -55,7 +55,8 @@ export const createServer = async (data: CreateServerRequest) => {
     })
     if (ipAddress) {
       await addIpBlacklistCheck(data.organizationId, ipAddress.id).catch(
-        (err) => logger.warn({ err }, 'Failed to queue initial blacklist check'),
+        (err) =>
+          logger.warn({ err }, 'Failed to queue initial blacklist check'),
       )
     }
   }

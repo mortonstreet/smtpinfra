@@ -117,23 +117,38 @@ export const triggerBlacklistCheck = async (
     checkedAt: new Date(),
   })
 
-  // Check if we need to create an alert
+  // Update ip_address status and score so dashboard stats reflect reality
+  const isBlacklisted = blacklistStatus.some((b) => b.listed)
+  await reputationRepository.updateIpAddressStatus(
+    ipId,
+    isBlacklisted ? 'blacklisted' : 'active',
+    score,
+  )
+
+  // Only create a new alert if no unacknowledged one already exists for this IP
   const severity = blacklistService.getBlacklistSeverity(blacklistStatus)
   if (severity !== 'none') {
-    const listedProviders = blacklistStatus
-      .filter((b) => b.listed)
-      .map((b) => b.provider)
-      .join(', ')
-
-    await reputationRepository.createAlert({
+    const existing = await reputationRepository.findActiveAlertByResource(
       organizationId,
-      type: 'blacklist_added',
-      severity,
-      resourceType: 'ip',
-      resourceId: ipId,
-      message: `IP ${ip.address} is listed on: ${listedProviders}`,
-      details: { blacklistStatus },
-    })
+      'blacklist_added',
+      ipId,
+    )
+    if (!existing) {
+      const listedProviders = blacklistStatus
+        .filter((b) => b.listed)
+        .map((b) => b.provider)
+        .join(', ')
+
+      await reputationRepository.createAlert({
+        organizationId,
+        type: 'blacklist_added',
+        severity,
+        resourceType: 'ip',
+        resourceId: ipId,
+        message: `IP ${ip.address} is listed on: ${listedProviders}`,
+        details: { blacklistStatus },
+      })
+    }
   }
 
   return getIpReputation(organizationId, ipId)

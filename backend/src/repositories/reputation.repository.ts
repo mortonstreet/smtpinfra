@@ -149,6 +149,18 @@ export const findIpAddressById = async (
     .executeTakeFirst()
 }
 
+export const updateIpAddressStatus = async (
+  ipId: string,
+  status: string,
+  reputationScore: number,
+) => {
+  return await db
+    .updateTable('ip_address')
+    .set({ status, reputationScore, updatedAt: new Date() })
+    .where('id', '=', ipId)
+    .executeTakeFirst()
+}
+
 // ==========================================
 // Domain Health Repository
 // ==========================================
@@ -519,6 +531,21 @@ export const deleteAlert = async (organizationId: string, alertId: string) => {
     .executeTakeFirstOrThrow()
 }
 
+export const findActiveAlertByResource = async (
+  organizationId: string,
+  type: string,
+  resourceId: string,
+) => {
+  return await db
+    .selectFrom('reputation_alert')
+    .where('organizationId', '=', organizationId)
+    .where('type', '=', type)
+    .where('resourceId', '=', resourceId)
+    .where('acknowledgedAt', 'is', null)
+    .select('id')
+    .executeTakeFirst()
+}
+
 export const createAlert = async (data: {
   organizationId: string
   type: string
@@ -584,7 +611,7 @@ export const getOverviewStats = async (organizationId: string) => {
       .where('domain.organizationId', '=', organizationId)
       .select([
         sql<number>`COUNT(*)`.as('total'),
-        sql<number>`COUNT(*) FILTER (WHERE domain_health."authStatus"->>'spf'->>'valid' = 'true' AND domain_health."authStatus"->>'dkim'->>'valid' = 'true' AND domain_health."authStatus"->>'dmarc'->>'valid' = 'true')`.as(
+        sql<number>`COUNT(*) FILTER (WHERE domain_health."authStatus"->'spf'->>'valid' = 'true' AND domain_health."authStatus"->'dkim'->>'valid' = 'true' AND domain_health."authStatus"->'dmarc'->>'valid' = 'true')`.as(
           'valid',
         ),
       ])

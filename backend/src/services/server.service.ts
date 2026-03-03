@@ -1,7 +1,9 @@
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
+import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
+import { addIpBlacklistCheck } from '@/queues'
 import {
   CreateServerRequest,
   UpdateServerRequest,
@@ -11,6 +13,7 @@ import {
   UpdateInboxRequest,
 } from '@shared/types/src/requests/servers'
 import * as smtpSendService from '@/services/smtp-send.service'
+import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
 import dns from 'dns/promises'
 
@@ -42,6 +45,20 @@ export const createServer = async (data: CreateServerRequest) => {
     message: `Server "${data.name}" created`,
     metadata: { serverId: server.id },
   })
+
+  // Register the IP and immediately queue a reputation check
+  if (data.ipAddress) {
+    const ipAddress = await reputationRepository.createIpAddress({
+      organizationId: data.organizationId,
+      serverId: server.id,
+      address: data.ipAddress,
+    })
+    if (ipAddress) {
+      await addIpBlacklistCheck(data.organizationId, ipAddress.id).catch(
+        (err) => logger.warn({ err }, 'Failed to queue initial blacklist check'),
+      )
+    }
+  }
 
   return server
 }

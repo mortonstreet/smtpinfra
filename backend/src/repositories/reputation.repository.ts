@@ -105,6 +105,34 @@ export const createIpReputation = async (data: {
     .executeTakeFirstOrThrow()
 }
 
+export const createIpAddress = async (data: {
+  organizationId: string
+  serverId: string
+  address: string
+  type?: string
+  status?: string
+}) => {
+  return await db
+    .insertInto('ip_address')
+    .values(
+      withIdAndTimestamps(
+        {
+          organizationId: data.organizationId,
+          serverId: data.serverId,
+          address: data.address,
+          type: data.type ?? 'primary',
+          status: data.status ?? 'active',
+        },
+        true,
+      ),
+    )
+    .onConflict((oc) =>
+      oc.columns(['organizationId', 'address']).doNothing(),
+    )
+    .returningAll()
+    .executeTakeFirst()
+}
+
 export const findIpAddressById = async (
   organizationId: string,
   ipId: string,

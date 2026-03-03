@@ -3,7 +3,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
-import { Mail, MoreVertical, Settings, Trash2, TestTube, RefreshCw, Send } from 'lucide-react';
+import { Mail, MoreVertical, Settings, Trash2, TestTube, RefreshCw, Send, Inbox } from 'lucide-react';
 import { DailyLimitBadge } from './DailyLimitBadge';
 import { WarmupToggle } from './WarmupToggle';
 import { WarmupReputationBadge } from './WarmupReputationBadge';
@@ -34,6 +34,7 @@ interface MailboxesTableProps {
   onToggleWarmup: (id: string, enabled: boolean) => Promise<void>;
   onDelete: (id: string) => void;
   onConfigure: (id: string) => void;
+  onConfigureImap: (id: string) => void;
   onTestConnection: (id: string) => void;
   onSendEmail: (id: string) => void;
 }
@@ -45,6 +46,7 @@ function MailboxRow({
   onToggleWarmup,
   onDelete,
   onConfigure,
+  onConfigureImap,
   onTestConnection,
   onSendEmail,
 }: {
@@ -54,6 +56,7 @@ function MailboxRow({
   onToggleWarmup: (enabled: boolean) => Promise<void>;
   onDelete: () => void;
   onConfigure: () => void;
+  onConfigureImap: () => void;
   onTestConnection: () => void;
   onSendEmail: () => void;
 }) {
@@ -98,6 +101,13 @@ function MailboxRow({
         >
           <Settings className="h-4 w-4" />
           Configure Warmup
+        </button>
+        <button
+          onClick={() => { onConfigureImap(); setMenuOpen(false); }}
+          className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+        >
+          <Inbox className="h-4 w-4" />
+          Configure IMAP
         </button>
         <button
           onClick={() => { onDelete(); setMenuOpen(false); }}
@@ -202,6 +212,7 @@ export function MailboxesTable({
   onToggleWarmup,
   onDelete,
   onConfigure,
+  onConfigureImap,
   onTestConnection,
   onSendEmail,
 }: MailboxesTableProps) {
@@ -255,6 +266,7 @@ export function MailboxesTable({
               onToggleWarmup={(enabled) => onToggleWarmup(mailbox.id, enabled)}
               onDelete={() => onDelete(mailbox.id)}
               onConfigure={() => onConfigure(mailbox.id)}
+              onConfigureImap={() => onConfigureImap(mailbox.id)}
               onTestConnection={() => onTestConnection(mailbox.id)}
               onSendEmail={() => onSendEmail(mailbox.id)}
             />

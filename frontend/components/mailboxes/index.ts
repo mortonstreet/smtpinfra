@@ -7,4 +7,5 @@ export { WarmupConfigModal } from './WarmupConfigModal';
 export { WarmupStatsChart, WarmupStatsSummary } from './WarmupStatsChart';
 export { TestConnectionButton } from './TestConnectionButton';
 export { SendEmailModal } from './SendEmailModal';
+export { default as InboxImapModal } from './InboxImapModal';
 export type { MailboxRowData } from './MailboxesTable';

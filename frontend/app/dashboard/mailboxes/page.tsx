@@ -19,6 +19,7 @@ import {
   BulkActionsBar,
   WarmupConfigModal,
   SendEmailModal,
+  InboxImapModal,
   type MailboxRowData,
 } from "@/components/mailboxes";
 import AddInboxModal from "@/components/servers/AddInboxModal";
@@ -39,6 +40,8 @@ export default function MailboxesPage() {
   const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(null);
   const [isSendEmailModalOpen, setIsSendEmailModalOpen] = useState(false);
   const [sendEmailMailbox, setSendEmailMailbox] = useState<MailboxWithStats | null>(null);
+  const [isImapModalOpen, setIsImapModalOpen] = useState(false);
+  const [imapMailbox, setImapMailbox] = useState<MailboxWithStats | null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
@@ -142,6 +145,14 @@ export default function MailboxesPage() {
     if (mailbox) {
       setConfigMailbox(mailbox);
       setIsConfigModalOpen(true);
+    }
+  };
+
+  const handleConfigureImap = (id: string) => {
+    const mailbox = mailboxes?.find((m) => m.id === id);
+    if (mailbox) {
+      setImapMailbox(mailbox);
+      setIsImapModalOpen(true);
     }
   };
 
@@ -398,6 +409,7 @@ export default function MailboxesPage() {
             onToggleWarmup={handleToggleWarmup}
             onDelete={handleDelete}
             onConfigure={handleConfigure}
+            onConfigureImap={handleConfigureImap}
             onTestConnection={handleTestConnection}
             onSendEmail={handleSendEmail}
           />
@@ -431,6 +443,18 @@ export default function MailboxesPage() {
             }}
             fromEmail={sendEmailMailbox.email}
             onSend={handleSendEmailSubmit}
+          />
+        )}
+
+        {imapMailbox && (
+          <InboxImapModal
+            isOpen={isImapModalOpen}
+            onClose={() => {
+              setIsImapModalOpen(false);
+              setImapMailbox(null);
+            }}
+            inboxId={imapMailbox.id}
+            inboxEmail={imapMailbox.email}
           />
         )}
       </div>

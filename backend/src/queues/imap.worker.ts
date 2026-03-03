@@ -8,6 +8,8 @@ import { db } from '@/lib/db'
 import * as uniboxRepository from '@/repositories/unibox.repository'
 import { pushNewEmail, pushThreadUpdated } from '@/clients/pusher.client'
 import type { NewEmailPayload, ThreadUpdatedPayload } from '@shared/types/src'
+import { ImapFlow } from 'imapflow'
+import { simpleParser } from 'mailparser'
 
 // Types for IMAP credentials
 interface ImapCredentials {
@@ -30,33 +32,81 @@ interface ParsedEmail {
 }
 
 /**
- * Mock IMAP fetch - in production, use imapflow library
- * Note: Install imapflow with `pnpm add imapflow --filter backend`
+ * Fetch emails from an IMAP server using imapflow
  */
 async function fetchEmailsFromImap(
   credentials: ImapCredentials,
   since: Date,
 ): Promise<ParsedEmail[]> {
-  // In production, implement actual IMAP connection:
-  // const { ImapFlow } = require('imapflow')
-  // const client = new ImapFlow({
-  //   host: credentials.host,
-  //   port: credentials.port,
-  //   secure: credentials.tls,
-  //   auth: { user: credentials.user, pass: credentials.password }
-  // })
-  // await client.connect()
-  // const mailbox = await client.mailboxOpen('INBOX')
-  // const messages = await client.fetch({ since }, { source: true, envelope: true })
-  // ...
+  const client = new ImapFlow({
+    host: credentials.host,
+    port: credentials.port,
+    secure: credentials.tls !== false,
+    auth: {
+      user: credentials.user,
+      pass: credentials.password,
+    },
+    logger: false,
+  })
 
-  logger.info(
-    { host: credentials.host, since },
-    'IMAP fetch called (mock implementation)',
-  )
+  const emails: ParsedEmail[] = []
 
-  // Return empty array for mock - implement actual IMAP in production
-  return []
+  try {
+    await client.connect()
+
+    const lock = await client.getMailboxLock('INBOX')
+    try {
+      for await (const message of client.fetch(
+        { since },
+        { envelope: true, source: true },
+      )) {
+        try {
+          const parsed = await simpleParser(message.source)
+
+          const fromAddr = message.envelope.from?.[0]
+          const toAddr = message.envelope.to?.[0]
+
+          if (!fromAddr) continue
+
+          const fromEmail = fromAddr.address ?? ''
+          const toEmail = toAddr?.address ?? ''
+
+          emails.push({
+            messageId: message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
+            inReplyTo: message.envelope.inReplyTo ?? undefined,
+            from: fromAddr.name
+              ? `${fromAddr.name} <${fromEmail}>`
+              : fromEmail,
+            to: toEmail,
+            subject: message.envelope.subject ?? '(no subject)',
+            text: parsed.text ?? parsed.html?.replace(/<[^>]*>/g, '') ?? '',
+            html: parsed.html ?? undefined,
+            date: message.envelope.date ?? new Date(),
+          })
+        } catch (parseErr) {
+          logger.warn(
+            { error: parseErr, uid: message.uid },
+            'Failed to parse email message',
+          )
+        }
+      }
+    } finally {
+      lock.release()
+    }
+
+    await client.logout()
+  } catch (error) {
+    logger.error(
+      { error, host: credentials.host },
+      'IMAP connection/fetch error',
+    )
+    try {
+      await client.logout()
+    } catch {}
+    throw error
+  }
+
+  return emails
 }
 
 /**

@@ -135,8 +135,11 @@ interface UpdateInboxData {
     password: string;
   };
   imapCredentials?: {
-    username: string;
+    host: string;
+    port: number;
+    user: string;
     password: string;
+    tls?: boolean;
   };
   status?: 'active' | 'paused' | 'disabled';
   sendingLimits?: {

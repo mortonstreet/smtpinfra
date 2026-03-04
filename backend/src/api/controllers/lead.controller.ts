@@ -511,3 +511,36 @@ export const cancelImport: AuthRequestHandler<{
     return res.status(400).json({ error: e.message })
   }
 }
+
+export const exportLeads: AuthRequestHandler<{
+  params: { listId: string }
+}> = async (req, res) => {
+  const organizationId = req.session.activeOrganizationId
+  if (!organizationId) {
+    return res.status(400).json({ error: 'No active organization' })
+  }
+
+  const leads = await leadService.exportLeads(req.params.listId, organizationId)
+
+  const headers = ['email', 'firstName', 'lastName', 'company', 'phone', 'website', 'location', 'status', 'tags', 'createdAt']
+  const rows = leads.map(lead => [
+    lead.email,
+    lead.firstName || '',
+    lead.lastName || '',
+    lead.company || '',
+    lead.phone || '',
+    lead.website || '',
+    lead.location || '',
+    lead.status,
+    (lead.tags || []).join(';'),
+    new Date(lead.createdAt).toISOString(),
+  ])
+
+  const csv = [headers, ...rows]
+    .map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .join('\n')
+
+  res.setHeader('Content-Type', 'text/csv')
+  res.setHeader('Content-Disposition', `attachment; filename="leads-${req.params.listId}.csv"`)
+  res.send(csv)
+}

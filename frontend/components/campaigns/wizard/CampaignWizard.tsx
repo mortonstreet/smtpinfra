@@ -99,26 +99,33 @@ export function CampaignWizard({ organizationId }: CampaignWizardProps) {
 
   // Create draft campaign on mount if no draft ID
   useEffect(() => {
+    if (campaignId || draftId) return;
+
+    let cancelled = false;
     const createDraft = async () => {
-      if (!campaignId && !draftId) {
-        try {
-          const campaign = await createCampaign.mutateAsync({
-            name: campaignName,
-            organizationId,
-          });
+      try {
+        const campaign = await createCampaign.mutateAsync({
+          name: 'New Campaign',
+          organizationId,
+        });
+        if (!cancelled) {
           setCampaignId(campaign.id);
           // Update URL with draft ID for resume capability
           const url = new URL(window.location.href);
           url.searchParams.set('draft', campaign.id);
           window.history.replaceState({}, '', url.toString());
-        } catch (error) {
+        }
+      } catch (error) {
+        if (!cancelled) {
           console.error('Failed to create draft campaign:', error);
           toast.error('Failed to create campaign draft');
         }
       }
     };
     createDraft();
-  }, [campaignId, draftId, organizationId, campaignName, createCampaign]);
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleNameChange = useCallback(
     async (name: string) => {

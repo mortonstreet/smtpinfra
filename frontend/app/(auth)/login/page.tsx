@@ -29,6 +29,16 @@ export default function LoginPage() {
     }
   }, [session, isSessionPending, redirectUrl, router]);
 
+  // Always do a fresh server-side session check on mount to avoid stale cache issues
+  useEffect(() => {
+    authClient.getSession().then(({ data }) => {
+      if (data?.session) {
+        router.replace(redirectUrl || "/dashboard");
+      }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Countdown timer for resend
   useEffect(() => {
     if (resendCountdown > 0) {
@@ -51,6 +61,13 @@ export default function LoginPage() {
 
       setIsLoading(true);
       try {
+        // Always check for a live session before sending OTP — catches stale-cache scenarios
+        const { data: liveSession } = await authClient.getSession();
+        if (liveSession?.session) {
+          router.replace(redirectUrl || "/dashboard");
+          return;
+        }
+
         const result = await authClient.emailOtp.sendVerificationOtp({
           email,
           type: "sign-in",

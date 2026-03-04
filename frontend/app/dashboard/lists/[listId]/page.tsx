@@ -19,6 +19,8 @@ import {
   MoreHorizontal,
   Download,
   Loader2,
+  FolderInput,
+  Tag,
 } from "lucide-react";
 import {
   useList,
@@ -28,10 +30,27 @@ import {
   useBulkLeadAction,
   useBlockLead,
   useUnsubscribeLead,
+  useExportLeads,
+  useLists,
 } from "@/hooks/api/useLists";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -72,6 +91,10 @@ export default function ListDetailPage() {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedLeadId, setSelectedLeadId] = useState<string | null>(null);
+  const [showBulkMoveModal, setShowBulkMoveModal] = useState(false);
+  const [showBulkTagModal, setShowBulkTagModal] = useState(false);
+  const [moveTargetListId, setMoveTargetListId] = useState("");
+  const [bulkTagInput, setBulkTagInput] = useState("");
 
   const { data: list, isLoading: isLoadingList } = useList(listId);
   const { data: stats } = useListStats(listId);
@@ -87,6 +110,8 @@ export default function ListDetailPage() {
   const bulkAction = useBulkLeadAction();
   const blockLead = useBlockLead();
   const unsubscribeLead = useUnsubscribeLead();
+  const exportLeads = useExportLeads();
+  const { data: allListsData } = useLists({ page: 1, limit: 200 });
 
   const handleSelectAll = () => {
     if (selectedLeads.size === leadsData?.data?.length) {
@@ -118,6 +143,59 @@ export default function ListDetailPage() {
       toast.success("Leads deleted successfully");
     } catch {
       toast.error("Failed to delete leads");
+    }
+  };
+
+  const handleBulkMove = async () => {
+    if (!moveTargetListId) {
+      toast.error("Select a destination list");
+      return;
+    }
+    try {
+      await bulkAction.mutateAsync({
+        ids: Array.from(selectedLeads),
+        action: "move",
+        targetListId: moveTargetListId,
+      });
+      setSelectedLeads(new Set());
+      setShowBulkMoveModal(false);
+      setMoveTargetListId("");
+      toast.success("Leads moved successfully");
+    } catch {
+      toast.error("Failed to move leads");
+    }
+  };
+
+  const handleBulkTag = async () => {
+    const tags = bulkTagInput.split(",").map(t => t.trim()).filter(Boolean);
+    if (tags.length === 0) {
+      toast.error("Enter at least one tag");
+      return;
+    }
+    try {
+      await bulkAction.mutateAsync({
+        ids: Array.from(selectedLeads),
+        action: "tag",
+        tags,
+      });
+      setSelectedLeads(new Set());
+      setShowBulkTagModal(false);
+      setBulkTagInput("");
+      toast.success("Tags added successfully");
+    } catch {
+      toast.error("Failed to add tags");
+    }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      await exportLeads.mutateAsync({
+        listId,
+        fileName: `${list?.name ?? "leads"}.csv`,
+      });
+      toast.success("Export downloaded");
+    } catch {
+      toast.error("Failed to export leads");
     }
   };
 
@@ -231,9 +309,9 @@ export default function ListDetailPage() {
                 <Pencil className="w-4 h-4 mr-2" />
                 Edit List
               </DropdownMenuItem>
-              <DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportCsv} disabled={exportLeads.isPending}>
                 <Download className="w-4 h-4 mr-2" />
-                Export CSV
+                {exportLeads.isPending ? "Exporting..." : "Export CSV"}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -309,6 +387,14 @@ export default function ListDetailPage() {
           <Button variant="destructive" size="sm" onClick={handleBulkDelete}>
             <Trash2 className="w-4 h-4 mr-2" />
             Delete Selected
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setShowBulkMoveModal(true)}>
+            <FolderInput className="w-4 h-4 mr-2" />
+            Move to List
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setShowBulkTagModal(true)}>
+            <Tag className="w-4 h-4 mr-2" />
+            Add Tags
           </Button>
           <Button
             variant="ghost"
@@ -549,6 +635,83 @@ export default function ListDetailPage() {
           leadId={selectedLeadId}
         />
       )}
+
+      {/* Bulk Move Modal */}
+      <Dialog open={showBulkMoveModal} onOpenChange={setShowBulkMoveModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Move {selectedLeads.size} Leads</DialogTitle>
+            <DialogDescription>
+              Select a destination list to move the selected leads into.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label>Destination List</Label>
+              <Select value={moveTargetListId} onValueChange={setMoveTargetListId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select a list..." />
+                </SelectTrigger>
+                <SelectContent>
+                  {allListsData?.data
+                    ?.filter((l) => l.id !== listId)
+                    .map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.name}
+                      </SelectItem>
+                    ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setShowBulkMoveModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleBulkMove}
+              disabled={!moveTargetListId || bulkAction.isPending}
+            >
+              {bulkAction.isPending ? "Moving..." : "Move Leads"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Bulk Tag Modal */}
+      <Dialog open={showBulkTagModal} onOpenChange={setShowBulkTagModal}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add Tags to {selectedLeads.size} Leads</DialogTitle>
+            <DialogDescription>
+              Enter tags separated by commas to add to all selected leads.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label>Tags</Label>
+              <Input
+                value={bulkTagInput}
+                onChange={(e) => setBulkTagInput(e.target.value)}
+                placeholder="e.g. warm, q1, vip"
+                onKeyDown={(e) => e.key === "Enter" && handleBulkTag()}
+              />
+              <p className="text-xs text-muted-foreground">Separate multiple tags with commas</p>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setShowBulkTagModal(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={handleBulkTag}
+              disabled={!bulkTagInput.trim() || bulkAction.isPending}
+            >
+              {bulkAction.isPending ? "Adding..." : "Add Tags"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

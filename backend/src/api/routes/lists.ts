@@ -53,6 +53,13 @@ router.post(
   authenticatedRoute(leadController.createLead),
 )
 
+// Export route
+router.get(
+  '/:listId/export',
+  withBetterAuth,
+  authenticatedRoute(leadController.exportLeads),
+)
+
 // CSV Import routes
 router.post(
   '/:listId/import/upload',

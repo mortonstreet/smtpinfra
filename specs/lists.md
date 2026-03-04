@@ -1,7 +1,7 @@
 # Lists Feature Spec
 
 **Module Owner:** This session
-**Status:** Not Started
+**Status:** Mostly Complete
 **Dependencies:** settings.md (workspace context)
 **Sidebar Section:** Sales Center
 
@@ -9,24 +9,29 @@
 
 ## Implementation Status
 
-### Not Implemented
-- [ ] List CRUD (create, rename, delete)
-- [ ] CSV file upload with drag-and-drop
-- [ ] Column mapping UI
-- [ ] Lead deduplication (within list, global)
-- [ ] Custom fields (up to 20)
-- [ ] Lead categories/tags
-- [ ] Global block list management
-- [ ] Unsubscribe list management
-- [ ] Lead status tracking
-- [ ] Lead search and filtering
-- [ ] Bulk actions (delete, move, tag)
-- [ ] Lead export
-- [ ] Lists overview page
-- [ ] List detail view
-- [ ] Lead detail view
+### Completed
+- [x] List CRUD (create, rename, delete)
+- [x] CSV file upload with drag-and-drop
+- [x] Column mapping UI
+- [x] Lead deduplication (within list, global)
+- [x] Lead categories/tags
+- [x] Global block list management
+- [x] Unsubscribe list management
+- [x] Lead status tracking
+- [x] Lead search and filtering
+- [x] Bulk delete action
+- [x] Lead detail view (`LeadDetailModal` with activity timeline)
+- [x] Lists overview page
+- [x] List detail view (leads table with status/tags/search/pagination)
 
-### Key Files (TBD)
+### Remaining
+- [ ] Export CSV (button exists, handler is empty — no backend route)
+- [ ] Bulk move leads between lists (service + hook exist, no UI wired up)
+- [ ] Bulk add tags to leads (service + hook exist, no UI wired up)
+- [ ] Rename list dialog (state declared, JSX never rendered)
+- [ ] "Recents" tab (exists but renders same data as All Lists)
+
+### Key Files
 
 ---
 

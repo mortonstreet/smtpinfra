@@ -35,6 +35,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useLists, useCreateList, useDeleteList } from "@/hooks/api/useLists";
+import { patch } from "@/lib/api";
+import { ENDPOINTS } from "@/lib/config";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNow } from "date-fns";
@@ -79,9 +81,22 @@ export default function ListsPage() {
 
   const createListMutation = useCreateList();
   const deleteListMutation = useDeleteList();
+  const [isRenaming, setIsRenaming] = useState(false);
 
   const allLists = useMemo(() => listsData?.data ?? [], [listsData?.data]);
   const pagination = listsData?.pagination;
+
+  const recentLists = useMemo(() => {
+    const withImport = allLists.filter((l) => l.importedAt);
+    const sorted = [...(withImport.length > 0 ? withImport : allLists)].sort((a, b) => {
+      const dateA = a.importedAt ?? a.createdAt;
+      const dateB = b.importedAt ?? b.createdAt;
+      return new Date(dateB).getTime() - new Date(dateA).getTime();
+    });
+    return sorted.slice(0, 20);
+  }, [allLists]);
+
+  const displayedLists = activeTab === "recents" ? recentLists : allLists;
 
   const formatDate = (dateStr: string) => {
     return new Date(dateStr).toLocaleDateString("en-US", {
@@ -126,6 +141,21 @@ export default function ListsPage() {
       if (detailsItem?.id === id) setDetailsItem(null);
     } catch {
       toast.error("Failed to delete list");
+    }
+  };
+
+  const handleRenameSubmit = async () => {
+    if (!renamingItem || !renameValue.trim()) return;
+    setIsRenaming(true);
+    try {
+      await patch(ENDPOINTS.LISTS.UPDATE(renamingItem.id), { name: renameValue.trim() });
+      toast.success("List renamed");
+      setRenamingItem(null);
+      setRenameValue("");
+    } catch {
+      toast.error("Failed to rename list");
+    } finally {
+      setIsRenaming(false);
     }
   };
 
@@ -253,7 +283,7 @@ export default function ListsPage() {
                   </td>
                 </tr>
               ) : (
-                allLists.map((list) => (
+                displayedLists.map((list) => (
                   <tr
                     key={list.id}
                     className="border-b last:border-b-0 hover:bg-muted/30 transition-colors group"
@@ -309,9 +339,14 @@ export default function ListsPage() {
                             List details
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem onClick={() => navigateToList(list.id)}>
+                          <DropdownMenuItem
+                            onClick={() => {
+                              setRenamingItem({ id: list.id, name: list.name });
+                              setRenameValue(list.name);
+                            }}
+                          >
                             <Pencil className="w-4 h-4 mr-2" />
-                            Edit
+                            Rename
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => navigateToList(list.id)}>
                             <Upload className="w-4 h-4 mr-2" />
@@ -458,6 +493,37 @@ export default function ListsPage() {
                 disabled={createListMutation.isPending}
               >
                 {createListMutation.isPending ? "Creating..." : "Create"}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Dialog */}
+      <Dialog open={!!renamingItem} onOpenChange={(open) => { if (!open) { setRenamingItem(null); setRenameValue(""); } }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Rename List</DialogTitle>
+            <DialogDescription>
+              Enter a new name for &ldquo;{renamingItem?.name}&rdquo;
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 pt-4">
+            <div className="space-y-2">
+              <Label>Name</Label>
+              <Input
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleRenameSubmit()}
+                autoFocus
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => { setRenamingItem(null); setRenameValue(""); }}>
+                Cancel
+              </Button>
+              <Button onClick={handleRenameSubmit} disabled={isRenaming || !renameValue.trim()}>
+                {isRenaming ? "Saving..." : "Rename"}
               </Button>
             </div>
           </div>

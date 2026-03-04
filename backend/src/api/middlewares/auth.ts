@@ -12,6 +12,7 @@ import {
   isMemberOfOrganization,
 } from '@/services/organization.service'
 import { OrganizationRole } from '@shared/types/src/organization'
+import { getLastActiveOrganization } from '@/repositories/auth.repository'
 
 export const withAuth = passport.authenticate('jwt', { session: false })
 
@@ -59,17 +60,30 @@ export const withBetterAuth = async (
   res: Response,
   next: NextFunction,
 ) => {
-  const session = await auth.api.getSession({
+  const result = await auth.api.getSession({
     headers: fromNodeHeaders(req.headers),
   })
 
-  if (!session) {
+  if (!result) {
     return res.status(401).json({ error: 'Unauthorized' })
   }
 
-  // attach to req so handlers can use it
-  ;(req as any).user = session.user
-  ;(req as any).session = session
+  // better-auth returns { user, session } — pull out the inner session object
+  // so req.session.activeOrganizationId etc. work as expected.
+  const sessionObj = (result as any).session ?? result
+  const userObj = (result as any).user ?? result
+
+  // If the session was created before the user had an org (activeOrganizationId
+  // is null), fall back to a live lookup so stale sessions still work.
+  if (!sessionObj.activeOrganizationId) {
+    const orgId = await getLastActiveOrganization(userObj.id)
+    if (orgId) {
+      sessionObj.activeOrganizationId = orgId
+    }
+  }
+
+  ;(req as any).user = userObj
+  ;(req as any).session = sessionObj
 
   next()
 }

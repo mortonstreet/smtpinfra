@@ -1,7 +1,7 @@
 # Servers Feature Spec
 
 **Module Owner:** This session
-**Status:** Not Started
+**Status:** Mostly Complete
 **Dependencies:** settings.md (workspace context)
 **Sidebar Section:** Infrastructure
 
@@ -9,24 +9,30 @@
 
 ## Implementation Status
 
-### Not Implemented
-- [ ] Server connection (VPS providers)
-- [ ] Server status monitoring
-- [ ] IP address management (assign, view)
-- [ ] Domain CRUD operations
-- [ ] DNS record generation (SPF, DKIM, DMARC)
-- [ ] DNS verification system
-- [ ] Automatic inbox generation post-DNS verification
-- [ ] Inbox credentials display
-- [ ] SMTP/IMAP connection testing
-- [ ] Warmup integration (Instantly/Smartlead)
-- [ ] Daily sending limits per inbox
-- [ ] Servers list page UI
-- [ ] Server detail page UI
-- [ ] Domain management UI
-- [ ] Inbox management UI
+### Completed
+- [x] Server connection (VPS providers)
+- [x] Server status monitoring
+- [x] Domain CRUD operations
+- [x] DNS record generation (SPF, DKIM, DMARC)
+- [x] DNS verification system
+- [x] Inbox credentials display
+- [x] SMTP/IMAP connection testing
+- [x] Daily sending limits per inbox
+- [x] Servers list page UI
+- [x] Server detail page UI (Domains / Inboxes / Settings tabs)
+- [x] Domain management UI
+- [x] Inbox management UI (`/dashboard/mailboxes`)
+- [x] Warmup toggle + stats UI per inbox
+- [x] Bulk inbox operations
+- [x] IMAP configuration modal
 
-### Key Files (TBD)
+### Remaining
+- [ ] IP address management UI (IPs tab on server detail, `AddIpModal`)
+- [ ] Warmup integration — Instantly API client (`integrations/instantly.ts`)
+- [ ] Warmup integration — Smartlead API client (`integrations/smartlead.ts`)
+- [ ] `warmup-sync.worker.ts` — sync warmup stats from providers
+
+### Key Files
 
 ---
 

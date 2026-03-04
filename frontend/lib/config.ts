@@ -157,6 +157,7 @@ export const ENDPOINTS = {
     SEARCH: () => '/lists/search',
     TAGS: () => '/lists/tags',
     LEADS: (listId: string) => `/lists/${listId}/leads`,
+    EXPORT: (listId: string) => `/lists/${listId}/export`,
     IMPORT: {
       UPLOAD: (listId: string) => `/lists/${listId}/import/upload`,
       PREVIEW: (listId: string) => `/lists/${listId}/import/preview`,

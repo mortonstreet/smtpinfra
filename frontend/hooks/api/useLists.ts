@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ENDPOINTS, QUERY_KEYS } from '@/lib/config';
+import { ENDPOINTS, QUERY_KEYS, env } from '@/lib/config';
 import { get, post, patch, del } from '@/lib/api';
 import {
   ListResponse,
@@ -513,6 +513,30 @@ export function useRemoveFromUnsubscribes() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['unsubscribes'] });
+    },
+  });
+}
+
+// ==========================================
+// Export Hook
+// ==========================================
+
+export function useExportLeads() {
+  return useMutation({
+    mutationFn: async ({ listId, fileName }: { listId: string; fileName: string }) => {
+      const response = await fetch(`${env.API_URL}${ENDPOINTS.LISTS.EXPORT(listId)}`, {
+        credentials: 'include',
+      });
+      if (!response.ok) throw new Error('Export failed');
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
     },
   });
 }

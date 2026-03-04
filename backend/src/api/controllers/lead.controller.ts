@@ -522,8 +522,19 @@ export const exportLeads: AuthRequestHandler<{
 
   const leads = await leadService.exportLeads(req.params.listId, organizationId)
 
-  const headers = ['email', 'firstName', 'lastName', 'company', 'phone', 'website', 'location', 'status', 'tags', 'createdAt']
-  const rows = leads.map(lead => [
+  const headers = [
+    'email',
+    'firstName',
+    'lastName',
+    'company',
+    'phone',
+    'website',
+    'location',
+    'status',
+    'tags',
+    'createdAt',
+  ]
+  const rows = leads.map((lead) => [
     lead.email,
     lead.firstName || '',
     lead.lastName || '',
@@ -537,10 +548,15 @@ export const exportLeads: AuthRequestHandler<{
   ])
 
   const csv = [headers, ...rows]
-    .map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+    .map((row) =>
+      row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','),
+    )
     .join('\n')
 
   res.setHeader('Content-Type', 'text/csv')
-  res.setHeader('Content-Disposition', `attachment; filename="leads-${req.params.listId}.csv"`)
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="leads-${req.params.listId}.csv"`,
+  )
   res.send(csv)
 }

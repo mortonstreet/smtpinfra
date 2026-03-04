@@ -359,6 +359,10 @@ export const exportLeads = async (
   listId: string,
   organizationId: string,
 ): Promise<DBLead[]> => {
-  const { leads } = await getAll(organizationId, { listId }, { page: 1, limit: 1_000_000, offset: 0 })
+  const { leads } = await getAll(
+    organizationId,
+    { listId },
+    { page: 1, limit: 1_000_000, offset: 0 },
+  )
   return leads
 }

@@ -33,8 +33,8 @@ interface ServerImapConfig {
 interface ParsedEmail {
   messageId: string
   inReplyTo?: string
-  from: string        // plain email address only
-  fromName?: string   // display name if present
+  from: string // plain email address only
+  fromName?: string // display name if present
   to: string
   subject: string
   text: string

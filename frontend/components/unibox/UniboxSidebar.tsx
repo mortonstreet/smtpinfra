@@ -158,9 +158,9 @@ export function UniboxSidebar({
 
         {/* VIEWS Section */}
         <div className="mt-4">
-          <button
+          <div
             onClick={() => setViewsExpanded(!viewsExpanded)}
-            className="flex w-full items-center justify-between px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700"
+            className="flex w-full cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700"
           >
             <div className="flex items-center gap-1.5">
               {viewsExpanded ? (
@@ -192,7 +192,7 @@ export function UniboxSidebar({
                 <Plus className="h-3 w-3" />
               </Button>
             </div>
-          </button>
+          </div>
 
           {viewsExpanded && (
             <div className="px-4 py-2">

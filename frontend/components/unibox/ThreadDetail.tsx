@@ -115,7 +115,7 @@ export function ThreadDetail({
   const statusConfig = STATUS_OPTIONS.find(s => s.value === leadStatus) || STATUS_OPTIONS[3];
 
   return (
-    <div className="flex h-full flex-col bg-white">
+    <div className="flex h-full w-full min-w-0 flex-col bg-white overflow-hidden">
       {/* Top Action Toolbar */}
       <div className="flex items-center justify-between border-b px-4 py-2 bg-gray-50">
         <div className="flex items-center gap-1">
@@ -288,7 +288,7 @@ export function ThreadDetail({
       </div>
 
       {/* Activity Timeline */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden">
         <div className="divide-y">
           {thread.emails.map((email, index) => (
             <ActivityItem
@@ -339,7 +339,7 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: Activit
   const isReply = !email.isRead || email.fromAddress !== email.toAddress;
 
   return (
-    <div className="py-4 px-4">
+    <div className="py-4 px-4 min-w-0 overflow-hidden">
       {/* Activity Header */}
       <div className="flex items-start justify-between mb-3">
         <div className="flex items-center gap-2">
@@ -369,7 +369,7 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: Activit
       </div>
 
       {/* Email Card */}
-      <div className="ml-10 rounded-lg border bg-white">
+      <div className="ml-10 rounded-lg border bg-white overflow-hidden min-w-0">
         <button
           onClick={() => {
             setExpanded(!expanded);
@@ -386,23 +386,23 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: Activit
 
           {/* From/To */}
           <div className="px-4 py-3 space-y-2">
-            <div className="flex items-center gap-2 text-sm">
-              <Mail className="h-4 w-4 text-gray-400" />
-              <span className="font-medium text-gray-900">
-                {email.fromAddress.split('@')[0]}
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <Mail className="h-4 w-4 text-gray-400 flex-shrink-0" />
+              <span className="font-medium text-gray-900 truncate flex-shrink-0 max-w-[8rem]">
+                {email.fromAddress.match(/^(.+?)\s*</)?.[1]?.trim() || email.fromAddress.split('@')[0]}
               </span>
-              <span className="text-gray-500">{email.fromAddress}</span>
+              <span className="text-gray-500 truncate">{email.fromAddress.match(/<([^>]+)>/)?.[1] ?? email.fromAddress}</span>
             </div>
-            <div className="flex items-center gap-2 text-sm">
-              <ArrowRight className="h-4 w-4 text-gray-400" />
-              <span className="text-gray-500">To: {email.toAddress}</span>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <ArrowRight className="h-4 w-4 text-gray-400 flex-shrink-0" />
+              <span className="text-gray-500 truncate">To: {email.toAddress}</span>
             </div>
           </div>
 
           {/* Preview */}
           {!expanded && (
             <div className="px-4 py-3 border-t">
-              <p className="text-sm text-gray-600 line-clamp-2">
+              <p className="text-sm text-gray-600 line-clamp-2 break-words overflow-hidden">
                 {email.bodyPreview || email.bodyText?.slice(0, 200)}
               </p>
             </div>
@@ -413,7 +413,7 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: Activit
         {expanded && (
           <div className="px-4 py-4 border-t">
             <div
-              className="prose prose-sm max-w-none text-gray-700"
+              className="prose prose-sm max-w-none text-gray-700 break-words overflow-hidden"
               dangerouslySetInnerHTML={{
                 __html: email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
               }}

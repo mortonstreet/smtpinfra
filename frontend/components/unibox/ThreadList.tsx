@@ -87,7 +87,7 @@ export function ThreadList({
       </div>
 
       {/* Thread Items */}
-      <div className="flex-1 overflow-y-auto">
+      <div className="flex-1 overflow-y-auto overflow-x-hidden">
         {loading ? (
           <div className="divide-y">
             {Array.from({ length: 5 }).map((_, i) => (
@@ -113,7 +113,7 @@ export function ThreadList({
             <p className="text-sm text-gray-500 mt-1">Your inbox is empty</p>
           </div>
         ) : (
-          <div className="divide-y divide-gray-100">
+          <div className="w-full min-w-0 divide-y divide-gray-100">
             {threads.map((thread) => (
               <ThreadListItem
                 key={thread.id}
@@ -186,7 +186,7 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
     <button
       onClick={onClick}
       className={cn(
-        'w-full p-4 text-left transition-colors hover:bg-gray-50',
+        'w-full min-w-0 p-4 text-left transition-colors hover:bg-gray-50',
         isSelected && 'bg-violet-50 hover:bg-violet-50',
       )}
     >

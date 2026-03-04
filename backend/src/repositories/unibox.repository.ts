@@ -91,7 +91,12 @@ export const findThreads = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const threads = await query.selectAll().orderBy('lastEmailAt', 'desc').limit(limit).offset(offset).execute()
+  const threads = await query
+    .selectAll()
+    .orderBy('lastEmailAt', 'desc')
+    .limit(limit)
+    .offset(offset)
+    .execute()
 
   const totalPages = Math.ceil(total / limit)
 
@@ -279,7 +284,12 @@ export const findEmails = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const emails = await query.selectAll().orderBy('receivedAt', 'desc').limit(limit).offset(offset).execute()
+  const emails = await query
+    .selectAll()
+    .orderBy('receivedAt', 'desc')
+    .limit(limit)
+    .offset(offset)
+    .execute()
 
   const totalPages = Math.ceil(total / limit)
 
@@ -393,7 +403,12 @@ export const findDrafts = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const drafts = await query.selectAll().orderBy('updatedAt', 'desc').limit(limit).offset(offset).execute()
+  const drafts = await query
+    .selectAll()
+    .orderBy('updatedAt', 'desc')
+    .limit(limit)
+    .offset(offset)
+    .execute()
 
   const totalPages = Math.ceil(total / limit)
 

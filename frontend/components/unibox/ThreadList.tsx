@@ -43,7 +43,7 @@ export function ThreadList({
   viewTitle = 'Inbox',
 }: ThreadListProps) {
   return (
-    <div className="flex h-full w-80 flex-col border-r bg-white">
+    <div className="flex h-full w-80 flex-col border-r bg-white overflow-hidden">
       {/* Search Bar */}
       <div className="border-b p-3">
         <div className="relative">
@@ -169,7 +169,10 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
   // Format date like "Dec 08 at 08:10 am"
   const formattedDate = format(new Date(thread.lastEmailAt), "MMM dd 'at' hh:mm a").toLowerCase();
 
-  // Determine status text based on thread state
+  // Parse contact email in case it contains "Display Name <email>" format
+  const rawEmail = thread.contactEmail.match(/<([^>]+)>/)?.[1] ?? thread.contactEmail;
+  const parsedName = thread.contactEmail.match(/^(.+?)\s*</)?.[1]?.trim() ?? null;
+  const displayName = thread.contactName || parsedName || rawEmail.split('@')[0];
   const getStatusText = () => {
     if (hasUnread) return 'Got reply from the lead';
     if (thread.emailCount > 1) return 'Conversation ongoing';
@@ -196,10 +199,10 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
               hasUnread ? 'font-semibold text-gray-900' : 'font-medium text-gray-700',
             )}
           >
-            {thread.contactName || thread.contactEmail.split('@')[0]}
+            {displayName}
           </span>
           <span className="text-xs text-gray-500 truncate block">
-            {thread.contactEmail}
+            {rawEmail}
           </span>
         </div>
         <span className="text-xs text-gray-400 whitespace-nowrap flex-shrink-0">

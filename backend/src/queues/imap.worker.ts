@@ -33,7 +33,8 @@ interface ServerImapConfig {
 interface ParsedEmail {
   messageId: string
   inReplyTo?: string
-  from: string
+  from: string        // plain email address only
+  fromName?: string   // display name if present
   to: string
   subject: string
   text: string
@@ -88,7 +89,8 @@ async function fetchEmailsFromImap(
             messageId:
               message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
             inReplyTo: message.envelope.inReplyTo ?? undefined,
-            from: fromAddr.name ? `${fromAddr.name} <${fromEmail}>` : fromEmail,
+            from: fromEmail,
+            fromName: fromAddr.name || undefined,
             to: toEmail,
             subject: message.envelope.subject ?? '(no subject)',
             text: parsed.text ?? parsed.html?.replace(/<[^>]*>/g, '') ?? '',
@@ -258,7 +260,7 @@ async function processInboxSync(organizationId: string, inboxId: string) {
       const threadId = await getOrCreateThread(
         organizationId,
         email.from,
-        undefined, // Extract name from email address if needed
+        email.fromName,
       )
 
       // Check if this is a reply to one of our campaigns

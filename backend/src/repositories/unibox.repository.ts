@@ -47,7 +47,6 @@ export const findThreads = async (
   let query = db
     .selectFrom('email_thread')
     .where('organizationId', '=', organizationId)
-    .orderBy('lastEmailAt', 'desc')
 
   // Apply view filters
   if (view === 'starred') {
@@ -92,7 +91,7 @@ export const findThreads = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const threads = await query.selectAll().limit(limit).offset(offset).execute()
+  const threads = await query.selectAll().orderBy('lastEmailAt', 'desc').limit(limit).offset(offset).execute()
 
   const totalPages = Math.ceil(total / limit)
 
@@ -231,7 +230,6 @@ export const findEmails = async (
   let query = db
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
-    .orderBy('receivedAt', 'desc')
 
   // Apply view filters
   if (view === 'starred') {
@@ -281,7 +279,7 @@ export const findEmails = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const emails = await query.selectAll().limit(limit).offset(offset).execute()
+  const emails = await query.selectAll().orderBy('receivedAt', 'desc').limit(limit).offset(offset).execute()
 
   const totalPages = Math.ceil(total / limit)
 
@@ -382,7 +380,6 @@ export const findDrafts = async (
   let query = db
     .selectFrom('reply_draft')
     .where('organizationId', '=', organizationId)
-    .orderBy('updatedAt', 'desc')
 
   if (threadId) {
     query = query.where('threadId', '=', threadId)
@@ -396,7 +393,7 @@ export const findDrafts = async (
 
   // Apply pagination
   const offset = (page - 1) * limit
-  const drafts = await query.selectAll().limit(limit).offset(offset).execute()
+  const drafts = await query.selectAll().orderBy('updatedAt', 'desc').limit(limit).offset(offset).execute()
 
   const totalPages = Math.ceil(total / limit)
 

@@ -2,6 +2,21 @@
 
 This file outlines the structure, patterns, and AI-assisted workflows for the SMTP INFRA platform.
 
+## Local Dev Notes
+
+| Key | Value |
+|-----|-------|
+| Start everything | `pnpm dev` (from repo root) |
+| Backend port | 8000 |
+| Frontend port | 3000 |
+| Dev org ID | `TtNlSkCKGkzmVS1YfmGD8oVgejI8X30C` |
+| Test server | `172.245.12.176` (Dovecot/Postfix) |
+| Test inbox | `cam@goopbob.pro` |
+| Postgres | `localhost:5433` (Docker) |
+| Redis | `localhost:6380` (Docker) |
+| Docker services | `docker compose up -d` |
+
+---
 ## Available Commands
 
 Invoke these workflows by typing the command or trigger phrase:

@@ -16,6 +16,17 @@ This file outlines the structure, patterns, and AI-assisted workflows for the SM
 | Redis | `localhost:6380` (Docker) |
 | Docker services | `docker compose up -d` |
 
+## Session Startup
+
+**At the start of every session, automatically run these two commands before doing anything else:**
+
+```bash
+docker compose up -d
+pnpm dev
+```
+
+Run `docker compose up -d` first to ensure Postgres and Redis are up, then `pnpm dev` to start both backend and frontend. Do not wait for the user to ask — just do it.
+
 ---
 ## Available Commands
 

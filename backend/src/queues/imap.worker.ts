@@ -56,6 +56,9 @@ async function fetchEmailsFromImap(
       user: credentials.user,
       pass: credentials.password,
     },
+    tls: {
+      rejectUnauthorized: false, // Allow self-signed certs (Dovecot default)
+    },
     logger: false,
   })
 
@@ -228,11 +231,12 @@ async function processInboxSync(organizationId: string, inboxId: string) {
   const imapConfig = server.imapConfig as ServerImapConfig
 
   // Build credentials using Dovecot master user: targetInbox*masterUser
+  // Trim credentials defensively (form inputs can introduce leading/trailing whitespace)
   const credentials: ImapCredentials = {
-    host: imapConfig.host,
+    host: imapConfig.host.trim(),
     port: imapConfig.port,
-    user: `${inbox.email}*${imapConfig.username}`,
-    password: imapConfig.password,
+    user: `${inbox.email}*${imapConfig.username.trim()}`,
+    password: imapConfig.password.trim(),
     tls: imapConfig.tls ?? imapConfig.secure ?? true,
   }
 

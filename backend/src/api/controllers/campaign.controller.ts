@@ -73,10 +73,16 @@ export const getCampaign: AuthRequestHandler<GetCampaignRequest> = async (
   res.json(campaign)
 }
 
-export const createCampaign: AuthRequestHandler<
-  CreateCampaignRequest & { organizationId: string }
-> = async (req, res) => {
-  const { organizationId, name } = req.validated
+export const createCampaign: AuthRequestHandler<CreateCampaignRequest> = async (
+  req,
+  res,
+) => {
+  const organizationId = req.session.activeOrganizationId
+  if (!organizationId) {
+    return res.status(400).json({ error: 'No active organization' })
+  }
+
+  const { name } = req.validated
   const campaign = await campaignService.createCampaign(organizationId, name)
   res.status(201).json(campaign)
 }

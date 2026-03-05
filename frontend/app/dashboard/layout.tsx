@@ -1,6 +1,6 @@
 // app/dashboard/layout.tsx
 "use client";
-import { useSession, signOut } from "@/lib/auth-client";
+import { authClient, useSession, signOut } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -20,25 +20,33 @@ const layoutMap = {
 } as const;
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { data: session, isPending } = useSession();
+  const { data: session } = useSession();
   const router = useRouter();
+  const [authChecked, setAuthChecked] = useState(false);
   const [manualShowCreateModal, setManualShowCreateModal] = useState(false);
   const [modalAllowClose, setModalAllowClose] = useState(false);
   const { isLoading: isLoadingOrgs } = useOrganizations();
   const { data: organizations } = useOrganizations();
 
   // Derive whether to show modal from data
-  const hasNoOrgs = !isPending && !isLoadingOrgs && session && organizations?.data?.length === 0;
+  const hasNoOrgs = authChecked && !isLoadingOrgs && session && organizations?.data?.length === 0;
   const showCreateModal = hasNoOrgs || manualShowCreateModal;
 
+  // Do a single definitive server-side session check on mount instead of relying
+  // on the atom store's initial state (which starts as null, causing a redirect loop).
   useEffect(() => {
-    if (!isPending && !session) {
-      toast.error("Please login to access the dashboard");
-      router.push("/login");
-    }
-  }, [session, isPending, router]);
+    authClient.getSession().then(({ data }) => {
+      if (!data?.session) {
+        toast.error("Please login to access the dashboard");
+        router.push("/login");
+      } else {
+        setAuthChecked(true);
+      }
+    });
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  if (isPending) {
+  if (!authChecked) {
     return (
       <div className="min-h-screen grid place-items-center bg-background">
         <div className="text-muted-foreground">Loading...</div>

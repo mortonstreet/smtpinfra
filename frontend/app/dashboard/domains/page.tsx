@@ -12,7 +12,8 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
     ? JSON.parse(domain.dnsStatus)
     : domain.dnsStatus;
 
-  const isVerified = domain.verifiedAt || (dnsStatus && Object.values(dnsStatus).every(v => v === true));
+  const statusValues = dnsStatus ? Object.values(dnsStatus) : [];
+  const isVerified = !!domain.verifiedAt || (statusValues.length > 0 && statusValues.every((v: any) => v?.verified === true));
 
   if (isVerified) {
     return (

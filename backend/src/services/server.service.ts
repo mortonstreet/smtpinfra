@@ -17,6 +17,8 @@ import {
   UpdateInboxRequest,
 } from '@shared/types/src/requests/servers'
 import * as smtpSendService from '@/services/smtp-send.service'
+import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import * as settingsService from '@/services/settings.service'
 import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
 import dns from 'dns/promises'
@@ -550,10 +552,12 @@ export const configureWarmup = async (
   inboxId: string,
   data: {
     enabled?: boolean
+    provider?: 'seed_pool' | 'smartlead'
     dailyTarget?: number
     totalWarmupPerDay?: number
     dailyRampUp?: number
     replyRatePercent?: number
+    smartleadAccountId?: number
   },
 ) => {
   const inbox = await inboxRepository.findById(organizationId, inboxId)
@@ -597,15 +601,84 @@ export const toggleWarmup = async (
   }
 
   const currentConfig = (inbox.warmupConfig as Record<string, unknown>) || {
+    provider: 'seed_pool',
     dailyTarget: 50,
     totalWarmupPerDay: 40,
     dailyRampUp: 3,
     replyRatePercent: 30,
   }
 
+  const provider = (currentConfig.provider as string) || 'seed_pool'
+  let smartleadAccountId = currentConfig.smartleadAccountId as number | undefined
+
+  // Sync with Smartlead if that provider is configured
+  if (provider === 'smartlead') {
+    const apiKey = await settingsService.getDecryptedIntegrationKey(
+      organizationId,
+      'smartlead',
+    )
+
+    if (!apiKey) {
+      throw new Error(
+        'Smartlead integration is not configured. Add your API key in Settings → Integrations.',
+      )
+    }
+
+    if (enabled) {
+      // Find the server to build full SMTP credentials
+      const server = await serverRepository.findById(organizationId, inbox.serverId)
+      if (!server) throw new Error('Server not found for inbox')
+
+      const resolvedInbox = smtpSendService.mergeInboxWithServer(
+        inbox as Parameters<typeof smtpSendService.mergeInboxWithServer>[0],
+        server,
+      )
+      const creds = resolvedInbox.smtpCredentials as Record<string, unknown>
+      const smtpConfig = (typeof server.smtpConfig === 'string'
+        ? JSON.parse(server.smtpConfig)
+        : server.smtpConfig) as Record<string, unknown>
+
+      const imapCreds = inbox.imapCredentials
+        ? (typeof inbox.imapCredentials === 'string'
+            ? JSON.parse(inbox.imapCredentials)
+            : inbox.imapCredentials) as Record<string, unknown>
+        : null
+
+      // Register / update the account in Smartlead
+      smartleadAccountId = await smartleadIntegration.upsertEmailAccount(apiKey, {
+        email: inbox.email,
+        displayName: inbox.displayName,
+        smtp: {
+          host: smtpConfig.host as string,
+          port: (smtpConfig.port as number) || 587,
+          secure: Boolean(smtpConfig.secure),
+          username: (creds.username || creds.user) as string,
+          password: (creds.password || creds.pass) as string,
+        },
+        ...(imapCreds
+          ? {
+              imap: {
+                host: imapCreds.host as string,
+                port: (imapCreds.port as number) || 993,
+                username: (imapCreds.username || imapCreds.user) as string,
+                password: (imapCreds.password || imapCreds.pass) as string,
+              },
+            }
+          : {}),
+        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
+        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
+        replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
+      })
+    } else if (smartleadAccountId) {
+      // Pause warmup in Smartlead
+      await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId)
+    }
+  }
+
   const newConfig = {
     ...currentConfig,
     enabled,
+    ...(smartleadAccountId ? { smartleadAccountId } : {}),
     ...(enabled && !currentConfig.startDate
       ? { startDate: new Date().toISOString(), currentDay: 0 }
       : {}),
@@ -619,8 +692,8 @@ export const toggleWarmup = async (
     organizationId,
     level: 'info',
     category: 'inbox',
-    message: `Warmup ${enabled ? 'enabled' : 'disabled'} for "${inbox.email}"`,
-    metadata: { inboxId },
+    message: `Warmup ${enabled ? 'enabled' : 'disabled'} for "${inbox.email}" (${provider})`,
+    metadata: { inboxId, provider, smartleadAccountId },
   })
 
   return newConfig

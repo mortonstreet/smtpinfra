@@ -183,10 +183,14 @@ export const ConfigureWarmupRequestSchema = z.object({
   organizationId: z.string(),
   inboxId: z.string(),
   enabled: z.boolean().optional(),
+  provider: z.enum(['seed_pool', 'smartlead']).optional(),
+  // Seed pool options
   dailyTarget: z.number().int().min(1).max(500).optional(),
   totalWarmupPerDay: z.number().int().min(1).max(100).optional(),
   dailyRampUp: z.number().int().min(1).max(20).optional(),
   replyRatePercent: z.number().int().min(0).max(100).optional(),
+  // Smartlead options (populated by backend after registering the account)
+  smartleadAccountId: z.number().int().optional(),
 })
 
 export const ToggleWarmupRequestSchema = z.object({

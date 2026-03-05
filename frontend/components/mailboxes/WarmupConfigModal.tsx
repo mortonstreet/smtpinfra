@@ -1,11 +1,14 @@
-'use client';
+﻿'use client';
 
 import { useState, useEffect } from 'react';
-import { X, Flame, TrendingUp, Clock, Percent } from 'lucide-react';
+import { X, Flame, TrendingUp, Clock, Percent, Zap, Sparkles, ExternalLink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
 import { DialogTitle } from '@/components/ui/dialog';
+import Link from 'next/link';
 import type { WarmupConfig } from '@/hooks/api/useMailboxes';
+
+type WarmupProvider = 'seed_pool' | 'smartlead';
 
 interface WarmupConfigModalProps {
   isOpen: boolean;
@@ -14,6 +17,21 @@ interface WarmupConfigModalProps {
   currentConfig?: WarmupConfig | null;
   onSave: (config: Partial<WarmupConfig>) => Promise<void>;
 }
+
+const PROVIDER_OPTIONS: { value: WarmupProvider; label: string; description: string; icon: React.ReactNode }[] = [
+  {
+    value: 'seed_pool',
+    label: 'Seed Pool',
+    description: 'Use our built-in seed network for warmup',
+    icon: <Zap className="h-4 w-4" />,
+  },
+  {
+    value: 'smartlead',
+    label: 'Smartlead',
+    description: 'Managed warmup via Smartlead.ai',
+    icon: <Sparkles className="h-4 w-4" />,
+  },
+];
 
 export function WarmupConfigModal({
   isOpen,
@@ -24,6 +42,7 @@ export function WarmupConfigModal({
 }: WarmupConfigModalProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [enabled, setEnabled] = useState(currentConfig?.enabled ?? false);
+  const [provider, setProvider] = useState<WarmupProvider>(currentConfig?.provider ?? 'seed_pool');
   const [dailyTarget, setDailyTarget] = useState(currentConfig?.dailyTarget ?? 50);
   const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(currentConfig?.totalWarmupPerDay ?? 40);
   const [dailyRampUp, setDailyRampUp] = useState(currentConfig?.dailyRampUp ?? 3);
@@ -32,6 +51,7 @@ export function WarmupConfigModal({
   useEffect(() => {
     if (currentConfig) {
       setEnabled(currentConfig.enabled);
+      setProvider(currentConfig.provider ?? 'seed_pool');
       setDailyTarget(currentConfig.dailyTarget ?? 50);
       setTotalWarmupPerDay(currentConfig.totalWarmupPerDay ?? 40);
       setDailyRampUp(currentConfig.dailyRampUp ?? 3);
@@ -44,10 +64,10 @@ export function WarmupConfigModal({
     try {
       await onSave({
         enabled,
-        dailyTarget,
-        totalWarmupPerDay,
-        dailyRampUp,
-        replyRatePercent,
+        provider,
+        ...(provider === 'seed_pool'
+          ? { dailyTarget, totalWarmupPerDay, dailyRampUp, replyRatePercent }
+          : {}),
       });
       onClose();
     } finally {
@@ -55,14 +75,14 @@ export function WarmupConfigModal({
     }
   };
 
-  const warmupDays = dailyTarget > 0 && dailyRampUp > 0
-    ? Math.ceil(dailyTarget / dailyRampUp)
-    : 0;
+  const warmupDays =
+    dailyTarget > 0 && dailyRampUp > 0 ? Math.ceil(dailyTarget / dailyRampUp) : 0;
 
   return (
     <Modal isOpen={isOpen} onClose={onClose}>
       <DialogTitle className="sr-only">Warmup Configuration</DialogTitle>
       <div className="p-6">
+        {/* Header */}
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-orange-100">
@@ -104,7 +124,34 @@ export function WarmupConfigModal({
             </button>
           </div>
 
-          {enabled && (
+          {/* Provider Selection */}
+          <div>
+            <p className="text-sm font-medium text-gray-700 mb-3">Warmup Provider</p>
+            <div className="grid grid-cols-2 gap-3">
+              {PROVIDER_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => setProvider(opt.value)}
+                  className={`flex flex-col items-start gap-1.5 rounded-lg border-2 p-4 text-left transition-colors ${
+                    provider === opt.value
+                      ? 'border-neutral-900 bg-neutral-50'
+                      : 'border-gray-200 hover:border-gray-300'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span className={provider === opt.value ? 'text-neutral-900' : 'text-gray-500'}>
+                      {opt.icon}
+                    </span>
+                    <span className="text-sm font-medium text-gray-900">{opt.label}</span>
+                  </div>
+                  <p className="text-xs text-gray-500">{opt.description}</p>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Provider-specific settings */}
+          {provider === 'seed_pool' && enabled && (
             <>
               {/* Daily Target */}
               <div>
@@ -174,7 +221,9 @@ export function WarmupConfigModal({
                   min={0}
                   max={100}
                   value={replyRatePercent}
-                  onChange={(e) => setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))}
+                  onChange={(e) =>
+                    setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))
+                  }
                   className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-neutral-500"
                 />
                 <p className="mt-1 text-xs text-gray-500">
@@ -188,10 +237,36 @@ export function WarmupConfigModal({
                   Estimated warmup duration: ~{warmupDays} days
                 </p>
                 <p className="text-xs text-blue-700 mt-1">
-                  Starting from {dailyRampUp} emails/day, increasing by {dailyRampUp} daily until reaching {dailyTarget} emails/day
+                  Starting from {dailyRampUp} emails/day, increasing by {dailyRampUp} daily until
+                  reaching {dailyTarget} emails/day
                 </p>
               </div>
             </>
+          )}
+
+          {provider === 'smartlead' && (
+            <div className="rounded-lg border border-purple-200 bg-purple-50 p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <Sparkles className="h-5 w-5 text-purple-600 mt-0.5 shrink-0" />
+                <div>
+                  <p className="text-sm font-medium text-purple-900">Managed by Smartlead.ai</p>
+                  <p className="text-sm text-purple-700 mt-1">
+                    When enabled, this inbox will be registered in your Smartlead account and warmup
+                    will be handled automatically. Stats are synced back here every 5 minutes.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-xs text-purple-600">
+                <span>Requires a Smartlead API key in</span>
+                <Link
+                  href="/dashboard/settings"
+                  className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-purple-800"
+                  onClick={onClose}
+                >
+                  Settings <ExternalLink className="h-3 w-3" />
+                </Link>
+              </div>
+            </div>
           )}
         </div>
 
@@ -207,3 +282,4 @@ export function WarmupConfigModal({
     </Modal>
   );
 }
+

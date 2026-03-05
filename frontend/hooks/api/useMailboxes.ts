@@ -9,12 +9,16 @@ import type { InboxIssueSeverity } from '@shared/types/src';
 // Types
 export interface WarmupConfig {
   enabled: boolean;
+  provider: 'seed_pool' | 'smartlead';
+  // Seed pool options
   dailyTarget: number;
   totalWarmupPerDay?: number;
   dailyRampUp?: number;
   replyRatePercent?: number;
   currentDay?: number;
   startDate?: string;
+  // Smartlead options
+  smartleadAccountId?: number;
 }
 
 export interface MailboxWithStats {
@@ -70,6 +74,7 @@ export interface DailyStats {
 
 interface ConfigureWarmupData {
   enabled?: boolean;
+  provider?: 'seed_pool' | 'smartlead';
   dailyTarget?: number;
   totalWarmupPerDay?: number;
   dailyRampUp?: number;

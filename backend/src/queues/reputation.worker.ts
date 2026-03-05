@@ -8,6 +8,73 @@ import { db } from '@/lib/db'
 import * as blacklistService from '@/services/blacklist.service'
 import * as reputationScoreService from '@/services/reputation-score.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
+import * as inboxRepository from '@/repositories/inbox.repository'
+import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import * as settingsService from '@/services/settings.service'
+
+/**
+ * Sync warmup stats from Smartlead into our warmup_stats table.
+ */
+async function processWarmupStatsSync(
+  organizationId: string,
+  inboxId: string,
+  provider: string,
+) {
+  logger.info({ organizationId, inboxId, provider }, 'Syncing warmup stats')
+
+  if (provider !== 'smartlead') {
+    logger.info({ provider }, 'No sync needed for seed_pool provider')
+    return
+  }
+
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    logger.warn({ inboxId }, 'Inbox not found for warmup stats sync')
+    return
+  }
+
+  const warmupConfig = inbox.warmupConfig as Record<string, unknown> | null
+  const accountId = warmupConfig?.smartleadAccountId as number | undefined
+
+  if (!accountId) {
+    logger.warn(
+      { inboxId },
+      'No Smartlead account ID stored on inbox — skipping sync',
+    )
+    return
+  }
+
+  const apiKey = await settingsService.getDecryptedIntegrationKey(
+    organizationId,
+    'smartlead',
+  )
+  if (!apiKey) {
+    logger.warn({ organizationId }, 'Smartlead integration not configured')
+    return
+  }
+
+  const stats = await smartleadIntegration.getWarmupStats(apiKey, accountId, 7)
+
+  for (const stat of stats) {
+    const date = new Date(stat.date)
+    if (isNaN(date.getTime())) continue
+
+    await reputationRepository.upsertWarmupStats({
+      inboxId,
+      date,
+      sent: stat.total_sent,
+      inbox: stat.inbox_count,
+      spam: stat.spam_count,
+      replies: stat.reply_count,
+      inboxRate: stat.inbox_rate,
+    })
+  }
+
+  logger.info(
+    { inboxId, statCount: stats.length },
+    'Warmup stats synced from Smartlead',
+  )
+}
 
 /**
  * Process blacklist check for a single IP
@@ -236,10 +303,10 @@ export class ReputationWorker {
                 break
 
               case ReputationEventType.SYNC_WARMUP_STATS:
-                // TODO: Implement warmup stats sync with Instantly/Smartlead
-                logger.info(
-                  { inboxId: job.data.inboxId, provider: job.data.provider },
-                  'Warmup stats sync not yet implemented',
+                await processWarmupStatsSync(
+                  job.data.organizationId,
+                  job.data.inboxId,
+                  job.data.provider,
                 )
                 break
 

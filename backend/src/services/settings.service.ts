@@ -289,3 +289,19 @@ export const updateWorkspaceSettings = async (
 ): Promise<WorkspaceSettings> => {
   return await settingsRepo.updateSettings(organizationId, settings)
 }
+
+/**
+ * Fetch and decrypt the stored API key for a given integration provider.
+ * Returns null if no integration is configured for that provider.
+ */
+export const getDecryptedIntegrationKey = async (
+  organizationId: string,
+  provider: IntegrationProvider,
+): Promise<string | null> => {
+  const integration = await integrationRepo.findByOrganizationAndProvider(
+    organizationId,
+    provider,
+  )
+  if (!integration || !integration.apiKey) return null
+  return decrypt(integration.apiKey)
+}

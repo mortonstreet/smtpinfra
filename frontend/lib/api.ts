@@ -2,11 +2,14 @@
 
 import { env } from './config';
 
+const extractError = (body: any, statusText: string): string =>
+  body?.error || body?.message || statusText;
+
 export const get = <T>(url: string, options?: RequestInit): Promise<T> =>
   fetch(`${env.API_URL.toString()}${url}`, { ...options, method: 'GET', credentials: 'include' }).then(async response => {
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      throw new Error(body?.error || response.statusText);
+      throw new Error(extractError(body, response.statusText));
     }
     return response.json();
   });
@@ -24,7 +27,7 @@ export const post = <T>(url: string, data?: any, options?: RequestInit): Promise
   }).then(async response => {
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      throw new Error(body?.error || response.statusText);
+      throw new Error(extractError(body, response.statusText));
     }
     return response.json();
   });
@@ -39,9 +42,10 @@ export const put = <T>(url: string, data?: any, options?: RequestInit): Promise<
       'Content-Type': 'application/json',
       ...options?.headers,
     },
-  }).then(response => {
+  }).then(async response => {
     if (!response.ok) {
-      throw new Error(response.statusText);
+      const body = await response.json().catch(() => null);
+      throw new Error(extractError(body, response.statusText));
     }
     return response.json();
   });
@@ -56,9 +60,10 @@ export const patch = <T>(url: string, data?: any, options?: RequestInit): Promis
       'Content-Type': 'application/json',
       ...options?.headers,
     },
-  }).then(response => {
+  }).then(async response => {
     if (!response.ok) {
-      throw new Error(response.statusText);
+      const body = await response.json().catch(() => null);
+      throw new Error(extractError(body, response.statusText));
     }
     return response.json();
   });
@@ -73,9 +78,10 @@ export const del = <T>(url: string, data?: any, options?: RequestInit): Promise<
       'Content-Type': 'application/json',
       ...options?.headers,
     },
-  }).then(response => {
+  }).then(async response => {
     if (!response.ok) {
-      throw new Error(response.statusText);
+      const body = await response.json().catch(() => null);
+      throw new Error(extractError(body, response.statusText));
     }
     return response.json();
   });

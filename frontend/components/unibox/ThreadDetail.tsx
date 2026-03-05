@@ -297,6 +297,7 @@ export function ThreadDetail({
               campaignName={campaignName}
               sequenceStep={index + 1}
               onMarkRead={(isRead) => handleMarkEmailRead(email.id, isRead)}
+              onReply={() => setShowReplyComposer(true)}
             />
           ))}
         </div>
@@ -332,9 +333,10 @@ interface ActivityItemProps {
   campaignName: string;
   sequenceStep: number;
   onMarkRead: (isRead: boolean) => void;
+  onReply: () => void;
 }
 
-function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: ActivityItemProps) {
+function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }: ActivityItemProps) {
   const [expanded, setExpanded] = useState(false);
   const formattedDate = format(new Date(email.receivedAt), "MMM d, yyyy, h:mm a 'EST'");
   const isReply = !email.isRead || email.fromAddress !== email.toAddress;
@@ -434,7 +436,7 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead }: Activit
 
         {/* Reply Actions */}
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-gray-50 rounded-b-lg">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400" onClick={onReply} title="Reply">
             <Reply className="h-4 w-4" />
           </Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">

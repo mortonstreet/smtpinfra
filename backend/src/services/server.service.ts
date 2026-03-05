@@ -743,28 +743,17 @@ export const sendInboxEmail = async (
       ? JSON.parse(server.smtpConfig)
       : server.smtpConfig
 
-  const smtpCreds =
-    typeof inbox.smtpCredentials === 'string'
-      ? JSON.parse(inbox.smtpCredentials)
-      : inbox.smtpCredentials
-
-  // Build a merged credentials object that smtp-send.service can parse
-  // server.smtpConfig has host/port/secure; inbox.smtpCredentials has username/password
-  const mergedInbox = {
-    ...inbox,
-    smtpCredentials: {
-      host: smtpConfig?.host,
-      port: smtpConfig?.port || 587,
-      secure: smtpConfig?.secure ?? false,
-      username: smtpCreds?.username,
-      password: smtpCreds?.password,
-    },
+  if (!smtpConfig?.host) {
+    throw new Error('Server has no SMTP host configured')
   }
 
-  return await smtpSendService.sendEmail(mergedInbox as typeof inbox, {
-    from: `"${inbox.displayName}" <${inbox.email}>`,
-    to,
-    subject,
-    html: body,
-  })
+  return await smtpSendService.sendEmail(
+    smtpSendService.mergeInboxWithServer(inbox, server),
+    {
+      from: `"${inbox.displayName}" <${inbox.email}>`,
+      to,
+      subject,
+      html: body,
+    },
+  )
 }

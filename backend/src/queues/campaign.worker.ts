@@ -320,8 +320,25 @@ const sendEmail = async (event: SendEmailEvent) => {
       throw new Error(`Inbox ${event.inboxId} not found`)
     }
 
+    // Fetch the server for its SMTP host/port (inbox only stores username/password)
+    const server = await db
+      .selectFrom('server')
+      .where('id', '=', inbox.serverId)
+      .selectAll()
+      .executeTakeFirst()
+
+    if (!server) {
+      throw new Error(`Server for inbox ${event.inboxId} not found`)
+    }
+
+    // Merge server SMTP host/port with inbox username/password
+    const resolvedInbox = smtpSendService.mergeInboxWithServer(
+      inbox as DBInbox,
+      server,
+    )
+
     // Send via SMTP using per-inbox credentials
-    const sendResult = await smtpSendService.sendEmail(inbox as DBInbox, {
+    const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
       from: `"${inbox.displayName}" <${inbox.email}>`,
       to: event.toAddress,
       subject: event.subject,

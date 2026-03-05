@@ -1,5 +1,6 @@
 import * as uniboxRepo from '@/repositories/unibox.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
+import * as serverRepository from '@/repositories/server.repository'
 import * as smtpSendService from '@/services/smtp-send.service'
 import { DBInbox } from '@shared/db/src/types'
 import logger from '@/lib/logger'
@@ -231,7 +232,7 @@ export const sendReply = async (
     })
   }
 
-  // Fetch inbox for SMTP credentials and from address
+  // Fetch inbox for SMTP credentials
   const inbox = await inboxRepository.findById(
     request.organizationId,
     request.inboxId,
@@ -241,12 +242,26 @@ export const sendReply = async (
     throw new Error(`Inbox ${request.inboxId} not found`)
   }
 
+  const server = await serverRepository.findById(
+    request.organizationId,
+    inbox.serverId,
+  )
+  if (!server) {
+    throw new Error(`Server for inbox ${request.inboxId} not found`)
+  }
+
+  // Merge server SMTP host/port with inbox username/password
+  const resolvedInbox = smtpSendService.mergeInboxWithServer(
+    inbox as DBInbox,
+    server,
+  )
+
   // Create the email record (outbound)
   const email = await uniboxRepo.createEmail({
     organizationId: request.organizationId,
     inboxId: request.inboxId,
     threadId: thread.id,
-    fromAddress: inbox.email,
+    fromAddress: resolvedInbox.email,
     toAddress: request.toAddress,
     subject: request.subject,
     bodyPreview: request.body.substring(0, 200),
@@ -263,7 +278,7 @@ export const sendReply = async (
   await uniboxRepo.incrementThreadEmailCount(thread.id, false)
 
   // Send via SMTP using per-inbox credentials
-  const sendResult = await smtpSendService.sendEmail(inbox as DBInbox, {
+  const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
     from: `"${inbox.displayName}" <${inbox.email}>`,
     to: request.toAddress,
     subject: request.subject,

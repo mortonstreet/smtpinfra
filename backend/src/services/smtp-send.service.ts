@@ -1,6 +1,5 @@
 import nodemailer, { Transporter } from 'nodemailer'
-import { DBInbox, DBReplyDraft } from '@shared/db/src/types'
-import * as inboxRepository from '@/repositories/inbox.repository'
+import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
 import logger from '@/lib/logger'
 
 interface SmtpCredentials {
@@ -74,9 +73,35 @@ function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
 }
 
 /**
- * Send an email using the specified inbox
+ * Merge an inbox's username/password credentials with the server's SMTP
+ * host/port/secure settings so smtp-send.service can build a full transport.
+ * inbox.smtpCredentials only stores { username, password }; host/port live on
+ * server.smtpConfig.
  */
-export async function sendEmail(
+export function mergeInboxWithServer(inbox: DBInbox, server: DBServer): DBInbox {
+  const smtpConfig =
+    typeof server.smtpConfig === 'string'
+      ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)
+      : (server.smtpConfig as Record<string, unknown>)
+
+  const smtpCreds =
+    typeof inbox.smtpCredentials === 'string'
+      ? (JSON.parse(inbox.smtpCredentials) as Record<string, unknown>)
+      : (inbox.smtpCredentials as Record<string, unknown>)
+
+  return {
+    ...inbox,
+    smtpCredentials: {
+      host: smtpConfig?.host,
+      port: smtpConfig?.port || 587,
+      secure: smtpConfig?.secure ?? false,
+      username: smtpCreds?.username || smtpCreds?.user,
+      password: smtpCreds?.password || smtpCreds?.pass,
+    },
+  }
+}
+
+/**
   inbox: DBInbox,
   options: SendEmailOptions,
 ): Promise<SendResult> {

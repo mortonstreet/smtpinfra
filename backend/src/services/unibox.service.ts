@@ -213,11 +213,14 @@ export const bulkUpdateEmails = async (
 export const sendReply = async (
   request: SendReplyRequest,
 ): Promise<{ success: boolean; email: DBInboundEmail }> => {
-  // Get or create thread
-  let thread = await uniboxRepo.findThreadByContactEmail(
-    request.organizationId,
-    request.toAddress,
-  )
+  // Use the thread ID from the request — fall back to contact-email lookup
+  // only when no threadId is provided (shouldn't happen with current schema)
+  let thread = request.threadId
+    ? await uniboxRepo.findThreadById(request.organizationId, request.threadId)
+    : await uniboxRepo.findThreadByContactEmail(
+        request.organizationId,
+        request.toAddress,
+      )
 
   if (!thread) {
     thread = await uniboxRepo.createThread({

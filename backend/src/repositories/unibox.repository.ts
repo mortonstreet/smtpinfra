@@ -76,6 +76,16 @@ export const findThreads = async (
     )
   }
 
+  // Filter by inbox (threads that have at least one email from this inbox)
+  if (inboxId) {
+    query = query.where('id', 'in',
+      db.selectFrom('inbound_email')
+        .select('threadId')
+        .where('inboxId', '=', inboxId)
+        .distinct(),
+    )
+  }
+
   // Filter by campaign if specified
   if (campaignId) {
     query = query.where(

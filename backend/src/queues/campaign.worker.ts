@@ -13,6 +13,7 @@ import Sentry from '@/lib/sentry'
 import * as campaignRepository from '@/repositories/campaign.repository'
 import * as campaignService from '@/services/campaign.service'
 import * as spintaxService from '@/services/spintax.service'
+import * as smtpSendService from '@/services/smtp-send.service'
 import { db } from '@/lib/db'
 import {
   CampaignSettings,
@@ -305,13 +306,35 @@ const sendEmail = async (event: SendEmailEvent) => {
   )
 
   try {
-    // TODO: Integrate with actual email sending service
-    // For now, we'll create the email record and mark it as sent
+    // Fetch campaign and inbox in parallel
+    const [campaign, inbox] = await Promise.all([
+      campaignRepository.findById(event.campaignId),
+      db
+        .selectFrom('inbox')
+        .where('id', '=', event.inboxId)
+        .selectAll()
+        .executeTakeFirst(),
+    ])
+
+    if (!inbox) {
+      throw new Error(`Inbox ${event.inboxId} not found`)
+    }
+
+    // Send via SMTP using per-inbox credentials
+    const sendResult = await smtpSendService.sendEmail(inbox as DBInbox, {
+      from: `"${inbox.displayName}" <${inbox.email}>`,
+      to: event.toAddress,
+      subject: event.subject,
+      html: event.body,
+    })
+
+    if (!sendResult.success) {
+      throw new Error(sendResult.error ?? 'SMTP send failed')
+    }
 
     // Create email record
     const email = await campaignRepository.createEmail({
-      organizationId: (await campaignRepository.findById(event.campaignId))!
-        .organizationId,
+      organizationId: campaign!.organizationId,
       campaignId: event.campaignId,
       sequenceId: event.sequenceId,
       variantId: event.variantId,

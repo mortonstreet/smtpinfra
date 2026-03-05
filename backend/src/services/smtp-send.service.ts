@@ -50,6 +50,7 @@ function createTransporter(credentials: SmtpCredentials): Transporter {
 
 /**
  * Parse SMTP credentials from inbox JSON
+ * Handles both legacy { secure, user, pass } and canonical { encryption, username, password } shapes.
  */
 function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
   const creds =
@@ -57,10 +58,16 @@ function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
       ? JSON.parse(smtpCredentials)
       : smtpCredentials
 
+  // 'ssl'  → implicit TLS on port 465 (secure: true)
+  // 'tls'  → STARTTLS on port 587  (secure: false)
+  const encryption = creds.encryption as string | undefined
+  const secure =
+    creds.secure !== undefined ? Boolean(creds.secure) : encryption === 'ssl'
+
   return {
     host: creds.host || 'localhost',
-    port: creds.port || 587,
-    secure: creds.secure ?? false,
+    port: creds.port || (secure ? 465 : 587),
+    secure,
     user: creds.user || creds.username || '',
     pass: creds.pass || creds.password || '',
   }

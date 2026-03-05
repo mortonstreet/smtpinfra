@@ -1,4 +1,8 @@
 import * as uniboxRepo from '@/repositories/unibox.repository'
+import * as inboxRepository from '@/repositories/inbox.repository'
+import * as smtpSendService from '@/services/smtp-send.service'
+import { DBInbox } from '@shared/db/src/types'
+import logger from '@/lib/logger'
 import {
   GetThreadsRequest,
   GetThreadRequest,
@@ -227,12 +231,22 @@ export const sendReply = async (
     })
   }
 
+  // Fetch inbox for SMTP credentials and from address
+  const inbox = await inboxRepository.findById(
+    request.organizationId,
+    request.inboxId,
+  )
+
+  if (!inbox) {
+    throw new Error(`Inbox ${request.inboxId} not found`)
+  }
+
   // Create the email record (outbound)
   const email = await uniboxRepo.createEmail({
     organizationId: request.organizationId,
     inboxId: request.inboxId,
     threadId: thread.id,
-    fromAddress: '', // Will be populated from inbox
+    fromAddress: inbox.email,
     toAddress: request.toAddress,
     subject: request.subject,
     bodyPreview: request.body.substring(0, 200),
@@ -248,8 +262,22 @@ export const sendReply = async (
   // Update thread stats
   await uniboxRepo.incrementThreadEmailCount(thread.id, false)
 
-  // TODO: Actually send the email via SMTP
-  // This would integrate with the existing email sending service
+  // Send via SMTP using per-inbox credentials
+  const sendResult = await smtpSendService.sendEmail(inbox as DBInbox, {
+    from: `"${inbox.displayName}" <${inbox.email}>`,
+    to: request.toAddress,
+    subject: request.subject,
+    html: request.body,
+    inReplyTo: request.inReplyTo ?? undefined,
+  })
+
+  if (!sendResult.success) {
+    logger.error(
+      { error: sendResult.error, inboxId: request.inboxId },
+      'Failed to send reply via SMTP',
+    )
+    throw new Error(sendResult.error ?? 'SMTP send failed')
+  }
 
   return {
     success: true,

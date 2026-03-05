@@ -359,16 +359,19 @@ export const verifyDomainDns = async (
       error instanceof Error ? error.message : 'Failed to check SPF'
   }
 
-  // Check DKIM record (common selectors)
-  const dkimSelectors = [
-    'default',
-    'google',
-    'selector1',
-    'selector2',
-    'k1',
-    'dkim',
-    'mail',
-  ]
+  // Check DKIM record — read stored selector from dnsRecords rather than brute-forcing
+  const storedDnsRecords =
+    typeof domain.dnsRecords === 'string'
+      ? (JSON.parse(domain.dnsRecords) as Record<string, unknown>)
+      : (domain.dnsRecords as Record<string, unknown>)
+  // dnsRecords.dkim.host is stored as "<selector>._domainkey"
+  const dkimHost = (storedDnsRecords?.dkim as { host?: string } | undefined)
+    ?.host
+  const storedSelector = dkimHost?.split('._domainkey')[0]
+  const dkimSelectors = storedSelector
+    ? [storedSelector]
+    : ['default', 'google', 'selector1', 'selector2', 'k1', 'dkim', 'mail']
+
   for (const selector of dkimSelectors) {
     try {
       const dkimDomain = `${selector}._domainkey.${domainName}`
@@ -387,7 +390,9 @@ export const verifyDomainDns = async (
     }
   }
   if (!dnsStatus.dkim.verified) {
-    dnsStatus.dkim.error = 'No DKIM record found for common selectors'
+    dnsStatus.dkim.error = storedSelector
+      ? `No DKIM record found for selector "${storedSelector}"`
+      : 'No DKIM record found for common selectors'
   }
 
   // Check DMARC record

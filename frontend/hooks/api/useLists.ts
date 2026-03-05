@@ -179,7 +179,7 @@ export function useCreateLead() {
 
   return useMutation({
     mutationFn: async (data: CreateLeadRequest) => {
-      const result = await post<{ data: LeadResponse }>(ENDPOINTS.LEADS.CREATE(), data);
+      const result = await post<{ data: LeadResponse }>(ENDPOINTS.LISTS.LEADS(data.listId), data);
       return result.data;
     },
     onSuccess: () => {

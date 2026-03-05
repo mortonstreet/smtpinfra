@@ -101,7 +101,7 @@ export function mergeInboxWithServer(inbox: DBInbox, server: DBServer): DBInbox 
   }
 }
 
-/**
+export async function sendEmail(
   inbox: DBInbox,
   options: SendEmailOptions,
 ): Promise<SendResult> {

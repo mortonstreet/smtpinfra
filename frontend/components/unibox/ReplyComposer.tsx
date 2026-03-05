@@ -18,6 +18,7 @@ import type { DBInboundEmail } from '@shared/types/src';
 interface ReplyComposerProps {
   organizationId: string;
   threadId: string;
+  inboxId: string;
   toAddress: string;
   lastEmail?: DBInboundEmail;
   onClose: () => void;
@@ -29,6 +30,7 @@ interface ReplyComposerProps {
 export function ReplyComposer({
   organizationId,
   threadId,
+  inboxId,
   toAddress,
   lastEmail,
   onClose,
@@ -40,7 +42,6 @@ export function ReplyComposer({
     initialSubject || (lastEmail ? `Re: ${lastEmail.subject}` : ''),
   );
   const [body, setBody] = useState(initialBody);
-  const [inboxId] = useState(''); // TODO: Allow inbox selection
   const [showPreview, setShowPreview] = useState(false);
 
   const bodyTextareaRef = useRef<HTMLTextAreaElement>(null);
@@ -99,7 +100,7 @@ export function ReplyComposer({
     try {
       await sendReply.mutateAsync({
         threadId,
-        inboxId: inboxId || 'default', // TODO: Use actual inbox selection
+        inboxId,
         toAddress,
         subject,
         body,

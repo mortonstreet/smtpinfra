@@ -307,6 +307,7 @@ export function ThreadDetail({
         <ReplyComposer
           organizationId={organizationId}
           threadId={thread.id}
+          inboxId={thread.emails[thread.emails.length - 1]?.inboxId ?? ''}
           toAddress={thread.contactEmail}
           lastEmail={thread.emails[thread.emails.length - 1]}
           onClose={() => setShowReplyComposer(false)}

@@ -83,5 +83,8 @@ export const del = <T>(url: string, data?: any, options?: RequestInit): Promise<
       const body = await response.json().catch(() => null);
       throw new Error(extractError(body, response.statusText));
     }
+    if (response.status === 204 || response.headers.get('content-length') === '0') {
+      return undefined as unknown as T;
+    }
     return response.json();
   });

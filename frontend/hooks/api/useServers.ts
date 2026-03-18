@@ -408,6 +408,8 @@ export function useCreateInbox() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
     },
   });
 }

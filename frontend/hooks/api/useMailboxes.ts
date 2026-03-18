@@ -174,6 +174,7 @@ export function useToggleWarmup() {
     },
     onSuccess: (_, { inboxId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId) });
     },

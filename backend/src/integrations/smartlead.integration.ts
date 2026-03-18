@@ -55,6 +55,25 @@ interface ImapDetails {
 // Helpers
 // ============================================
 
+/**
+ * Verify that an API key is valid by hitting a lightweight endpoint.
+ * Returns true if the key is accepted, throws with a descriptive message otherwise.
+ */
+export async function verifyApiKey(apiKey: string): Promise<{ valid: boolean; message: string }> {
+  try {
+    // Use the email-accounts endpoint (limit=1) as a lightweight auth check —
+    // this is a known-good endpoint that returns 401 for invalid keys.
+    await apiRequest<unknown>(apiKey, '/email-accounts?limit=1&offset=0', { method: 'GET' })
+    return { valid: true, message: 'Smartlead API key is valid' }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    if (msg.includes('401') || msg.includes('403') || msg.includes('Unauthorized') || msg.includes('Forbidden')) {
+      return { valid: false, message: 'Invalid Smartlead API key' }
+    }
+    return { valid: false, message: `Smartlead verification failed: ${msg}` }
+  }
+}
+
 async function apiRequest<T>(
   apiKey: string,
   path: string,

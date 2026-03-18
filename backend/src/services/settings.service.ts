@@ -7,6 +7,7 @@ import {
 import * as integrationRepo from '@/repositories/integration.repository'
 import * as apiKeyRepo from '@/repositories/api-key.repository'
 import * as settingsRepo from '@/repositories/settings.repository'
+import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import {
   IntegrationProvider,
   WorkspaceSettings,
@@ -167,23 +168,16 @@ export const verifyIntegration = async (
     throw new Error(`Integration for ${provider} not found`)
   }
 
-  const apiKey = decrypt(integration.apiKey)
-
-  // TODO: Implement actual API verification for each provider
-  // For now, just simulate a successful verification
   try {
-    if (provider === 'instantly') {
-      // Call Instantly API to verify
-      // const response = await fetch('https://api.instantly.ai/api/v1/account/status', {
-      //   headers: { 'Authorization': `Bearer ${apiKey}` }
-      // })
-      // if (!response.ok) throw new Error('Invalid API key')
-    } else if (provider === 'smartlead') {
-      // Call Smartlead API to verify
-      // const response = await fetch('https://server.smartlead.ai/api/v1/account', {
-      //   headers: { 'Authorization': `Bearer ${apiKey}` }
-      // })
-      // if (!response.ok) throw new Error('Invalid API key')
+    const apiKey = decrypt(integration.apiKey)
+
+    if (provider === 'smartlead') {
+      const result = await smartleadIntegration.verifyApiKey(apiKey)
+      if (!result.valid) {
+        return { success: false, message: result.message }
+      }
+    } else if (provider === 'instantly') {
+      // TODO: implement Instantly verification
     }
 
     // Update last verified timestamp

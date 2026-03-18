@@ -609,7 +609,9 @@ export const toggleWarmup = async (
   }
 
   const provider = (currentConfig.provider as string) || 'seed_pool'
-  let smartleadAccountId = currentConfig.smartleadAccountId as number | undefined
+  let smartleadAccountId = currentConfig.smartleadAccountId as
+    | number
+    | undefined
 
   // Sync with Smartlead if that provider is configured
   if (provider === 'smartlead') {
@@ -626,7 +628,10 @@ export const toggleWarmup = async (
 
     if (enabled) {
       // Find the server to build full SMTP credentials
-      const server = await serverRepository.findById(organizationId, inbox.serverId)
+      const server = await serverRepository.findById(
+        organizationId,
+        inbox.serverId,
+      )
       if (!server) throw new Error('Server not found for inbox')
 
       const resolvedInbox = smtpSendService.mergeInboxWithServer(
@@ -634,41 +639,46 @@ export const toggleWarmup = async (
         server,
       )
       const creds = resolvedInbox.smtpCredentials as Record<string, unknown>
-      const smtpConfig = (typeof server.smtpConfig === 'string'
-        ? JSON.parse(server.smtpConfig)
-        : server.smtpConfig) as Record<string, unknown>
+      const smtpConfig = (
+        typeof server.smtpConfig === 'string'
+          ? JSON.parse(server.smtpConfig)
+          : server.smtpConfig
+      ) as Record<string, unknown>
 
       const imapCreds = inbox.imapCredentials
-        ? (typeof inbox.imapCredentials === 'string'
+        ? ((typeof inbox.imapCredentials === 'string'
             ? JSON.parse(inbox.imapCredentials)
-            : inbox.imapCredentials) as Record<string, unknown>
+            : inbox.imapCredentials) as Record<string, unknown>)
         : null
 
       // Register / update the account in Smartlead
-      smartleadAccountId = await smartleadIntegration.upsertEmailAccount(apiKey, {
-        email: inbox.email,
-        displayName: inbox.displayName,
-        smtp: {
-          host: smtpConfig.host as string,
-          port: (smtpConfig.port as number) || 587,
-          secure: Boolean(smtpConfig.secure),
-          username: (creds.username || creds.user) as string,
-          password: (creds.password || creds.pass) as string,
+      smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
+        apiKey,
+        {
+          email: inbox.email,
+          displayName: inbox.displayName,
+          smtp: {
+            host: smtpConfig.host as string,
+            port: (smtpConfig.port as number) || 587,
+            secure: Boolean(smtpConfig.secure),
+            username: (creds.username || creds.user) as string,
+            password: (creds.password || creds.pass) as string,
+          },
+          ...(imapCreds
+            ? {
+                imap: {
+                  host: imapCreds.host as string,
+                  port: (imapCreds.port as number) || 993,
+                  username: (imapCreds.username || imapCreds.user) as string,
+                  password: (imapCreds.password || imapCreds.pass) as string,
+                },
+              }
+            : {}),
+          totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
+          dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
+          replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
         },
-        ...(imapCreds
-          ? {
-              imap: {
-                host: imapCreds.host as string,
-                port: (imapCreds.port as number) || 993,
-                username: (imapCreds.username || imapCreds.user) as string,
-                password: (imapCreds.password || imapCreds.pass) as string,
-              },
-            }
-          : {}),
-        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
-        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
-        replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
-      })
+      )
     } else if (smartleadAccountId) {
       // Pause warmup in Smartlead
       await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId)

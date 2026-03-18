@@ -78,7 +78,10 @@ function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
  * inbox.smtpCredentials only stores { username, password }; host/port live on
  * server.smtpConfig.
  */
-export function mergeInboxWithServer(inbox: DBInbox, server: DBServer): DBInbox {
+export function mergeInboxWithServer(
+  inbox: DBInbox,
+  server: DBServer,
+): DBInbox {
   const smtpConfig =
     typeof server.smtpConfig === 'string'
       ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)

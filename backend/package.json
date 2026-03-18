@@ -6,12 +6,12 @@
   "main": "dist/server.mjs",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "tsx watch src/server.ts",
+    "dev": "node_modules/.bin/tsx watch src/server.ts",
     "build": "tsdown",
     "tsc": "tsc --noEmit",
     "start": "node dist/server.mjs",
-    "cli:script": "tsx cli/script.ts",
-    "cli:test-notifications": "tsx cli/test-notifications.ts"
+    "cli:script": "node_modules/.bin/tsx cli/script.ts",
+    "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts"
   },
   "keywords": [],
   "author": "",

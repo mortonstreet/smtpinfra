@@ -45,7 +45,6 @@ export const findByOrganizationId = async (
   let query = db
     .selectFrom('campaign')
     .where('organizationId', '=', organizationId)
-    .orderBy('createdAt', 'desc')
 
   if (options.status) {
     query = query.where('status', '=', options.status)
@@ -64,6 +63,7 @@ export const findByOrganizationId = async (
   // Get paginated results
   const campaigns = await query
     .selectAll()
+    .orderBy('createdAt', 'desc')
     .limit(options.limit)
     .offset((options.page - 1) * options.limit)
     .execute()

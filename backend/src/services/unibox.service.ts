@@ -86,12 +86,21 @@ export const updateThread = async (
   } = {}
 
   if (request.isStarred !== undefined) updateData.isStarred = request.isStarred
-  if (request.isArchived !== undefined) updateData.isArchived = request.isArchived
-  if (request.isImportant !== undefined) updateData.isImportant = request.isImportant
+  if (request.isArchived !== undefined)
+    updateData.isArchived = request.isArchived
+  if (request.isImportant !== undefined)
+    updateData.isImportant = request.isImportant
   if (request.isSnoozed !== undefined) updateData.isSnoozed = request.isSnoozed
-  if ('snoozeUntil' in request) updateData.snoozeUntil = request.snoozeUntil ? new Date(request.snoozeUntil) : null
-  if ('reminderAt' in request) updateData.reminderAt = request.reminderAt ? new Date(request.reminderAt) : null
-  if ('reminderNote' in request) updateData.reminderNote = request.reminderNote ?? null
+  if ('snoozeUntil' in request)
+    updateData.snoozeUntil = request.snoozeUntil
+      ? new Date(request.snoozeUntil)
+      : null
+  if ('reminderAt' in request)
+    updateData.reminderAt = request.reminderAt
+      ? new Date(request.reminderAt)
+      : null
+  if ('reminderNote' in request)
+    updateData.reminderNote = request.reminderNote ?? null
 
   const thread = await uniboxRepo.updateThread(
     request.organizationId,

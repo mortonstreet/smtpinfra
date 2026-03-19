@@ -275,7 +275,10 @@ async function processInboxSync(organizationId: string, inboxId: string) {
           .select('id')
           .executeTakeFirst()
         if (existing) {
-          logger.debug({ messageId: email.messageId }, 'Skipping duplicate email')
+          logger.debug(
+            { messageId: email.messageId },
+            'Skipping duplicate email',
+          )
           continue
         }
       }

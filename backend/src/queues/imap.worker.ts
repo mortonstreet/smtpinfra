@@ -266,6 +266,20 @@ async function processInboxSync(organizationId: string, inboxId: string) {
       // Check if this is a reply to one of our campaigns
       const original = await findOriginalEmail(organizationId, email.inReplyTo)
 
+      // Dedup: skip if we already stored this message ID
+      if (email.messageId) {
+        const existing = await db
+          .selectFrom('inbound_email')
+          .where('organizationId', '=', organizationId)
+          .where('messageId', '=', email.messageId)
+          .select('id')
+          .executeTakeFirst()
+        if (existing) {
+          logger.debug({ messageId: email.messageId }, 'Skipping duplicate email')
+          continue
+        }
+      }
+
       // Create preview (first 200 chars of text)
       const bodyPreview = email.text.substring(0, 200).replace(/\s+/g, ' ')
 
@@ -296,9 +310,22 @@ async function processInboxSync(organizationId: string, inboxId: string) {
         threadId,
       )
 
-      // Update lead status if this is a campaign reply
+      // Update lead status and thread leadId if this is a campaign reply
       if (original?.leadId) {
         await updateLeadStatusOnReply(original.leadId)
+        // Backfill thread leadId if not yet set
+        const currentThread = await db
+          .selectFrom('email_thread')
+          .where('id', '=', threadId)
+          .select('leadId')
+          .executeTakeFirst()
+        if (!currentThread?.leadId) {
+          await db
+            .updateTable('email_thread')
+            .set({ leadId: original.leadId, updatedAt: new Date() })
+            .where('id', '=', threadId)
+            .execute()
+        }
       }
 
       // Send real-time notification

@@ -523,10 +523,16 @@ export const getUniboxStats = async (
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 
+  const sentResult = await db
+    .selectFrom('email')
+    .where('organizationId', '=', organizationId)
+    .select(sql<number>`count(*)::int`.as('count'))
+    .executeTakeFirst()
+
   return {
     totalUnread: unreadResult?.count ?? 0,
     totalReplies: repliesResult?.count ?? 0,
-    totalSent: 0, // Outbound emails would come from the Email model
+    totalSent: sentResult?.count ?? 0,
     totalStarred: starredResult?.count ?? 0,
   }
 }

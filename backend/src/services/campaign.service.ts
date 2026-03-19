@@ -1,5 +1,7 @@
 import * as campaignRepository from '@/repositories/campaign.repository'
 import * as spintaxService from './spintax.service'
+import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import * as settingsService from './settings.service'
 import { db } from '@/lib/db'
 import {
   CampaignStatus,
@@ -216,6 +218,135 @@ export const startCampaign = async (
     throw new Error('Campaign must have a lead list assigned')
   }
 
+  const settings: CampaignSettings =
+    typeof campaign.settings === 'string'
+      ? JSON.parse(campaign.settings)
+      : (campaign.settings as CampaignSettings)
+
+  const schedule: CampaignSchedule =
+    typeof campaign.schedule === 'string'
+      ? JSON.parse(campaign.schedule)
+      : (campaign.schedule as CampaignSchedule)
+
+  // ── Smartlead sending path ──────────────────────────────────────────────
+  if (settings.sendingProvider === 'smartlead') {
+    const apiKey = await settingsService.getDecryptedIntegrationKey(
+      campaign.organizationId,
+      'smartlead',
+    )
+    if (!apiKey) {
+      throw new Error(
+        'Smartlead integration is not configured. Add your API key in Settings → Integrations.',
+      )
+    }
+
+    // Collect Smartlead account IDs from assigned inboxes
+    const campaignInboxes = await campaignRepository.findCampaignInboxes(id)
+    const smartleadAccountIds: number[] = []
+
+    for (const ci of campaignInboxes) {
+      const inbox = await db
+        .selectFrom('inbox')
+        .where('id', '=', ci.inboxId)
+        .select(['warmupConfig'])
+        .executeTakeFirst()
+      const cfg = inbox?.warmupConfig as Record<string, unknown> | null
+      const accountId = cfg?.smartleadAccountId as number | undefined
+      if (accountId) smartleadAccountIds.push(accountId)
+    }
+
+    if (smartleadAccountIds.length === 0) {
+      throw new Error(
+        'No Smartlead-registered inboxes found. Enable Smartlead warmup on the assigned inboxes first.',
+      )
+    }
+
+    // Build sequence steps from campaign sequences + variants (first/primary variant per step)
+    const steps = campaign.sequences.map((seq) => {
+      const primaryVariant = seq.variants[0]
+      if (!primaryVariant)
+        throw new Error(`Sequence step ${seq.stepNumber} has no variants`)
+      return {
+        subject: primaryVariant.subject,
+        email_body: primaryVariant.body,
+        seq_delay_details: {
+          delay_in_days: seq.delayDays || (seq.stepNumber === 1 ? 0 : 2),
+        },
+      }
+    })
+
+    // Get leads from list
+    const leads = await db
+      .selectFrom('lead')
+      .where('listId', '=', campaign.listId)
+      .select(['email', 'firstName', 'lastName', 'company'])
+      .execute()
+
+    if (leads.length === 0) {
+      throw new Error(
+        'Lead list is empty. Add leads before starting the campaign.',
+      )
+    }
+
+    // Create campaign in Smartlead
+    const smartleadCampaignId = await smartleadIntegration.createCampaign(
+      apiKey,
+      {
+        name: campaign.name,
+        dailySendingLimit: settings.dailyLimitPerInbox,
+        timezone: schedule.timezone,
+        trackOpens: settings.trackOpens !== false,
+        trackClicks: settings.trackClicks !== false,
+        stopOnReply: settings.stopOnReply !== false,
+      },
+    )
+
+    // Save sequences
+    await smartleadIntegration.saveCampaignSequences(
+      apiKey,
+      smartleadCampaignId,
+      steps,
+    )
+
+    // Assign email accounts
+    await smartleadIntegration.assignEmailAccountsToCampaign(
+      apiKey,
+      smartleadCampaignId,
+      smartleadAccountIds,
+    )
+
+    // Upload leads
+    await smartleadIntegration.addLeadsToCampaign(
+      apiKey,
+      smartleadCampaignId,
+      leads.map((l) => ({
+        email: l.email,
+        first_name: l.firstName ?? undefined,
+        last_name: l.lastName ?? undefined,
+        company_name: l.company ?? undefined,
+      })),
+    )
+
+    // Start the Smartlead campaign
+    await smartleadIntegration.startCampaign(apiKey, smartleadCampaignId)
+
+    // Persist Smartlead campaign ID in settings
+    const updatedSettings: CampaignSettings = {
+      ...settings,
+      smartleadCampaignId,
+    }
+    await campaignRepository.update(id, {
+      settings: JSON.stringify(updatedSettings),
+    })
+
+    await campaignRepository.updateStatus(id, 'active', {
+      startedAt: new Date(),
+      pausedAt: null,
+    })
+    return campaignRepository.findById(id)
+  }
+  // ── Native SMTP path (default) ─────────────────────────────────────────
+
   // Import leads from list if not already done
   const existingLeadCount = campaign.leadCount || 0
   if (existingLeadCount === 0) {
@@ -241,6 +372,27 @@ export const pauseCampaign = async (
     throw new Error(`Cannot pause campaign with status: ${campaign.status}`)
   }
 
+  const settings: CampaignSettings =
+    typeof campaign.settings === 'string'
+      ? JSON.parse(campaign.settings)
+      : (campaign.settings as CampaignSettings)
+
+  if (
+    settings.sendingProvider === 'smartlead' &&
+    settings.smartleadCampaignId
+  ) {
+    const apiKey = await settingsService.getDecryptedIntegrationKey(
+      campaign.organizationId,
+      'smartlead',
+    )
+    if (apiKey) {
+      await smartleadIntegration.pauseCampaign(
+        apiKey,
+        settings.smartleadCampaignId,
+      )
+    }
+  }
+
   await campaignRepository.updateStatus(id, 'paused', {
     pausedAt: new Date(),
   })
@@ -258,6 +410,27 @@ export const resumeCampaign = async (
     throw new Error(`Cannot resume campaign with status: ${campaign.status}`)
   }
 
+  const settings: CampaignSettings =
+    typeof campaign.settings === 'string'
+      ? JSON.parse(campaign.settings)
+      : (campaign.settings as CampaignSettings)
+
+  if (
+    settings.sendingProvider === 'smartlead' &&
+    settings.smartleadCampaignId
+  ) {
+    const apiKey = await settingsService.getDecryptedIntegrationKey(
+      campaign.organizationId,
+      'smartlead',
+    )
+    if (apiKey) {
+      await smartleadIntegration.startCampaign(
+        apiKey,
+        settings.smartleadCampaignId,
+      )
+    }
+  }
+
   await campaignRepository.updateStatus(id, 'active', {
     pausedAt: null,
   })
@@ -273,6 +446,27 @@ export const stopCampaign = async (
 
   if (campaign.status !== 'active' && campaign.status !== 'paused') {
     throw new Error(`Cannot stop campaign with status: ${campaign.status}`)
+  }
+
+  const settings: CampaignSettings =
+    typeof campaign.settings === 'string'
+      ? JSON.parse(campaign.settings)
+      : (campaign.settings as CampaignSettings)
+
+  if (
+    settings.sendingProvider === 'smartlead' &&
+    settings.smartleadCampaignId
+  ) {
+    const apiKey = await settingsService.getDecryptedIntegrationKey(
+      campaign.organizationId,
+      'smartlead',
+    )
+    if (apiKey) {
+      await smartleadIntegration.stopCampaign(
+        apiKey,
+        settings.smartleadCampaignId,
+      )
+    }
   }
 
   await campaignRepository.updateStatus(id, 'completed', {

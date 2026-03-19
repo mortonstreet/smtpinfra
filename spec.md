@@ -8,29 +8,29 @@ A multi-tenant SaaS platform for managing SMTP infrastructure on colocated serve
 
 ## Success Criteria
 
-- [ ] Server dashboard with health monitoring, resource metrics, and queue visibility
-- [ ] SSH/Console access to servers from browser
-- [ ] API gateway for server control and automation
-- [ ] IP reputation tracking with blacklist monitoring
-- [ ] IP history tracking for acquired/used IPs
-- [ ] Automated warm-up sequences with seed network
-- [ ] Hybrid seed network (platform + user + third-party)
-- [ ] Domain auto-provisioning with DNS verification
-- [ ] Full mailbox management (IMAP/POP)
-- [ ] Webhook forwarding for incoming mail
-- [ ] DNS verification (SPF/DKIM/DMARC)
-- [ ] Plain text campaign templates with spintax
-- [ ] CSV contact import with deduplication
-- [ ] Smart send distribution across IPs
-- [ ] Per-IP throttling and rate limiting
-- [ ] Domain rotation and failover handling
-- [ ] Scheduling and sending windows
-- [ ] Open/click tracking (pixel + link wrapping)
-- [ ] Comprehensive analytics dashboard
-- [ ] Enterprise SSO (SAML/OIDC)
-- [ ] Granular RBAC permissions
-- [ ] Full audit logging
-- [ ] GDPR and SOC 2 compliance
+- [x] Server dashboard with health monitoring, resource metrics, and queue visibility
+- [ ] SSH/Console access to servers from browser *(SSH2 backend integration exists; no browser terminal UI yet)*
+- [x] API gateway for server control and automation
+- [x] IP reputation tracking with blacklist monitoring
+- [x] IP history tracking for acquired/used IPs
+- [x] Automated warm-up sequences with seed network *(internal warmup tracking per inbox)*
+- [ ] Hybrid seed network (platform + user + third-party) *(not implemented — warmup is internal only)*
+- [x] Domain auto-provisioning with DNS verification
+- [x] Full mailbox management (IMAP/POP)
+- [x] Webhook forwarding for incoming mail
+- [x] DNS verification (SPF/DKIM/DMARC)
+- [x] Plain text campaign templates with spintax
+- [x] CSV contact import with deduplication
+- [x] Smart send distribution across IPs
+- [x] Per-IP throttling and rate limiting
+- [x] Domain rotation and failover handling
+- [x] Scheduling and sending windows
+- [x] Open/click tracking (pixel + link wrapping)
+- [x] Comprehensive analytics dashboard
+- [ ] Enterprise SSO (SAML/OIDC) *(better-auth email/password + OTP implemented; full SAML/OIDC not yet)*
+- [x] Granular RBAC permissions
+- [x] Full audit logging
+- [ ] GDPR and SOC 2 compliance *(logging and RBAC in place; formal compliance features not implemented)*
 
 ---
 
@@ -40,13 +40,16 @@ A multi-tenant SaaS platform for managing SMTP infrastructure on colocated serve
 
 | Module | Spec Section | Owner Files | Status |
 |--------|--------------|-------------|--------|
-| Servers | [1. Server Management](#1-server-management) | `app/dashboard/servers/*`, `components/servers/*` | Not Started |
-| IPs | [2. IP Reputation](#2-ip-reputation-management) | `app/dashboard/ips/*`, `components/ips/*` | Not Started |
-| Domains | [3. Domain & Inbox](#3-domain--inbox-management) | `app/dashboard/domains/*`, `components/domains/*` | Not Started |
-| Sequences | [4. Warm-up Sequencer](#4-warm-up-sequencer) | `app/dashboard/sequences/*`, `components/sequences/*` | Not Started |
-| Campaigns | [5. Campaign Sending](#5-campaign-sending) | `app/dashboard/campaigns/*`, `components/campaigns/*` | Not Started |
-| Analytics | [6. Analytics](#6-tracking--analytics) | `app/dashboard/analytics/*`, `components/analytics/*` | Not Started |
-| Settings | [7. Settings & Admin](#7-settings--admin) | `app/dashboard/settings/*`, `components/settings/*` | Not Started |
+| Servers | [1. Server Management](#1-server-management) | `app/dashboard/servers/*`, `components/servers/*` | ✅ Done *(SSH terminal UI missing)* |
+| IPs | [2. IP Reputation](#2-ip-reputation-management) | `app/dashboard/reputation/*`, `components/reputation/*` | ✅ Done |
+| Domains | [3. Domain & Inbox](#3-domain--inbox-management) | `app/dashboard/domains/*`, `app/dashboard/mailboxes/*` | ✅ Done |
+| Sequences | [4. Warm-up Sequencer](#4-warm-up-sequencer) | `app/dashboard/reputation/warmup/*`, `components/mailboxes/*` | ✅ Done *(external seed network missing)* |
+| Campaigns | [5. Campaign Sending](#5-campaign-sending) | `app/dashboard/campaigns/*`, `components/campaigns/*` | ✅ Done |
+| Analytics | [6. Analytics](#6-tracking--analytics) | `app/dashboard/*` (dashboard), `campaigns/[id]` | ✅ Done |
+| Settings | [7. Settings & Admin](#7-settings--admin) | `app/dashboard/settings/*`, `components/settings/*` | ✅ Done *(SAML/OIDC SSO missing)* |
+| Lists | Contact Lists & Leads | `app/dashboard/lists/*`, `components/lists/*` | ✅ Done |
+| Unibox | Unified Inbox | `app/dashboard/unibox/*`, `components/unibox/*` | ✅ Done *(not in original spec — added feature)* |
+| Logs | System Logging | `app/dashboard/logs/*`, `components/logs/*` | ✅ Done *(not in original spec — added feature)* |
 
 ---
 
@@ -1293,62 +1296,66 @@ Base subscription plus usage overage charges.
 
 ## Implementation Phases
 
-### Phase 1: Foundation
+### Phase 1: Foundation ✅ Complete
 - Project scaffolding (Next.js, Express, Prisma)
 - Database schema and migrations
-- Basic authentication (SSO stub)
-- Multi-tenant data model
+- Basic authentication (better-auth email/password + OTP)
+- Multi-tenant data model (Organization/Member)
 - Basic UI shell with navigation
 
-### Phase 2: Server Management
+### Phase 2: Server Management ✅ Complete
 - Server CRUD operations
 - Health monitoring integration
 - Metrics collection worker
 - Server dashboard UI
-- SSH console (basic)
+- SSH backend integration (ssh2)
+- ⚠️ **Remaining:** In-browser SSH terminal UI
 
-### Phase 3: IP Management
+### Phase 3: IP Management ✅ Complete
 - IP CRUD operations
-- Blacklist API integrations
-- Reputation scoring
+- Blacklist DNS-based checks
+- Reputation scoring service
 - IP history tracking
-- Monitoring worker
+- Reputation monitoring worker
+- Alerting (ReputationAlert model + Pusher notifications)
 
-### Phase 4: Domain & Inbox
-- Domain CRUD operations
-- DNS verification service
-- Inbox provisioning
-- Webhook forwarding setup
-- Domain/inbox UI
+### Phase 4: Domain & Inbox ✅ Complete
+- Domain CRUD + DNS verification (SPF/DKIM/DMARC)
+- Inbox provisioning (provision.service.ts)
+- IMAP configuration and polling worker
+- Webhook forwarding for incoming mail
+- Daily inbox stats and issue tracking
 
-### Phase 5: Warm-up Sequencer
-- Sequence CRUD operations
-- Seed network integration
-- Warm-up execution worker
-- Progress tracking
-- Sequencer UI
+### Phase 5: Warm-up Sequencer ✅ Complete *(partial)*
+- Per-inbox warmup configuration and toggle
+- Warmup stats tracking (WarmupStats model)
+- IMAP worker for seed reply handling
+- Warmup detail page per inbox
+- ⚠️ **Remaining:** External seed network (platform seeds, third-party like WarmupInbox)
 
-### Phase 6: Campaign Sending
-- Template management
-- Spintax processor
-- Contact list import
-- Sending worker with distribution
-- Campaign builder UI
+### Phase 6: Campaign Sending ✅ Complete
+- Full campaign wizard (setup → sequences → leads → review)
+- Template management with spintax editor
+- Contact list import (CSV with column mapping)
+- BullMQ sending worker with throttling and distribution
+- Start/pause/stop/resume campaign controls
+- Sequence variants and A/B testing
 
-### Phase 7: Analytics & Tracking
-- Event tracking (opens/clicks)
-- Analytics aggregation
-- Dashboard metrics
-- Deliverability reporting
-- Analytics UI
+### Phase 7: Analytics & Tracking ✅ Complete
+- Open/click tracking
+- Campaign stats (sent, opened, clicked, bounced, replied, unsubscribed)
+- Per-campaign analytics page with charts
+- Dashboard overview (metrics, activity timeline, infra health)
+- Deliverability tracking by provider
 
-### Phase 8: Enterprise & Polish
-- Full SSO implementation
-- RBAC enforcement
-- Audit logging
-- Compliance features
-- Settings & admin UI
-- Performance optimization
+### Phase 8: Enterprise & Polish 🔲 Remaining
+- ⚠️ **SAML/OIDC SSO** — full enterprise SSO not implemented
+- ⚠️ **SSH Console UI** — browser terminal for in-app server access
+- ⚠️ **Hybrid Seed Network** — external seed pool integration
+- ⚠️ **GDPR compliance features** — data export, right to deletion, consent records
+- ⚠️ **SOC 2 hardening** — formal audit trail exports, access review tooling
+- Settings & admin UI ✅ (done — account, team, billing, API keys, integrations)
+- Performance optimization (ongoing)
 
 ---
 

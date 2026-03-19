@@ -32,26 +32,28 @@ async function getSshTarget(
 /**
  * Provision a Dovecot mailbox on the server for this inbox.
  * Runs `sudo /usr/local/bin/dovecot-add-mailbox <email>` via the provision user.
+ * Returns the generated per-mailbox password for storing in imapCredentials,
+ * or null if provisioning is skipped or fails.
  * No-ops gracefully if:
- * - Server has no sshConfig enabled
  * - SSH_PROVISION_PRIVATE_KEY is not set
+ * - Server not found
  */
 export async function provisionMailbox(
   serverId: string,
   email: string,
-): Promise<void> {
+): Promise<string | null> {
   if (!process.env.SSH_PROVISION_PRIVATE_KEY) {
     logger.debug(
       { serverId, email },
       'SSH_PROVISION_PRIVATE_KEY not set — skipping IMAP mailbox provisioning',
     )
-    return
+    return null
   }
 
   const target = await getSshTarget(serverId)
   if (!target) {
     logger.warn({ serverId }, 'Server not found for mailbox provisioning')
-    return
+    return null
   }
 
   logger.info(
@@ -70,10 +72,15 @@ export async function provisionMailbox(
       'Mailbox provisioning failed',
     )
     // Don't throw — inbox was already created in DB. Log and continue.
-    return
+    return null
   }
 
-  logger.info({ email, stdout: result.stdout }, 'IMAP mailbox provisioned')
+  // Extract the generated password from stdout: "PROVISIONED_PASS:<password>"
+  const passMatch = result.stdout.match(/PROVISIONED_PASS:(\S+)/)
+  const password = passMatch?.[1] ?? null
+
+  logger.info({ email, hasPassword: !!password }, 'IMAP mailbox provisioned')
+  return password
 }
 
 /**

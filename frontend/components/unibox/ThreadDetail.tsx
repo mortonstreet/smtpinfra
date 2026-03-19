@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
+import DOMPurify from 'dompurify';
 import { format } from 'date-fns';
 import Link from 'next/link';
 import {
@@ -25,6 +26,10 @@ import {
   CheckCircle2,
   Send,
   ExternalLink,
+  Flag,
+  Archive,
+  Trash2,
+  ShieldBan,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -44,9 +49,12 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
 import { useUpdateThread, useUpdateEmail } from '@/hooks/api/useUnibox';
+import { useUpdateLead } from '@/hooks/api/useLists';
 import { ReplyComposer } from './ReplyComposer';
-import type { ThreadWithEmails, DBInboundEmail } from '@shared/types/src';
+import { SnoozeModal } from './SnoozeModal';
+import type { ThreadWithEmails, DBInboundEmail, LeadStatus } from '@shared/types/src';
 
 interface ThreadDetailProps {
   thread: ThreadWithEmails;
@@ -55,14 +63,17 @@ interface ThreadDetailProps {
   onBack: () => void;
 }
 
-type LeadStatus = 'new' | 'contacted' | 'interested' | 'completed' | 'not_interested';
+type LeadStatusDisplay = LeadStatus;
 
-const STATUS_OPTIONS: { value: LeadStatus; label: string; color: string }[] = [
+const STATUS_OPTIONS: { value: LeadStatusDisplay; label: string; color: string }[] = [
   { value: 'new', label: 'New', color: 'bg-gray-500' },
   { value: 'contacted', label: 'Contacted', color: 'bg-blue-500' },
-  { value: 'interested', label: 'Interested', color: 'bg-yellow-500' },
-  { value: 'completed', label: 'Completed', color: 'bg-green-500' },
-  { value: 'not_interested', label: 'Not Interested', color: 'bg-red-500' },
+  { value: 'opened', label: 'Opened', color: 'bg-yellow-500' },
+  { value: 'clicked', label: 'Clicked', color: 'bg-orange-500' },
+  { value: 'replied', label: 'Replied', color: 'bg-green-500' },
+  { value: 'bounced', label: 'Bounced', color: 'bg-red-500' },
+  { value: 'unsubscribed', label: 'Unsubscribed', color: 'bg-purple-500' },
+  { value: 'blocked', label: 'Blocked', color: 'bg-black' },
 ];
 
 export function ThreadDetail({
@@ -73,15 +84,64 @@ export function ThreadDetail({
 }: ThreadDetailProps) {
   const [showReplyComposer, setShowReplyComposer] = useState(false);
   const [activityFilter, setActivityFilter] = useState('all');
-  const [leadStatus, setLeadStatus] = useState<LeadStatus>('completed');
+  const [showSnoozeModal, setShowSnoozeModal] = useState(false);
+  const [leadStatus, setLeadStatus] = useState<LeadStatusDisplay>('new');
   const updateThread = useUpdateThread(organizationId);
   const updateEmail = useUpdateEmail(organizationId);
+  const updateLead = useUpdateLead(thread.leadId ?? '');
+
+  // Sync lead status badge when thread changes
+  useEffect(() => {
+    setLeadStatus('new');
+  }, [thread.id]);
 
   const handleToggleStar = () => {
     updateThread.mutate({
       threadId: thread.id,
       isStarred: !thread.isStarred,
     });
+  };
+
+  const handleToggleImportant = () => {
+    updateThread.mutate(
+      { threadId: thread.id, isImportant: !(thread as ThreadWithEmails & { isImportant?: boolean }).isImportant },
+      { onSuccess: () => toast.success('Thread updated') },
+    );
+  };
+
+  const handleArchive = () => {
+    updateThread.mutate(
+      { threadId: thread.id, isArchived: true },
+      { onSuccess: () => { toast.success('Archived'); } },
+    );
+  };
+
+  const handleDelete = () => {
+    updateThread.mutate(
+      { threadId: thread.id, isArchived: true },
+      { onSuccess: () => { toast.success('Conversation removed'); } },
+    );
+  };
+
+  const handleSnooze = (until: Date) => {
+    updateThread.mutate(
+      {
+        threadId: thread.id,
+        isSnoozed: true,
+        snoozeUntil: until.toISOString(),
+      },
+      { onSuccess: () => { setShowSnoozeModal(false); toast.success(`Snoozed until ${format(until, 'MMM d, h:mm a')}`); } },
+    );
+  };
+
+  const handleLeadStatusChange = (status: LeadStatusDisplay) => {
+    setLeadStatus(status);
+    if (thread.leadId) {
+      updateLead.mutate(
+        { status },
+        { onError: () => toast.error('Failed to update lead status') },
+      );
+    }
   };
 
   const handleCopyEmail = () => {
@@ -112,7 +172,7 @@ export function ThreadDetail({
 
   // Get campaign name from thread
   const campaignName = (thread as ThreadWithEmails & { campaignName?: string }).campaignName || 'Campaign';
-  const statusConfig = STATUS_OPTIONS.find(s => s.value === leadStatus) || STATUS_OPTIONS[3];
+  const statusConfig = STATUS_OPTIONS.find(s => s.value === leadStatus) || STATUS_OPTIONS[0];
 
   return (
     <div className="flex h-full w-full min-w-0 flex-col bg-white overflow-hidden">
@@ -167,15 +227,30 @@ export function ThreadDetail({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
-              <DropdownMenuItem>Mark as spam</DropdownMenuItem>
-              <DropdownMenuItem>Block sender</DropdownMenuItem>
+              <DropdownMenuItem onClick={handleToggleImportant}>
+                <Flag className="mr-2 h-4 w-4" />
+                {(thread as ThreadWithEmails & { isImportant?: boolean }).isImportant ? 'Unmark important' : 'Mark as important'}
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleArchive}>
+                <Archive className="mr-2 h-4 w-4" />
+                Archive
+              </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-red-600">Delete conversation</DropdownMenuItem>
+              <DropdownMenuItem className="text-red-600" onClick={handleDelete}>
+                <Trash2 className="mr-2 h-4 w-4" />
+                Delete conversation
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-gray-500"
+            onClick={() => setShowSnoozeModal(true)}
+            title="Snooze"
+          >
             <Clock className="h-4 w-4" />
           </Button>
           <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500">
@@ -220,7 +295,7 @@ export function ThreadDetail({
               <SelectItem value="replies">Replies only</SelectItem>
             </SelectContent>
           </Select>
-          <Select value={leadStatus} onValueChange={(v) => setLeadStatus(v as LeadStatus)}>
+          <Select value={leadStatus} onValueChange={(v) => handleLeadStatusChange(v as LeadStatus)}>
             <SelectTrigger className="h-8 w-36 text-xs">
               <SelectValue placeholder="Mark lead as" />
             </SelectTrigger>
@@ -324,6 +399,12 @@ export function ThreadDetail({
           </Button>
         </div>
       )}
+
+      <SnoozeModal
+        isOpen={showSnoozeModal}
+        onClose={() => setShowSnoozeModal(false)}
+        onSnooze={handleSnooze}
+      />
     </div>
   );
 }
@@ -418,7 +499,10 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
             <div
               className="prose prose-sm max-w-none text-gray-700 break-words overflow-hidden"
               dangerouslySetInnerHTML={{
-                __html: email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
+                __html: DOMPurify.sanitize(
+                  email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
+                  { ALLOWED_TAGS: ['p','br','b','strong','i','em','u','ul','ol','li','a','blockquote','pre','code','span','div','h1','h2','h3','h4','h5','h6'], ALLOWED_ATTR: ['href','target','class'] }
+                ),
               }}
             />
           </div>
@@ -446,18 +530,6 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </div>
-      </div>
-
-      {/* Additional Activity Indicators */}
-      <div className="ml-10 mt-3 flex items-center gap-2 text-sm text-gray-500">
-        <Eye className="h-4 w-4" />
-        <span>
-          Lead opened the{' '}
-          <Link href="#" className="text-violet-600 hover:underline">
-            {campaignName}
-          </Link>{' '}
-          (Email Sequence: {sequenceStep}) on {formattedDate}
-        </span>
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import {
   CheckIpBlacklistEvent,
   CheckDomainDnsEvent,
   SyncWarmupStatsEvent,
+  SyncAllWarmupStatsEvent,
 } from '@/types/queues'
 import { config } from '@/config'
 
@@ -94,6 +95,25 @@ export const addWarmupStatsSync = async (
     },
     removeOnComplete: 100,
     removeOnFail: 50,
+  })
+}
+
+/**
+ * Schedule recurring warmup stats sync for all Smartlead-enabled inboxes.
+ * Runs every 15 minutes.
+ */
+export const scheduleRecurringWarmupStatsSync = async () => {
+  const event: SyncAllWarmupStatsEvent = {
+    type: ReputationEventType.SYNC_ALL_WARMUP_STATS,
+  }
+
+  await reputationQueue.add(event.type, event, {
+    repeat: {
+      pattern: '*/15 * * * *', // Every 15 minutes
+    },
+    jobId: 'recurring-warmup-stats-sync',
+    removeOnComplete: 10,
+    removeOnFail: 5,
   })
 }
 

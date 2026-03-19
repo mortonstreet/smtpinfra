@@ -75,7 +75,7 @@ export function useCreateCampaign() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
+      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
     },
   });
 }
@@ -106,7 +106,7 @@ export function useDeleteCampaign() {
       await del(ENDPOINTS.CAMPAIGNS.DELETE(campaignId));
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
+      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
     },
   });
 }
@@ -123,7 +123,7 @@ export function useDuplicateCampaign() {
       return result;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.campaigns() });
+      queryClient.invalidateQueries({ queryKey: ['campaigns'] });
     },
   });
 }

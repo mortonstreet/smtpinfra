@@ -6,6 +6,7 @@ export {
   addWarmupStatsSync,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
+  scheduleRecurringWarmupStatsSync,
   removeScheduledReputationJobs,
 } from './reputation.queue'
 

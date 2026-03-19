@@ -11,6 +11,43 @@ import * as reputationRepository from '@/repositories/reputation.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as settingsService from '@/services/settings.service'
+import { sql } from 'kysely'
+
+/**
+ * Sync warmup stats for every Smartlead-enabled inbox across all orgs.
+ * Queued by the recurring scheduler every 15 minutes.
+ */
+async function processAllWarmupStatsSync() {
+  logger.info('Syncing warmup stats for all Smartlead inboxes')
+
+  // Find all inboxes where warmupConfig.provider = 'smartlead' and enabled = true
+  // warmupConfig is a JSON column — use a raw cast for portability
+  const inboxes = await db
+    .selectFrom('inbox')
+    .select(['id', 'organizationId', 'warmupConfig'])
+    .where(
+      sql<string>`cast("warmupConfig" as text)`,
+      'like',
+      '%"provider":"smartlead"%',
+    )
+    .execute()
+
+  logger.info({ count: inboxes.length }, 'Found Smartlead inboxes to sync')
+
+  for (const inbox of inboxes) {
+    const cfg = inbox.warmupConfig as Record<string, unknown> | null
+    if (!cfg?.enabled || cfg?.provider !== 'smartlead') continue
+
+    try {
+      await processWarmupStatsSync(inbox.organizationId, inbox.id, 'smartlead')
+    } catch (err) {
+      logger.error(
+        { err, inboxId: inbox.id },
+        'Failed to sync warmup stats for inbox',
+      )
+    }
+  }
+}
 
 /**
  * Sync warmup stats from Smartlead into our warmup_stats table.
@@ -308,6 +345,10 @@ export class ReputationWorker {
                   job.data.inboxId,
                   job.data.provider,
                 )
+                break
+
+              case ReputationEventType.SYNC_ALL_WARMUP_STATS:
+                await processAllWarmupStatsSync()
                 break
 
               case ReputationEventType.CALCULATE_REPUTATION_SCORES:

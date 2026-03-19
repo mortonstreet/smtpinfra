@@ -65,9 +65,10 @@ export function WarmupConfigModal({
       await onSave({
         enabled,
         provider,
-        ...(provider === 'seed_pool'
-          ? { dailyTarget, totalWarmupPerDay, dailyRampUp, replyRatePercent }
-          : {}),
+        totalWarmupPerDay,
+        dailyRampUp,
+        replyRatePercent,
+        ...(provider === 'seed_pool' ? { dailyTarget } : {}),
       });
       onClose();
     } finally {
@@ -245,26 +246,76 @@ export function WarmupConfigModal({
           )}
 
           {provider === 'smartlead' && (
-            <div className="rounded-lg border border-purple-200 bg-purple-50 p-4 space-y-3">
-              <div className="flex items-start gap-3">
-                <Sparkles className="h-5 w-5 text-purple-600 mt-0.5 shrink-0" />
-                <div>
-                  <p className="text-sm font-medium text-purple-900">Managed by Smartlead.ai</p>
-                  <p className="text-sm text-purple-700 mt-1">
-                    When enabled, this inbox will be registered in your Smartlead account and warmup
-                    will be handled automatically. Stats are synced back here every 5 minutes.
-                  </p>
+            <div className="space-y-4">
+              <div className="rounded-lg border border-purple-200 bg-purple-50 p-4 space-y-3">
+                <div className="flex items-start gap-3">
+                  <Sparkles className="h-5 w-5 text-purple-600 mt-0.5 shrink-0" />
+                  <div>
+                    <p className="text-sm font-medium text-purple-900">Managed by Smartlead.ai</p>
+                    <p className="text-sm text-purple-700 mt-1">
+                      When enabled, this inbox will be registered in your Smartlead account and warmup
+                      will be handled automatically. Stats are synced back here every 15 minutes.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-xs text-purple-600">
+                  <span>Requires a Smartlead API key in</span>
+                  <Link
+                    href="/dashboard/settings"
+                    className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-purple-800"
+                    onClick={onClose}
+                  >
+                    Settings <ExternalLink className="h-3 w-3" />
+                  </Link>
                 </div>
               </div>
-              <div className="flex items-center gap-2 text-xs text-purple-600">
-                <span>Requires a Smartlead API key in</span>
-                <Link
-                  href="/dashboard/settings"
-                  className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:text-purple-800"
-                  onClick={onClose}
-                >
-                  Settings <ExternalLink className="h-3 w-3" />
-                </Link>
+
+              {/* Smartlead warmup params — sent to Smartlead when registering the account */}
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                    <Flame className="h-3.5 w-3.5" />
+                    Emails/day
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={totalWarmupPerDay}
+                    onChange={(e) => setTotalWarmupPerDay(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    Daily ramp-up
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={dailyRampUp}
+                    onChange={(e) => setDailyRampUp(Math.max(1, parseInt(e.target.value) || 1))}
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  />
+                </div>
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                    <Percent className="h-3.5 w-3.5" />
+                    Reply rate %
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={replyRatePercent}
+                    onChange={(e) =>
+                      setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))
+                    }
+                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                  />
+                </div>
               </div>
             </div>
           )}

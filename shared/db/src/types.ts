@@ -264,6 +264,10 @@ export interface CampaignSettings {
   stopOnReply: boolean;
   stopOnClick: boolean;
   useSmartDistribution: boolean;
+  /** 'native' = send via SMTP INFRA workers; 'smartlead' = push to Smartlead API */
+  sendingProvider?: 'native' | 'smartlead';
+  /** Smartlead campaign ID — set after successfully pushing to Smartlead */
+  smartleadCampaignId?: number;
 }
 
 // Campaign stats type

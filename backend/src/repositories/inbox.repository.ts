@@ -310,6 +310,32 @@ export const getMailboxesWithStats = async (organizationId: string) => {
     .orderBy('inbox.createdAt', 'desc')
     .execute()
 
+  // Fetch latest warmup_stats inboxRate per inbox in one query
+  const inboxIds = inboxes.map((i) => i.id)
+  const latestWarmupStats =
+    inboxIds.length > 0
+      ? await db
+          .selectFrom('warmup_stats as ws')
+          .innerJoin(
+            db
+              .selectFrom('warmup_stats')
+              .select((eb) => ['inboxId', eb.fn.max('date').as('maxDate')])
+              .where('inboxId', 'in', inboxIds)
+              .groupBy('inboxId')
+              .as('latest'),
+            (join) =>
+              join
+                .onRef('ws.inboxId', '=', 'latest.inboxId')
+                .onRef('ws.date', '=', 'latest.maxDate'),
+          )
+          .select(['ws.inboxId', 'ws.inboxRate'])
+          .execute()
+      : []
+
+  const warmupRateByInboxId = new Map(
+    latestWarmupStats.map((s) => [s.inboxId, s.inboxRate]),
+  )
+
   return inboxes.map((inbox) => {
     const warmupConfig = inbox.warmupConfig as {
       enabled?: boolean
@@ -319,16 +345,10 @@ export const getMailboxesWithStats = async (organizationId: string) => {
     } | null
     const sendingLimits = inbox.sendingLimits as { dailyLimit?: number } | null
 
-    // Calculate warmup reputation based on warmup days elapsed
-    let warmupReputation = 0
-    if (warmupConfig?.enabled && warmupConfig.startDate) {
-      const daysElapsed = Math.floor(
-        (Date.now() - new Date(warmupConfig.startDate).getTime()) /
-          (1000 * 60 * 60 * 24),
-      )
-      // Assume full reputation after 30 days
-      warmupReputation = Math.min(Math.round((daysElapsed / 30) * 100), 100)
-    }
+    // Use real warmup stats inboxRate when available; null means no data yet
+    const rawRate = warmupRateByInboxId.get(inbox.id)
+    const warmupReputation =
+      warmupConfig?.enabled && rawRate != null ? Number(rawRate) : null
 
     return {
       id: inbox.id,
@@ -367,24 +387,15 @@ export const getMailboxesOverviewStats = async (organizationId: string) => {
   const inboxes = await findAll(organizationId)
 
   let warmupEnabled = 0
-  let totalWarmupDays = 0
-  let warmupCount = 0
+  const warmupInboxIds: string[] = []
 
   inboxes.forEach((inbox) => {
     const config = inbox.warmupConfig as {
       enabled?: boolean
-      startDate?: string
     } | null
     if (config?.enabled) {
       warmupEnabled++
-      if (config.startDate) {
-        const daysElapsed = Math.floor(
-          (Date.now() - new Date(config.startDate).getTime()) /
-            (1000 * 60 * 60 * 24),
-        )
-        totalWarmupDays += Math.min(daysElapsed, 30)
-        warmupCount++
-      }
+      warmupInboxIds.push(inbox.id)
     }
   })
 
@@ -405,9 +416,31 @@ export const getMailboxesOverviewStats = async (organizationId: string) => {
     .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
     .executeTakeFirst()
 
-  // Calculate average warmup reputation
-  const avgWarmupReputation =
-    warmupCount > 0 ? (totalWarmupDays / warmupCount / 30) * 100 : 0
+  // Average warmup reputation from real warmup_stats inboxRate (only warm-up enabled inboxes with data)
+  let avgWarmupReputation: number | null = null
+  if (warmupInboxIds.length > 0) {
+    const latestRates = await db
+      .selectFrom('warmup_stats as ws')
+      .innerJoin(
+        db
+          .selectFrom('warmup_stats')
+          .select((eb) => ['inboxId', eb.fn.max('date').as('maxDate')])
+          .where('inboxId', 'in', warmupInboxIds)
+          .groupBy('inboxId')
+          .as('latest'),
+        (join) =>
+          join
+            .onRef('ws.inboxId', '=', 'latest.inboxId')
+            .onRef('ws.date', '=', 'latest.maxDate'),
+      )
+      .select(['ws.inboxRate'])
+      .execute()
+
+    if (latestRates.length > 0) {
+      const sum = latestRates.reduce((acc, r) => acc + Number(r.inboxRate), 0)
+      avgWarmupReputation = Math.round(sum / latestRates.length)
+    }
+  }
 
   return {
     totalMailboxes: inboxes.length,
@@ -415,6 +448,6 @@ export const getMailboxesOverviewStats = async (organizationId: string) => {
     warmupEnabled,
     withIssues: Number(issueCount?.count ?? 0),
     totalSentToday: Number(todayStats?.totalSent ?? 0),
-    avgWarmupReputation: Math.round(avgWarmupReputation),
+    avgWarmupReputation,
   }
 }

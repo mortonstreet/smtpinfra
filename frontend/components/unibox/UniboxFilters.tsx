@@ -10,6 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
+import { useMailboxes } from '@/hooks/api/useMailboxes';
 
 interface UniboxFiltersProps {
   searchQuery: string;
@@ -25,8 +26,7 @@ export function UniboxFilters({
   inboxFilter,
   onInboxFilterChange,
 }: UniboxFiltersProps) {
-  // TODO: Fetch inboxes from API
-  const inboxes: { id: string; email: string }[] = [];
+  const { data: mailboxes = [] } = useMailboxes();
 
   return (
     <div className="flex flex-col gap-3 sm:flex-row">
@@ -52,7 +52,7 @@ export function UniboxFilters({
       </div>
 
       {/* Inbox Filter */}
-      {inboxes.length > 0 && (
+      {mailboxes.length > 0 && (
         <Select
           value={inboxFilter || 'all'}
           onValueChange={(value) =>
@@ -64,7 +64,7 @@ export function UniboxFilters({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All inboxes</SelectItem>
-            {inboxes.map((inbox) => (
+            {mailboxes.map((inbox) => (
               <SelectItem key={inbox.id} value={inbox.id}>
                 {inbox.email}
               </SelectItem>

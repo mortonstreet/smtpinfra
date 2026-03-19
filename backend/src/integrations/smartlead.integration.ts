@@ -235,7 +235,10 @@ export async function upsertEmailAccount(
 
   if (existing) {
     accountId = existing.id
-    logger.info({ email: opts.email, accountId }, 'Smartlead: found existing email account, updating credentials')
+    logger.info(
+      { email: opts.email, accountId },
+      'Smartlead: found existing email account, updating credentials',
+    )
     // Update credentials on the existing account. Smartlead rejects all fields in its
     // update endpoint, so we send only the connection/credential fields it accepts.
     try {
@@ -251,7 +254,10 @@ export async function upsertEmailAccount(
           imap_port: imapPort,
         }),
       })
-      logger.info({ email: opts.email, accountId }, 'Smartlead: credentials updated on existing account')
+      logger.info(
+        { email: opts.email, accountId },
+        'Smartlead: credentials updated on existing account',
+      )
     } catch (updateErr) {
       logger.warn(
         { email: opts.email, accountId, err: updateErr },
@@ -260,18 +266,26 @@ export async function upsertEmailAccount(
     }
   } else {
     // Create new account: POST /email-accounts/save
-    const result = await apiRequest<{ ok?: boolean; emailAccountId?: number; email_account_id?: number; id?: number }>(
-      apiKey,
-      '/email-accounts/save',
-      { method: 'POST', body: JSON.stringify(createPayload) },
-    )
-    accountId = result?.emailAccountId ?? result?.email_account_id ?? result?.id ?? 0
+    const result = await apiRequest<{
+      ok?: boolean
+      emailAccountId?: number
+      email_account_id?: number
+      id?: number
+    }>(apiKey, '/email-accounts/save', {
+      method: 'POST',
+      body: JSON.stringify(createPayload),
+    })
+    accountId =
+      result?.emailAccountId ?? result?.email_account_id ?? result?.id ?? 0
     if (!accountId) {
       throw new Error(
         `Smartlead did not return an account ID after create. Response: ${JSON.stringify(result)}`,
       )
     }
-    logger.info({ email: opts.email, accountId }, 'Smartlead: created new email account')
+    logger.info(
+      { email: opts.email, accountId },
+      'Smartlead: created new email account',
+    )
   }
 
   // Explicitly configure warmup settings via the dedicated warmup endpoint.
@@ -281,7 +295,10 @@ export async function upsertEmailAccount(
     body: JSON.stringify(warmupFields),
   })
 
-  logger.info({ email: opts.email, accountId }, 'Smartlead: email account upserted with warmup')
+  logger.info(
+    { email: opts.email, accountId },
+    'Smartlead: email account upserted with warmup',
+  )
   return accountId
 }
 
@@ -296,7 +313,11 @@ export async function upsertEmailAccount(
 export async function enableWarmup(
   apiKey: string,
   accountId: number,
-  opts?: { totalWarmupPerDay?: number; dailyRampUp?: number; replyRatePercent?: number },
+  opts?: {
+    totalWarmupPerDay?: number
+    dailyRampUp?: number
+    replyRatePercent?: number
+  },
 ): Promise<void> {
   await apiRequest(apiKey, `/email-accounts/${accountId}/warmup`, {
     method: 'POST',
@@ -317,7 +338,11 @@ export async function enableWarmup(
 export async function pauseWarmup(
   apiKey: string,
   accountId: number,
-  opts?: { totalWarmupPerDay?: number; dailyRampUp?: number; replyRatePercent?: number },
+  opts?: {
+    totalWarmupPerDay?: number
+    dailyRampUp?: number
+    replyRatePercent?: number
+  },
 ): Promise<void> {
   await apiRequest(apiKey, `/email-accounts/${accountId}/warmup`, {
     method: 'POST',
@@ -420,14 +445,18 @@ export async function createCampaign(
     method: 'POST',
     body: JSON.stringify({
       track_settings: trackSettings,
-      stop_lead_settings: opts.stopOnReply !== false ? 'REPLY_TO_AN_EMAIL' : 'NEVER',
+      stop_lead_settings:
+        opts.stopOnReply !== false ? 'REPLY_TO_AN_EMAIL' : 'NEVER',
       send_as_plain_text: false,
       follow_up_percentage: 100,
       enable_ai_esp_matching: true,
     }),
   })
 
-  logger.info({ campaignId, name: opts.name }, 'Smartlead: campaign created with schedule and settings')
+  logger.info(
+    { campaignId, name: opts.name },
+    'Smartlead: campaign created with schedule and settings',
+  )
   return campaignId
 }
 
@@ -443,7 +472,9 @@ export async function saveCampaignSequences(
 ): Promise<void> {
   const payload = steps.map((step, idx) => ({
     seq_number: idx + 1,
-    seq_delay_details: step.seq_delay_details ?? { delay_in_days: idx === 0 ? 0 : 2 },
+    seq_delay_details: step.seq_delay_details ?? {
+      delay_in_days: idx === 0 ? 0 : 2,
+    },
     variant_distribution_type: 'MANUALLY_EQUAL',
     variants: [
       {
@@ -459,7 +490,10 @@ export async function saveCampaignSequences(
     body: JSON.stringify(payload),
   })
 
-  logger.info({ campaignId, stepCount: steps.length }, 'Smartlead: sequences saved')
+  logger.info(
+    { campaignId, stepCount: steps.length },
+    'Smartlead: sequences saved',
+  )
 }
 
 /**
@@ -477,7 +511,10 @@ export async function assignEmailAccountsToCampaign(
       body: JSON.stringify({ email_account_id }),
     })
   }
-  logger.info({ campaignId, accountCount: accountIds.length }, 'Smartlead: email accounts assigned')
+  logger.info(
+    { campaignId, accountCount: accountIds.length },
+    'Smartlead: email accounts assigned',
+  )
 }
 
 /**

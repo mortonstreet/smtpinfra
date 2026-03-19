@@ -505,9 +505,9 @@ export const createInbox = async (data: CreateInboxRequest) => {
           data.serverId,
         )
         const smtpConfig = server?.smtpConfig
-          ? (typeof server.smtpConfig === 'string'
+          ? ((typeof server.smtpConfig === 'string'
               ? JSON.parse(server.smtpConfig)
-              : server.smtpConfig) as Record<string, unknown>
+              : server.smtpConfig) as Record<string, unknown>)
           : null
 
         const imapHost =
@@ -519,8 +519,8 @@ export const createInbox = async (data: CreateInboxRequest) => {
         // SMTP password — both should work for IMAP auth on the mailserver.
         const imapPassword =
           provisionedPassword ??
-          (data.smtpCredentials as Record<string, unknown> | undefined)
-            ?.password as string | undefined
+          ((data.smtpCredentials as Record<string, unknown> | undefined)
+            ?.password as string | undefined)
 
         if (imapPassword) {
           await inboxRepository.update(data.organizationId, inbox.id, {
@@ -532,7 +532,11 @@ export const createInbox = async (data: CreateInboxRequest) => {
             },
           })
           logger.info(
-            { inboxId: inbox.id, email: data.email, source: provisionedPassword ? 'provisioned' : 'smtp-fallback' },
+            {
+              inboxId: inbox.id,
+              email: data.email,
+              source: provisionedPassword ? 'provisioned' : 'smtp-fallback',
+            },
             'Per-mailbox IMAP credentials stored',
           )
         }

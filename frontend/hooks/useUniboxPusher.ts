@@ -39,7 +39,7 @@ export function useUniboxPusher({
         queryKey: QUERY_KEYS.uniboxThread(organizationId, payload.threadId),
       });
 
-      // Show toast notification
+      // Show toast notification with a "View" action to jump to the thread
       toast.info('New email received', {
         description: `From: ${payload.fromAddress}\n${payload.subject}`,
         action: {
@@ -49,9 +49,6 @@ export function useUniboxPusher({
           },
         },
       });
-
-      // Call custom handler
-      onNewEmail?.(payload);
     },
     [queryClient, organizationId, onNewEmail],
   );

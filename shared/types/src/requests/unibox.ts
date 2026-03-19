@@ -61,6 +61,11 @@ export const UpdateThreadRequestSchema = z.object({
   threadId: z.string(),
   isStarred: z.boolean().optional(),
   isArchived: z.boolean().optional(),
+  isImportant: z.boolean().optional(),
+  isSnoozed: z.boolean().optional(),
+  snoozeUntil: z.string().datetime().optional().nullable(),
+  reminderAt: z.string().datetime().optional().nullable(),
+  reminderNote: z.string().max(500).optional().nullable(),
 });
 
 // Get emails request

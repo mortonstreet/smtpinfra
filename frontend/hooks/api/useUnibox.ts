@@ -70,7 +70,16 @@ export function useUpdateThread(organizationId: string) {
   return useMutation<
     ThreadWithEmails,
     Error,
-    { threadId: string; isStarred?: boolean; isArchived?: boolean }
+    {
+      threadId: string;
+      isStarred?: boolean;
+      isArchived?: boolean;
+      isImportant?: boolean;
+      isSnoozed?: boolean;
+      snoozeUntil?: string | null;
+      reminderAt?: string | null;
+      reminderNote?: string | null;
+    }
   >({
     mutationFn: async ({ threadId, ...data }) => {
       return patch<ThreadWithEmails>(

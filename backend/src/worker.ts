@@ -2,6 +2,7 @@ import {
   reputationQueue,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
+  scheduleRecurringWarmupStatsSync,
   removeScheduledReputationJobs,
   scheduleRecurringImapSync,
   removeScheduledImapSyncJobs,
@@ -30,6 +31,12 @@ export const startWorker = async () => {
     // Schedule recurring score calculation (every hour)
     await scheduleRecurringScoreCalculation()
     logger.info('Scheduled recurring reputation score calculation (every hour)')
+
+    // Schedule recurring Smartlead warmup stats sync (every 15 minutes)
+    await scheduleRecurringWarmupStatsSync()
+    logger.info(
+      'Scheduled recurring Smartlead warmup stats sync (every 15 minutes)',
+    )
   } catch (error) {
     logger.error('Failed to schedule reputation jobs:', error)
   }

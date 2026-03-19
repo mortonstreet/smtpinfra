@@ -38,6 +38,7 @@ export enum ReputationEventType {
   CHECK_IP_BLACKLIST = 'checkIpBlacklist',
   CHECK_DOMAIN_DNS = 'checkDomainDns',
   SYNC_WARMUP_STATS = 'syncWarmupStats',
+  SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
   CALCULATE_REPUTATION_SCORES = 'calculateReputationScores',
 }
 
@@ -65,6 +66,10 @@ export interface SyncWarmupStatsEvent {
   provider: 'instantly' | 'smartlead'
 }
 
+export interface SyncAllWarmupStatsEvent {
+  type: ReputationEventType.SYNC_ALL_WARMUP_STATS
+}
+
 export interface CalculateReputationScoresEvent {
   type: ReputationEventType.CALCULATE_REPUTATION_SCORES
   organizationId?: string
@@ -75,6 +80,7 @@ export type ReputationEvent =
   | CheckIpBlacklistEvent
   | CheckDomainDnsEvent
   | SyncWarmupStatsEvent
+  | SyncAllWarmupStatsEvent
   | CalculateReputationScoresEvent
 
 // IMAP Sync Events

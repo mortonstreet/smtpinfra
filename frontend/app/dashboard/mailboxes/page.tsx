@@ -124,8 +124,9 @@ export default function MailboxesPage() {
     try {
       await toggleWarmup.mutateAsync({ inboxId: id, enabled });
       toast.success(`Warmup ${enabled ? "enabled" : "disabled"}`);
-    } catch {
-      toast.error("Failed to update warmup status");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to update warmup status";
+      toast.error(msg);
     }
   };
 
@@ -224,7 +225,19 @@ export default function MailboxesPage() {
 
   const handleSaveWarmupConfig = async (config: Parameters<typeof configureWarmup.mutateAsync>[0]["data"]) => {
     if (!configMailbox) return;
+    // First save the config JSON (settings, provider, params)
     await configureWarmup.mutateAsync({ inboxId: configMailbox.id, data: config });
+
+    // If the enabled state changed, or provider is smartlead (which needs Smartlead API call),
+    // also call toggleWarmup so the backend talks to Smartlead
+    const wasEnabled = configMailbox.warmupConfig?.enabled ?? false;
+    const isNowEnabled = config.enabled ?? wasEnabled;
+    const provider = config.provider ?? configMailbox.warmupConfig?.provider ?? 'seed_pool';
+
+    if (provider === 'smartlead' || isNowEnabled !== wasEnabled) {
+      await toggleWarmup.mutateAsync({ inboxId: configMailbox.id, enabled: isNowEnabled });
+    }
+
     toast.success("Warmup configuration saved");
   };
 
@@ -244,7 +257,7 @@ export default function MailboxesPage() {
         m.dailySent,
         m.dailyLimit,
         m.warmupEnabled ? "Yes" : "No",
-        `${m.warmupReputation}%`,
+        m.warmupEnabled && m.warmupReputation != null ? `${m.warmupReputation}%` : m.warmupEnabled ? "Not warmed" : "N/A",
         m.hasIssue ? "Yes" : "No",
       ].map(cell => `"${cell}"`).join(","))
     ].join("\n");
@@ -320,7 +333,7 @@ export default function MailboxesPage() {
             />
             <StatsCard
               label="Avg Reputation"
-              value={`${stats.avgWarmupReputation?.toFixed(0) ?? 0}%`}
+              value={stats.avgWarmupReputation != null ? `${stats.avgWarmupReputation}%` : 'N/A'}
             />
             <StatsCard
               label="Issues"

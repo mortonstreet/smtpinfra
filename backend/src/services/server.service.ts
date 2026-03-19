@@ -493,13 +493,57 @@ export const createInbox = async (data: CreateInboxRequest) => {
     metadata: { inboxId: inbox.id },
   })
 
-  // Auto-provision Dovecot mailbox on the server (no-op if SSH not configured)
-  provisionMailbox(data.serverId, data.email).catch((err) => {
-    logger.warn(
-      { error: err, email: data.email },
-      'Background mailbox provisioning failed',
-    )
-  })
+  // Auto-provision Dovecot mailbox on the server (no-op if SSH not configured).
+  // The provision script returns a per-mailbox password for both SMTP relay and
+  // IMAP direct auth — store it in imapCredentials for Smartlead compatibility.
+  provisionMailbox(data.serverId, data.email)
+    .then(async (provisionedPassword) => {
+      if (!data.imapCredentials) {
+        // Resolve the SMTP / IMAP host from the server's config
+        const server = await serverRepository.findById(
+          data.organizationId,
+          data.serverId,
+        )
+        const smtpConfig = server?.smtpConfig
+          ? (typeof server.smtpConfig === 'string'
+              ? JSON.parse(server.smtpConfig)
+              : server.smtpConfig) as Record<string, unknown>
+          : null
+
+        const imapHost =
+          (smtpConfig?.host as string | undefined) ??
+          server?.hostname ??
+          data.email.split('@')[1]
+
+        // Use the provisioned password if available, otherwise fall back to the
+        // SMTP password — both should work for IMAP auth on the mailserver.
+        const imapPassword =
+          provisionedPassword ??
+          (data.smtpCredentials as Record<string, unknown> | undefined)
+            ?.password as string | undefined
+
+        if (imapPassword) {
+          await inboxRepository.update(data.organizationId, inbox.id, {
+            imapCredentials: {
+              host: imapHost,
+              port: 993,
+              username: data.email,
+              password: imapPassword,
+            },
+          })
+          logger.info(
+            { inboxId: inbox.id, email: data.email, source: provisionedPassword ? 'provisioned' : 'smtp-fallback' },
+            'Per-mailbox IMAP credentials stored',
+          )
+        }
+      }
+    })
+    .catch((err) => {
+      logger.warn(
+        { error: err, email: data.email },
+        'Background mailbox provisioning failed',
+      )
+    })
 
   return inbox
 }
@@ -680,8 +724,12 @@ export const toggleWarmup = async (
         },
       )
     } else if (smartleadAccountId) {
-      // Pause warmup in Smartlead
-      await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId)
+      // Pause warmup in Smartlead — all 4 fields are required by the API
+      await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId, {
+        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
+        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
+        replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
+      })
     }
   }
 

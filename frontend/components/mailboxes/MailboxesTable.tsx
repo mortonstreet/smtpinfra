@@ -20,7 +20,7 @@ export interface MailboxRowData {
   dailySent: number;
   dailyLimit: number;
   warmupEnabled: boolean;
-  warmupReputation: number;
+  warmupReputation: number | null;
   hasIssue: boolean;
   issueSeverity?: 'info' | 'warning' | 'error' | 'critical';
   issueMessage?: string;
@@ -171,8 +171,10 @@ function MailboxRow({
 
       {/* Warmup Reputation */}
       <td className="py-3 px-4">
-        {mailbox.warmupEnabled ? (
+        {mailbox.warmupEnabled && mailbox.warmupReputation != null ? (
           <WarmupReputationBadge percentage={mailbox.warmupReputation} showLabel={false} />
+        ) : mailbox.warmupEnabled ? (
+          <span className="text-xs text-gray-400">Not warmed</span>
         ) : (
           <span className="text-xs text-gray-400">N/A</span>
         )}

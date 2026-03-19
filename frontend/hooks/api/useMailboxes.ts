@@ -38,7 +38,7 @@ export interface MailboxWithStats {
   dailySent: number;
   dailyLimit: number;
   warmupEnabled: boolean;
-  warmupReputation: number;
+  warmupReputation: number | null;
   hasIssue: boolean;
   issueSeverity?: InboxIssueSeverity;
   issueMessage?: string;
@@ -128,7 +128,7 @@ export function useMailboxesStats() {
         warmupEnabled: number;
         withIssues: number;
         totalSentToday: number;
-        avgWarmupReputation: number;
+        avgWarmupReputation: number | null;
       }>(ENDPOINTS.MAILBOXES.STATS(orgId!));
       return result;
     },

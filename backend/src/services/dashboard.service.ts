@@ -19,6 +19,7 @@ import {
   DashboardCampaignsResponse,
   DashboardInfrastructureResponse,
 } from '@shared/types/src'
+import logger from '@/lib/logger'
 
 interface DateRange {
   start: Date
@@ -245,11 +246,50 @@ export const getCampaigns = async (
 export const getInfrastructure = async (
   organizationId: string,
 ): Promise<DashboardInfrastructureResponse> => {
-  const [servers, ips, inboxes] = await Promise.all([
+  const [serversResult, ipsResult, inboxesResult] = await Promise.allSettled([
     getServerHealth(organizationId),
     getIpHealth(organizationId),
     getInboxHealth(organizationId),
   ])
+
+  const servers =
+    serversResult.status === 'fulfilled'
+      ? serversResult.value
+      : (logger.error(
+          {
+            error: serversResult.reason,
+            organizationId,
+            section: 'servers',
+          },
+          'Failed to load dashboard infrastructure servers',
+        ),
+        [])
+
+  const ips =
+    ipsResult.status === 'fulfilled'
+      ? ipsResult.value
+      : (logger.error(
+          {
+            error: ipsResult.reason,
+            organizationId,
+            section: 'ips',
+          },
+          'Failed to load dashboard infrastructure IPs',
+        ),
+        [])
+
+  const inboxes =
+    inboxesResult.status === 'fulfilled'
+      ? inboxesResult.value
+      : (logger.error(
+          {
+            error: inboxesResult.reason,
+            organizationId,
+            section: 'inboxes',
+          },
+          'Failed to load dashboard infrastructure inboxes',
+        ),
+        [])
 
   const infrastructure: InfrastructureHealth = {
     servers,

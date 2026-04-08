@@ -204,11 +204,15 @@ export const getIpHealth = async (organizationId: string) => {
     .leftJoin('ip_reputation', (join) =>
       join
         .onRef('ip_reputation.ipAddressId', '=', 'ip_address.id')
-        .on('ip_reputation.checkedAt', '=', (eb) =>
-          eb
-            .selectFrom('ip_reputation as ir2')
-            .whereRef('ir2.ipAddressId', '=', 'ip_address.id')
-            .select(sql<Date>`max(ir2."checkedAt")`.as('maxCheckedAt')),
+        .on(
+          'ip_reputation.id',
+          '=',
+          sql`(
+            SELECT ir.id FROM ip_reputation ir
+            WHERE ir."ipAddressId" = ip_address.id
+            ORDER BY ir."checkedAt" DESC
+            LIMIT 1
+          )`,
         ),
     )
     .select([
@@ -216,24 +220,42 @@ export const getIpHealth = async (organizationId: string) => {
       'ip_address.address',
       'ip_address.status',
       'ip_address.reputationScore',
+      'ip_reputation.score as latestScore',
       'ip_reputation.blacklistStatus',
     ])
     .execute()
 
   return ips.map((ip) => {
-    const blacklistStatus = ip.blacklistStatus as unknown[]
-    const blacklistCount = Array.isArray(blacklistStatus)
-      ? blacklistStatus.filter((b: any) => b.listed).length
-      : 0
+    const blacklistStatus = parseBlacklistStatus(ip.blacklistStatus)
+    const blacklistCount = blacklistStatus.filter(
+      (status): status is { listed?: boolean } =>
+        typeof status === 'object' && status !== null,
+    ).filter((status) => status.listed === true).length
+    const reputationScore = ip.latestScore ?? ip.reputationScore ?? 100
 
     return {
       id: ip.id,
       address: ip.address,
-      status: mapIpStatus(ip.reputationScore, blacklistCount),
-      reputationScore: ip.reputationScore ?? 100,
+      status: mapIpStatus(reputationScore, blacklistCount),
+      reputationScore,
       blacklistCount,
     }
   })
+}
+
+const parseBlacklistStatus = (value: unknown): unknown[] => {
+  if (Array.isArray(value)) return value
+
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return Array.isArray(parsed) ? parsed : []
+    } catch {
+      return []
+    }
+  }
+
+  return []
 }
 
 const mapIpStatus = (

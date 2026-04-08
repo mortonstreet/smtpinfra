@@ -28,6 +28,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   const cssVariables = generateCSSVariables(themeConfig);
+  const googleAnalyticsId = process.env.NEXT_PUBLIC_GOOGLE_ANALYTICS_ID;
+  const enableVercelAnalytics =
+    process.env.NEXT_PUBLIC_ENABLE_VERCEL_ANALYTICS === "true";
+  const enableSpeedInsights =
+    process.env.NEXT_PUBLIC_ENABLE_VERCEL_SPEED_INSIGHTS === "true";
 
   return (
     <html lang="en" style={cssVariables}>
@@ -35,9 +40,9 @@ export default function RootLayout({
         className={`${geistSans.variable} ${geistMono.variable} antialiased`}
       >
         <Providers>{children}</Providers>
-        <Analytics />
-        <SpeedInsights />
-        <GoogleAnalytics gaId={process.env.NEXT_PUBLIC_GOOGLE_ANALYTICS_ID as string} />
+        {enableVercelAnalytics ? <Analytics /> : null}
+        {enableSpeedInsights ? <SpeedInsights /> : null}
+        {googleAnalyticsId ? <GoogleAnalytics gaId={googleAnalyticsId} /> : null}
         <Toaster
           theme="light"        
           position="bottom-right"

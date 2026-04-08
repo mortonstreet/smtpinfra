@@ -167,7 +167,7 @@ export const getCampaignStats = async (
 export const getServerHealth = async (organizationId: string) => {
   const servers = await db
     .selectFrom('server')
-    .where('organizationId', '=', organizationId)
+    .where('server.organizationId', '=', organizationId)
     .leftJoin('domain', 'domain.serverId', 'server.id')
     .leftJoin('inbox', 'inbox.serverId', 'server.id')
     .select([

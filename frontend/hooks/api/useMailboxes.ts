@@ -26,6 +26,7 @@ export interface MailboxWithStats {
   organizationId: string;
   serverId: string;
   domainId: string;
+  clientId?: string | null;
   email: string;
   displayName: string;
   status: string;
@@ -35,6 +36,7 @@ export interface MailboxWithStats {
   // Computed / joined fields
   serverName?: string;
   domainName?: string;
+  clientName?: string;
   dailySent: number;
   dailyLimit: number;
   warmupEnabled: boolean;
@@ -86,6 +88,13 @@ interface BulkOperation {
   inboxIds: string[];
 }
 
+interface BulkSmartleadRegistrationData {
+  inboxIds: string[];
+  totalWarmupPerDay?: number;
+  dailyRampUp?: number;
+  replyRatePercent?: number;
+}
+
 interface TestConnectionResult {
   smtp: {
     success: boolean;
@@ -100,14 +109,14 @@ interface TestConnectionResult {
 }
 
 // Mailboxes list with enhanced stats
-export function useMailboxes() {
+export function useMailboxes(clientId?: string) {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
 
   return useQuery({
-    queryKey: QUERY_KEYS.mailboxes(orgId),
+    queryKey: QUERY_KEYS.mailboxes(orgId, clientId),
     queryFn: async () => {
-      const result = await get<{ mailboxes: MailboxWithStats[] }>(ENDPOINTS.MAILBOXES.LIST(orgId!));
+      const result = await get<{ mailboxes: MailboxWithStats[] }>(ENDPOINTS.MAILBOXES.LIST(orgId!, clientId));
       return result.mailboxes ?? [];
     },
     enabled: !!orgId,
@@ -115,12 +124,12 @@ export function useMailboxes() {
 }
 
 // Get mailboxes overview stats
-export function useMailboxesStats() {
+export function useMailboxesStats(clientId?: string) {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
 
   return useQuery({
-    queryKey: QUERY_KEYS.mailboxesStats(orgId),
+    queryKey: QUERY_KEYS.mailboxesStats(orgId, clientId),
     queryFn: async () => {
       const result = await get<{
         totalMailboxes: number;
@@ -129,7 +138,7 @@ export function useMailboxesStats() {
         withIssues: number;
         totalSentToday: number;
         avgWarmupReputation: number | null;
-      }>(ENDPOINTS.MAILBOXES.STATS(orgId!));
+      }>(ENDPOINTS.MAILBOXES.STATS(orgId!, clientId));
       return result;
     },
     enabled: !!orgId,
@@ -246,6 +255,34 @@ export function useBulkMailboxOperation() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+    },
+  });
+}
+
+export function useBulkRegisterSmartlead() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (data: BulkSmartleadRegistrationData) => {
+      return await post<{
+        success: boolean;
+        affected: number;
+        failed: number;
+        results: Array<{
+          inboxId: string;
+          email?: string;
+          status: 'registered' | 'failed';
+          detail: string;
+          smartleadAccountId?: number;
+        }>;
+      }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId!), data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
     },
   });
 }

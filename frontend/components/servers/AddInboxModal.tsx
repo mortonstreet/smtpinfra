@@ -3,18 +3,27 @@
 import { useState } from "react";
 import { X, Mail, Eye, EyeOff } from "lucide-react";
 import { useCreateInbox, useServers, useDomains, type Domain } from "@/hooks/api/useServers";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 
 interface AddInboxModalProps {
   isOpen: boolean;
   onClose: () => void;
   serverId?: string;
+  clientId?: string;
   domains?: Domain[];
 }
 
-export default function AddInboxModal({ isOpen, onClose, serverId: initialServerId, domains: initialDomains }: AddInboxModalProps) {
+export default function AddInboxModal({
+  isOpen,
+  onClose,
+  serverId: initialServerId,
+  clientId: initialClientId,
+  domains: initialDomains,
+}: AddInboxModalProps) {
   const [showPassword, setShowPassword] = useState(false);
   const [selectedServerId, setSelectedServerId] = useState(initialServerId || "");
+  const [selectedClientId, setSelectedClientId] = useState(initialClientId || "");
   const [formData, setFormData] = useState({
     domainId: "",
     localPart: "",
@@ -27,6 +36,7 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
 
   const createInbox = useCreateInbox();
   const { data: servers, isLoading: serversLoading } = useServers();
+  const { data: clients } = useClients();
 
   // Use initialServerId if provided, otherwise use local state
   const effectiveServerId = initialServerId || selectedServerId;
@@ -84,6 +94,7 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
       await createInbox.mutateAsync({
         serverId: effectiveServerId,
         domainId: formData.domainId,
+        clientId: selectedClientId || undefined,
         email,
         displayName: formData.displayName,
         smtpCredentials: {
@@ -118,9 +129,8 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
       dailyLimit: 100,
       hourlyLimit: 20,
     });
-    if (!initialServerId) {
-      setSelectedServerId("");
-    }
+    setSelectedServerId(initialServerId || "");
+    setSelectedClientId(initialClientId || "");
     onClose();
   };
 
@@ -179,10 +189,28 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
             </div>
           )}
 
+          <div>
+            <label className="block text-sm font-medium text-foreground mb-1">
+              Client (Optional)
+            </label>
+            <select
+              value={selectedClientId}
+              onChange={(e) => setSelectedClientId(e.target.value)}
+              className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+            >
+              <option value="">Inherit from domain or server</option>
+              {clients?.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {hasNoServers ? null : hasNoDomains && effectiveServerId ? (
             <div className="text-center py-4">
               <p className="text-muted-foreground">
-                No domains available for this server. Please add a domain first.
+                No domains available for this server. Add or import a domain first so mailbox provisioning has a target.
               </p>
             </div>
           ) : isLoadingDomains ? (

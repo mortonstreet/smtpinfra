@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Plus, Server, Globe, Mail, MoreVertical, Trash2, Settings, RefreshCw } from "lucide-react";
 import { useServers, useDeleteServer, useTestServerConnection, type Server as ServerType } from "@/hooks/api/useServers";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 import Link from "next/link";
 import AddServerModal from "@/components/servers/AddServerModal";
@@ -24,8 +25,9 @@ function StatusBadge({ status }: { status: string }) {
   );
 }
 
-function ServerCard({ server, onDelete, onTest }: {
+function ServerCard({ server, clientName, onDelete, onTest }: {
   server: ServerType;
+  clientName?: string;
   onDelete: (id: string) => void;
   onTest: (id: string) => void;
 }) {
@@ -46,6 +48,9 @@ function ServerCard({ server, onDelete, onTest }: {
               {server.name}
             </Link>
             <p className="text-sm text-muted-foreground">{server.hostname}</p>
+            {clientName && (
+              <p className="text-xs text-muted-foreground mt-1">Client: {clientName}</p>
+            )}
           </div>
         </div>
         <div className="relative">
@@ -125,9 +130,13 @@ function ServerCard({ server, onDelete, onTest }: {
 
 export default function ServersPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const { data: servers, isLoading } = useServers();
+  const [clientFilter, setClientFilter] = useState("all");
+  const selectedClientId = clientFilter === "all" ? undefined : clientFilter;
+  const { data: servers, isLoading } = useServers(selectedClientId);
+  const { data: clients } = useClients();
   const deleteServer = useDeleteServer();
   const testConnection = useTestServerConnection();
+  const clientMap = new Map(clients?.map((client) => [client.id, client.name]) ?? []);
 
   const handleDelete = async (serverId: string) => {
     if (!confirm("Are you sure you want to delete this server? This will also delete all associated domains and inboxes.")) {
@@ -182,21 +191,39 @@ export default function ServersPage() {
               Manage your SMTP servers, domains, and inboxes
             </p>
           </div>
-          <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            Add Server
-          </button>
+          <div className="flex items-center gap-3">
+            <select
+              value={clientFilter}
+              onChange={(event) => setClientFilter(event.target.value)}
+              className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
+            >
+              <option value="all">All clients</option>
+              {clients?.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Add Server
+            </button>
+          </div>
         </div>
 
         {!servers || servers.length === 0 ? (
           <div className="text-center py-16 bg-card border border-border rounded-xl">
             <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-foreground mb-2">No servers yet</h3>
+            <h3 className="text-lg font-semibold text-foreground mb-2">
+              {selectedClientId ? "No servers for this client" : "No servers yet"}
+            </h3>
             <p className="text-muted-foreground mb-6">
-              Add your first SMTP server to start sending emails
+              {selectedClientId
+                ? "Try a different client filter or add a new server for this client."
+                : "Add your first SMTP server to start sending emails"}
             </p>
             <button
               onClick={() => setIsAddModalOpen(true)}
@@ -212,6 +239,7 @@ export default function ServersPage() {
               <ServerCard
                 key={server.id}
                 server={server}
+                clientName={server.clientId ? clientMap.get(server.clientId) : undefined}
                 onDelete={handleDelete}
                 onTest={handleTest}
               />
@@ -220,8 +248,10 @@ export default function ServersPage() {
         )}
 
         <AddServerModal
+          key={`add-server-${selectedClientId ?? "none"}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
+          clientId={selectedClientId}
         />
       </div>
     </div>

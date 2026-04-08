@@ -3,19 +3,28 @@
 import { useState } from "react";
 import { X, Globe } from "lucide-react";
 import { useCreateDomain, useServers } from "@/hooks/api/useServers";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 
 interface AddDomainModalProps {
   isOpen: boolean;
   onClose: () => void;
   serverId?: string;
+  clientId?: string;
 }
 
-export default function AddDomainModal({ isOpen, onClose, serverId: initialServerId }: AddDomainModalProps) {
+export default function AddDomainModal({
+  isOpen,
+  onClose,
+  serverId: initialServerId,
+  clientId: initialClientId,
+}: AddDomainModalProps) {
   const [domainName, setDomainName] = useState("");
   const [selectedServerId, setSelectedServerId] = useState(initialServerId || "");
+  const [selectedClientId, setSelectedClientId] = useState(initialClientId || "");
   const createDomain = useCreateDomain();
   const { data: servers, isLoading: serversLoading } = useServers();
+  const { data: clients } = useClients();
 
   // Use initialServerId if provided, otherwise use local state
   const effectiveServerId = initialServerId || selectedServerId;
@@ -37,6 +46,7 @@ export default function AddDomainModal({ isOpen, onClose, serverId: initialServe
     try {
       await createDomain.mutateAsync({
         serverId: effectiveServerId,
+        clientId: selectedClientId || undefined,
         name: domainName.trim().toLowerCase(),
       });
       toast.success("Domain added successfully");
@@ -52,9 +62,8 @@ export default function AddDomainModal({ isOpen, onClose, serverId: initialServe
 
   const handleClose = () => {
     setDomainName("");
-    if (!initialServerId) {
-      setSelectedServerId("");
-    }
+    setSelectedServerId(initialServerId || "");
+    setSelectedClientId(initialClientId || "");
     onClose();
   };
 
@@ -110,6 +119,27 @@ export default function AddDomainModal({ isOpen, onClose, serverId: initialServe
             </div>
           )}
 
+          <div className="mb-4">
+            <label className="block text-sm font-medium text-foreground mb-2">
+              Client (Optional)
+            </label>
+            <select
+              value={selectedClientId}
+              onChange={(e) => setSelectedClientId(e.target.value)}
+              className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+            >
+              <option value="">Inherit from server</option>
+              {clients?.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Leave blank to use the server’s default client assignment.
+            </p>
+          </div>
+
           <div className="mb-6">
             <label className="block text-sm font-medium text-foreground mb-2">
               Domain Name
@@ -123,7 +153,7 @@ export default function AddDomainModal({ isOpen, onClose, serverId: initialServe
               autoFocus={!showServerSelector}
             />
             <p className="mt-2 text-xs text-muted-foreground">
-              Enter the domain name you want to use for sending emails. You&apos;ll need to configure DNS records after adding the domain.
+              Enter the domain you want to provision. SMTPInfra will create the zone records in the background after the domain is added.
             </p>
           </div>
 

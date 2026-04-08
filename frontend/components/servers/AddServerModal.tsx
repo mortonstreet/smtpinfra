@@ -3,17 +3,20 @@
 import { useState } from "react";
 import { X, Server, Eye, EyeOff } from "lucide-react";
 import { useCreateServer, useTestServerConnection } from "@/hooks/api/useServers";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 
 interface AddServerModalProps {
   isOpen: boolean;
   onClose: () => void;
+  clientId?: string;
 }
 
-export default function AddServerModal({ isOpen, onClose }: AddServerModalProps) {
+export default function AddServerModal({ isOpen, onClose, clientId }: AddServerModalProps) {
   const [step, setStep] = useState(1);
   const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
+    clientId: clientId ?? "",
     name: "",
     hostname: "",
     ipAddress: "",
@@ -37,6 +40,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
 
   const createServer = useCreateServer();
   const testConnection = useTestServerConnection();
+  const { data: clients } = useClients();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     const { name, value, type } = e.target;
@@ -69,6 +73,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
   const handleSubmit = async () => {
     try {
       const result = await createServer.mutateAsync({
+        clientId: formData.clientId || undefined,
         name: formData.name,
         hostname: formData.hostname,
         ipAddress: formData.ipAddress,
@@ -117,6 +122,7 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
   const handleClose = () => {
     setStep(1);
     setFormData({
+      clientId: clientId ?? "",
       name: "",
       hostname: "",
       ipAddress: "",
@@ -167,6 +173,25 @@ export default function AddServerModal({ isOpen, onClose }: AddServerModalProps)
         <div className="p-6">
           {step === 1 && (
             <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1">
+                  Client (Optional)
+                </label>
+                <select
+                  name="clientId"
+                  value={formData.clientId}
+                  onChange={handleChange}
+                  className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                >
+                  <option value="">No client</option>
+                  {clients?.map((client) => (
+                    <option key={client.id} value={client.id}>
+                      {client.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               <div>
                 <label className="block text-sm font-medium text-foreground mb-1">
                   Server Name

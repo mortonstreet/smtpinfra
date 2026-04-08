@@ -7,17 +7,20 @@ import {
   UpdateServerRequest,
   DeleteServerRequest,
   TestServerConnectionRequest,
+  TestServerProvisioningRequest,
   GetDomainsRequest,
   GetDomainRequest,
   CreateDomainRequest,
   UpdateDomainRequest,
   DeleteDomainRequest,
   VerifyDomainDnsRequest,
+  BulkImportDomainsRequest,
   GetInboxesRequest,
   GetInboxRequest,
   CreateInboxRequest,
   UpdateInboxRequest,
   DeleteInboxRequest,
+  BulkImportInboxesRequest,
   ConfigureWarmupRequest,
   ToggleWarmupRequest,
   GetInboxWarmupStatsRequest,
@@ -25,6 +28,7 @@ import {
   GetInboxIssuesRequest,
   TestInboxConnectionRequest,
   BulkInboxOperationRequest,
+  BulkRegisterSmartleadRequest,
   GetMailboxesRequest,
   GetMailboxesStatsRequest,
   SendInboxEmailRequest,
@@ -34,7 +38,10 @@ import {
 export const getServersController: AuthRequestHandler<
   GetServersRequest
 > = async (req, res) => {
-  const servers = await serverService.getServers(req.validated.organizationId)
+  const servers = await serverService.getServers(
+    req.validated.organizationId,
+    req.validated.clientId,
+  )
   return res.json({ servers })
 }
 
@@ -55,8 +62,15 @@ export const getServerController: AuthRequestHandler<GetServerRequest> = async (
 export const createServerController: AuthRequestHandler<
   CreateServerRequest
 > = async (req, res) => {
-  const server = await serverService.createServer(req.validated)
-  return res.status(201).json({ server })
+  try {
+    const server = await serverService.createServer(req.validated)
+    return res.status(201).json({ server })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
 }
 
 export const updateServerController: AuthRequestHandler<
@@ -113,6 +127,23 @@ export const testServerConnectionController: AuthRequestHandler<
   })
 }
 
+export const testServerProvisioningController: AuthRequestHandler<
+  TestServerProvisioningRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.testServerProvisioning(
+      req.validated.organizationId,
+      req.validated.serverId,
+    )
+    return res.json(result)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Server not found') {
+      return res.status(404).json({ error: 'Server not found' })
+    }
+    throw error
+  }
+}
+
 // Domain controllers
 export const getDomainsController: AuthRequestHandler<
   GetDomainsRequest
@@ -120,6 +151,7 @@ export const getDomainsController: AuthRequestHandler<
   const domains = await serverService.getDomains(
     req.validated.organizationId,
     req.validated.serverId,
+    req.validated.clientId,
   )
   return res.json({ domains })
 }
@@ -148,7 +180,11 @@ export const createDomainController: AuthRequestHandler<
     if (error instanceof Error && error.message === 'Domain already exists') {
       return res.status(409).json({ error: error.message })
     }
-    if (error instanceof Error && error.message === 'Server not found') {
+    if (
+      error instanceof Error &&
+      (error.message === 'Server not found' ||
+        error.message === 'Client not found')
+    ) {
       return res.status(404).json({ error: error.message })
     }
     throw error
@@ -200,6 +236,13 @@ export const verifyDomainDnsController: AuthRequestHandler<
   }
 }
 
+export const bulkImportDomainsController: AuthRequestHandler<
+  BulkImportDomainsRequest
+> = async (req, res) => {
+  const result = await serverService.bulkImportDomains(req.validated)
+  return res.json(result)
+}
+
 // Inbox controllers
 export const getInboxesController: AuthRequestHandler<
   GetInboxesRequest
@@ -208,6 +251,7 @@ export const getInboxesController: AuthRequestHandler<
     req.validated.organizationId,
     req.validated.serverId,
     req.validated.domainId,
+    req.validated.clientId,
   )
   return res.json({ inboxes })
 }
@@ -236,8 +280,24 @@ export const createInboxController: AuthRequestHandler<
     if (error instanceof Error && error.message === 'Inbox already exists') {
       return res.status(409).json({ error: error.message })
     }
+    if (
+      error instanceof Error &&
+      (error.message === 'Server not found' ||
+        error.message === 'Domain not found' ||
+        error.message === 'Client not found' ||
+        error.message === 'Domain does not belong to the selected server')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
     throw error
   }
+}
+
+export const bulkImportInboxesController: AuthRequestHandler<
+  BulkImportInboxesRequest
+> = async (req, res) => {
+  const result = await serverService.bulkImportInboxes(req.validated)
+  return res.json(result)
 }
 
 export const updateInboxController: AuthRequestHandler<
@@ -348,12 +408,20 @@ export const bulkInboxOperationController: AuthRequestHandler<
   return res.json(result)
 }
 
+export const bulkRegisterSmartleadController: AuthRequestHandler<
+  BulkRegisterSmartleadRequest
+> = async (req, res) => {
+  const result = await serverService.bulkRegisterSmartlead(req.validated)
+  return res.json(result)
+}
+
 // Mailboxes aggregated view controllers
 export const getMailboxesController: AuthRequestHandler<
   GetMailboxesRequest
 > = async (req, res) => {
   const mailboxes = await serverService.getMailboxesWithStats(
     req.validated.organizationId,
+    req.validated.clientId,
   )
   return res.json({ mailboxes })
 }
@@ -363,6 +431,7 @@ export const getMailboxesStatsController: AuthRequestHandler<
 > = async (req, res) => {
   const stats = await serverService.getMailboxesStats(
     req.validated.organizationId,
+    req.validated.clientId,
   )
   return res.json(stats)
 }

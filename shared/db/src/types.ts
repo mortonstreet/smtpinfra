@@ -6,6 +6,7 @@ import {
   Session,
   Account,
   Notification,
+  Client,
   Integration,
   ApiKey,
   Log,
@@ -70,6 +71,10 @@ export type DBNotification = Selectable<Notification>;
 export type UpdateDBNotification = Updateable<Notification>;
 export type InsertDBNotification = Insertable<Notification>;
 export type CreateNotificationInput = Omit<DBNotification, 'id' | 'createdAt' | 'updatedAt'>;
+
+export type DBClient = Selectable<Client>;
+export type InsertDBClient = Insertable<Client>;
+export type UpdateDBClient = Updateable<Client>;
 
 // Integration types
 export type DBIntegration = Selectable<Integration>;

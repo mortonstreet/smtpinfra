@@ -16,6 +16,13 @@ export interface PdnsRRSet {
   records: PdnsRecord[]
 }
 
+export interface PdnsServerInfo extends PdnsApiResponse {
+  id?: string
+  type?: string
+  version?: string
+  daemon_type?: string
+}
+
 interface PdnsZone {
   name: string
   kind: string
@@ -157,11 +164,15 @@ export async function createZone(
   apiKey: string,
   zoneName: string,
   rrsets: PdnsRRSet[],
+  nameservers?: string[],
 ): Promise<boolean> {
   const zone: PdnsZone = {
     name: fqdn(zoneName),
     kind: 'Master',
-    nameservers: ['ns1.smtpinfra.com.', 'ns2.smtpinfra.com.'],
+    nameservers:
+      nameservers && nameservers.length > 0
+        ? nameservers.map(fqdn)
+        : ['ns1.smtpinfra.com.', 'ns2.smtpinfra.com.'],
     rrsets,
   }
 
@@ -200,6 +211,21 @@ export async function createZone(
   )
   throw new Error(
     `PowerDNS zone creation failed (${status}): ${data?.error || 'unknown error'}`,
+  )
+}
+
+export async function getLocalServer(
+  target: SshTarget,
+  apiKey: string,
+): Promise<PdnsServerInfo | null> {
+  const { status, data } = await pdnsCurl(target, apiKey, 'GET', '')
+
+  if (status === 200) {
+    return (data ?? {}) as PdnsServerInfo
+  }
+
+  throw new Error(
+    `PowerDNS server inspection failed (${status}): ${data?.error || 'unknown error'}`,
   )
 }
 

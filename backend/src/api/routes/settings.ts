@@ -10,6 +10,11 @@ import { OrganizationRole } from '@shared/types/src/organization'
 import {
   GetWorkspaceSettingsRequestSchema,
   UpdateWorkspaceSettingsRequestSchema,
+  ListClientsRequestSchema,
+  CreateClientRequestSchema,
+  UpdateClientRequestSchema,
+  DeleteClientRequestSchema,
+  VerifyClientSmartleadRequestSchema,
   ListIntegrationsRequestSchema,
   CreateIntegrationRequestSchema,
   UpdateIntegrationRequestSchema,
@@ -22,6 +27,11 @@ import {
 import {
   getWorkspaceSettingsController,
   updateWorkspaceSettingsController,
+  listClientsController,
+  createClientController,
+  updateClientController,
+  deleteClientController,
+  verifyClientSmartleadController,
   listIntegrationsController,
   createIntegrationController,
   updateIntegrationController,
@@ -52,6 +62,58 @@ router.patch(
     OrganizationRole.OWNER,
   ]),
   authenticatedRoute(updateWorkspaceSettingsController),
+)
+
+router.get(
+  '/:organizationId/clients',
+  withBetterAuth,
+  validateAndMerge(ListClientsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(listClientsController),
+)
+
+router.post(
+  '/:organizationId/clients',
+  withBetterAuth,
+  validateAndMerge(CreateClientRequestSchema),
+  validateMemberOfOrganizationIs([
+    OrganizationRole.ADMIN,
+    OrganizationRole.OWNER,
+  ]),
+  authenticatedRoute(createClientController),
+)
+
+router.patch(
+  '/:organizationId/clients/:clientId',
+  withBetterAuth,
+  validateAndMerge(UpdateClientRequestSchema),
+  validateMemberOfOrganizationIs([
+    OrganizationRole.ADMIN,
+    OrganizationRole.OWNER,
+  ]),
+  authenticatedRoute(updateClientController),
+)
+
+router.delete(
+  '/:organizationId/clients/:clientId',
+  withBetterAuth,
+  validateAndMerge(DeleteClientRequestSchema),
+  validateMemberOfOrganizationIs([
+    OrganizationRole.ADMIN,
+    OrganizationRole.OWNER,
+  ]),
+  authenticatedRoute(deleteClientController),
+)
+
+router.post(
+  '/:organizationId/clients/:clientId/smartlead/verify',
+  withBetterAuth,
+  validateAndMerge(VerifyClientSmartleadRequestSchema),
+  validateMemberOfOrganizationIs([
+    OrganizationRole.ADMIN,
+    OrganizationRole.OWNER,
+  ]),
+  authenticatedRoute(verifyClientSmartleadController),
 )
 
 // Integration Routes

@@ -45,6 +45,13 @@ export const ENDPOINTS = {
   },
   WORKSPACES: {
     SETTINGS: (orgId: string) => `/workspaces/${orgId}/settings`,
+    CLIENTS: {
+      LIST: (orgId: string) => `/workspaces/${orgId}/clients`,
+      CREATE: (orgId: string) => `/workspaces/${orgId}/clients`,
+      UPDATE: (orgId: string, clientId: string) => `/workspaces/${orgId}/clients/${clientId}`,
+      DELETE: (orgId: string, clientId: string) => `/workspaces/${orgId}/clients/${clientId}`,
+      VERIFY_SMARTLEAD: (orgId: string, clientId: string) => `/workspaces/${orgId}/clients/${clientId}/smartlead/verify`,
+    },
     INTEGRATIONS: {
       LIST: (orgId: string) => `/workspaces/${orgId}/integrations`,
       CREATE: (orgId: string) => `/workspaces/${orgId}/integrations`,
@@ -192,27 +199,40 @@ export const ENDPOINTS = {
     DELETE: (id: string) => `/unsubscribes/${id}`,
   },
   SERVERS: {
-    LIST: (orgId: string) => `/infrastructure/${orgId}/servers`,
+    LIST: (orgId: string, clientId?: string) => {
+      const params = new URLSearchParams();
+      if (clientId) params.set('clientId', clientId);
+      const query = params.toString();
+      return `/infrastructure/${orgId}/servers${query ? `?${query}` : ''}`;
+    },
     GET: (orgId: string, serverId: string) => `/infrastructure/${orgId}/servers/${serverId}`,
     CREATE: (orgId: string) => `/infrastructure/${orgId}/servers`,
     UPDATE: (orgId: string, serverId: string) => `/infrastructure/${orgId}/servers/${serverId}`,
     DELETE: (orgId: string, serverId: string) => `/infrastructure/${orgId}/servers/${serverId}`,
     TEST: (orgId: string, serverId: string) => `/infrastructure/${orgId}/servers/${serverId}/test`,
+    TEST_PROVISIONING: (orgId: string, serverId: string) => `/infrastructure/${orgId}/servers/${serverId}/provisioning-test`,
   },
   DOMAINS: {
-    LIST: (orgId: string, serverId?: string) =>
-      serverId ? `/infrastructure/${orgId}/domains?serverId=${serverId}` : `/infrastructure/${orgId}/domains`,
+    LIST: (orgId: string, serverId?: string, clientId?: string) => {
+      const params = new URLSearchParams();
+      if (serverId) params.set('serverId', serverId);
+      if (clientId) params.set('clientId', clientId);
+      const query = params.toString();
+      return `/infrastructure/${orgId}/domains${query ? `?${query}` : ''}`;
+    },
     GET: (orgId: string, domainId: string) => `/infrastructure/${orgId}/domains/${domainId}`,
     CREATE: (orgId: string) => `/infrastructure/${orgId}/domains`,
+    IMPORT: (orgId: string) => `/infrastructure/${orgId}/domains/import`,
     UPDATE: (orgId: string, domainId: string) => `/infrastructure/${orgId}/domains/${domainId}`,
     DELETE: (orgId: string, domainId: string) => `/infrastructure/${orgId}/domains/${domainId}`,
     VERIFY: (orgId: string, domainId: string) => `/infrastructure/${orgId}/domains/${domainId}/verify`,
   },
   INBOXES: {
-    LIST: (orgId: string, serverId?: string, domainId?: string) => {
+    LIST: (orgId: string, serverId?: string, domainId?: string, clientId?: string) => {
       const params = new URLSearchParams();
       if (serverId) params.set('serverId', serverId);
       if (domainId) params.set('domainId', domainId);
+       if (clientId) params.set('clientId', clientId);
       const query = params.toString();
       return `/infrastructure/${orgId}/inboxes${query ? `?${query}` : ''}`;
     },
@@ -228,12 +248,16 @@ export const ENDPOINTS = {
     DAILY_STATS: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/daily-stats`,
     ISSUES: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/issues`,
     BULK: (orgId: string) => `/infrastructure/${orgId}/inboxes/bulk`,
+    IMPORT: (orgId: string) => `/infrastructure/${orgId}/inboxes/import`,
+    BULK_REGISTER_SMARTLEAD: (orgId: string) => `/infrastructure/${orgId}/inboxes/smartlead/register`,
     TEST: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/test`,
     SEND: (orgId: string, inboxId: string) => `/infrastructure/${orgId}/inboxes/${inboxId}/send`,
   },
   MAILBOXES: {
-    LIST: (orgId: string) => `/infrastructure/${orgId}/mailboxes`,
-    STATS: (orgId: string) => `/infrastructure/${orgId}/mailboxes/stats`,
+    LIST: (orgId: string, clientId?: string) =>
+      `/infrastructure/${orgId}/mailboxes${clientId ? `?clientId=${clientId}` : ''}`,
+    STATS: (orgId: string, clientId?: string) =>
+      `/infrastructure/${orgId}/mailboxes/stats${clientId ? `?clientId=${clientId}` : ''}`,
   },
   CAMPAIGNS: {
     LIST: () => '/campaigns',
@@ -286,6 +310,7 @@ export const QUERY_KEYS = {
   organizationInvitations: (orgId?: string) => ['organization', 'invitations', orgId] as const,
   organizationCreditBalance: (orgId?: string) => ['organization', 'credit-balance', orgId] as const,
   workspaceSettings: (orgId?: string) => ['workspace', 'settings', orgId] as const,
+  workspaceClients: (orgId?: string) => ['workspace', 'clients', orgId] as const,
   workspaceIntegrations: (orgId?: string) => ['workspace', 'integrations', orgId] as const,
   workspaceApiKeys: (orgId?: string) => ['workspace', 'api-keys', orgId] as const,
   adminStats: () => ['admin', 'stats'] as const,
@@ -356,19 +381,19 @@ export const QUERY_KEYS = {
   campaignTimelineStats: (campaignId?: string, start?: string, end?: string, interval?: string) => ['campaigns', 'stats', 'timeline', campaignId, start, end, interval] as const,
   campaignValidation: (campaignId?: string) => ['campaigns', 'validation', campaignId] as const,
   // Servers
-  servers: (orgId?: string) => ['servers', orgId] as const,
+  servers: (orgId?: string, clientId?: string) => ['servers', orgId, clientId] as const,
   server: (orgId?: string, serverId?: string) => ['servers', 'detail', orgId, serverId] as const,
   // Domains
-  domains: (orgId?: string, serverId?: string) => ['domains', orgId, serverId] as const,
+  domains: (orgId?: string, serverId?: string, clientId?: string) => ['domains', orgId, serverId, clientId] as const,
   domain: (orgId?: string, domainId?: string) => ['domains', 'detail', orgId, domainId] as const,
   // Inboxes
-  inboxes: (orgId?: string, serverId?: string, domainId?: string) => ['inboxes', orgId, serverId, domainId] as const,
+  inboxes: (orgId?: string, serverId?: string, domainId?: string, clientId?: string) => ['inboxes', orgId, serverId, domainId, clientId] as const,
   inbox: (orgId?: string, inboxId?: string) => ['inboxes', 'detail', orgId, inboxId] as const,
   inboxWarmupConfig: (orgId?: string, inboxId?: string) => ['inboxes', 'warmup', orgId, inboxId] as const,
   inboxWarmupStats: (orgId?: string, inboxId?: string) => ['inboxes', 'warmup-stats', orgId, inboxId] as const,
   inboxDailyStats: (orgId?: string, inboxId?: string) => ['inboxes', 'daily-stats', orgId, inboxId] as const,
   inboxIssues: (orgId?: string, inboxId?: string) => ['inboxes', 'issues', orgId, inboxId] as const,
   // Mailboxes (aggregated view)
-  mailboxes: (orgId?: string) => ['mailboxes', orgId] as const,
-  mailboxesStats: (orgId?: string) => ['mailboxes', 'stats', orgId] as const,
+  mailboxes: (orgId?: string, clientId?: string) => ['mailboxes', orgId, clientId] as const,
+  mailboxesStats: (orgId?: string, clientId?: string) => ['mailboxes', 'stats', orgId, clientId] as const,
 };

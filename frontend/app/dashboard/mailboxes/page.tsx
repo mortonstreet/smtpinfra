@@ -1,7 +1,7 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { Plus, Mail, Download, Search, Filter, Settings } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Plus, Mail, Download, Search, Filter, Upload } from "lucide-react";
 import {
   useMailboxes,
   useMailboxesStats,
@@ -13,16 +13,19 @@ import {
   useSendInboxEmail,
   type MailboxWithStats,
 } from "@/hooks/api/useMailboxes";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 import {
   MailboxesTable,
   BulkActionsBar,
+  BulkRegisterSmartleadModal,
   WarmupConfigModal,
   SendEmailModal,
   InboxImapModal,
   type MailboxRowData,
 } from "@/components/mailboxes";
 import AddInboxModal from "@/components/servers/AddInboxModal";
+import BulkImportInboxesModal from "@/components/servers/BulkImportInboxesModal";
 
 function StatsCard({ label, value, subtext }: { label: string; value: string | number; subtext?: string }) {
   return (
@@ -36,7 +39,9 @@ function StatsCard({ label, value, subtext }: { label: string; value: string | n
 
 export default function MailboxesPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
   const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
+  const [isSmartleadModalOpen, setIsSmartleadModalOpen] = useState(false);
   const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(null);
   const [isSendEmailModalOpen, setIsSendEmailModalOpen] = useState(false);
   const [sendEmailMailbox, setSendEmailMailbox] = useState<MailboxWithStats | null>(null);
@@ -46,9 +51,12 @@ export default function MailboxesPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [warmupFilter, setWarmupFilter] = useState<string>("all");
+  const [clientFilter, setClientFilter] = useState<string>("all");
+  const selectedClientId = clientFilter === "all" ? undefined : clientFilter;
 
-  const { data: mailboxes, isLoading } = useMailboxes();
-  const { data: stats } = useMailboxesStats();
+  const { data: mailboxes, isLoading } = useMailboxes(selectedClientId);
+  const { data: stats } = useMailboxesStats(selectedClientId);
+  const { data: clients } = useClients();
   const toggleWarmup = useToggleWarmup();
   const configureWarmup = useConfigureWarmup();
   const bulkOperation = useBulkMailboxOperation();
@@ -66,7 +74,8 @@ export default function MailboxesPage() {
         const query = searchQuery.toLowerCase();
         if (!m.email.toLowerCase().includes(query) &&
             !m.displayName.toLowerCase().includes(query) &&
-            !(m.serverName?.toLowerCase().includes(query))) {
+            !(m.serverName?.toLowerCase().includes(query)) &&
+            !(m.clientName?.toLowerCase().includes(query))) {
           return false;
         }
       }
@@ -93,6 +102,7 @@ export default function MailboxesPage() {
       displayName: m.displayName,
       serverId: m.serverId,
       serverName: m.serverName,
+      clientName: m.clientName,
       status: m.status,
       dailySent: m.dailySent,
       dailyLimit: m.dailyLimit,
@@ -103,6 +113,10 @@ export default function MailboxesPage() {
       issueMessage: m.issueMessage,
     }));
   }, [filteredMailboxes]);
+  const visibleSelectedIds = useMemo(
+    () => selectedIds.filter((id) => tableData.some((mailbox) => mailbox.id === id)),
+    [selectedIds, tableData]
+  );
 
   const handleSelectAll = (selected: boolean) => {
     if (selected) {
@@ -194,8 +208,8 @@ export default function MailboxesPage() {
 
   const handleBulkEnableWarmup = async () => {
     try {
-      await bulkOperation.mutateAsync({ action: "enable_warmup", inboxIds: selectedIds });
-      toast.success(`Warmup enabled for ${selectedIds.length} mailbox(es)`);
+      await bulkOperation.mutateAsync({ action: "enable_warmup", inboxIds: visibleSelectedIds });
+      toast.success(`Warmup enabled for ${visibleSelectedIds.length} mailbox(es)`);
       setSelectedIds([]);
     } catch {
       toast.error("Failed to enable warmup");
@@ -204,8 +218,8 @@ export default function MailboxesPage() {
 
   const handleBulkDisableWarmup = async () => {
     try {
-      await bulkOperation.mutateAsync({ action: "disable_warmup", inboxIds: selectedIds });
-      toast.success(`Warmup disabled for ${selectedIds.length} mailbox(es)`);
+      await bulkOperation.mutateAsync({ action: "disable_warmup", inboxIds: visibleSelectedIds });
+      toast.success(`Warmup disabled for ${visibleSelectedIds.length} mailbox(es)`);
       setSelectedIds([]);
     } catch {
       toast.error("Failed to disable warmup");
@@ -213,10 +227,10 @@ export default function MailboxesPage() {
   };
 
   const handleBulkDelete = async () => {
-    if (!confirm(`Are you sure you want to delete ${selectedIds.length} mailbox(es)?`)) return;
+    if (!confirm(`Are you sure you want to delete ${visibleSelectedIds.length} mailbox(es)?`)) return;
     try {
-      await bulkOperation.mutateAsync({ action: "delete", inboxIds: selectedIds });
-      toast.success(`${selectedIds.length} mailbox(es) deleted`);
+      await bulkOperation.mutateAsync({ action: "delete", inboxIds: visibleSelectedIds });
+      toast.success(`${visibleSelectedIds.length} mailbox(es) deleted`);
       setSelectedIds([]);
     } catch {
       toast.error("Failed to delete mailboxes");
@@ -248,10 +262,11 @@ export default function MailboxesPage() {
     }
 
     const csvContent = [
-      ["Email", "Display Name", "Status", "Server", "Daily Sent", "Daily Limit", "Warmup Enabled", "Warmup Reputation", "Has Issue"].join(","),
+      ["Email", "Display Name", "Client", "Status", "Server", "Daily Sent", "Daily Limit", "Warmup Enabled", "Warmup Reputation", "Has Issue"].join(","),
       ...filteredMailboxes.map(m => [
         m.email,
         m.displayName || "",
+        m.clientName || "",
         m.status,
         m.serverName || "",
         m.dailySent,
@@ -313,6 +328,13 @@ export default function MailboxesPage() {
               Export
             </button>
             <button
+              onClick={() => setIsBulkImportOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              <Upload className="h-4 w-4" />
+              Bulk Import
+            </button>
+            <button
               onClick={() => setIsAddModalOpen(true)}
               className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
             >
@@ -344,8 +366,8 @@ export default function MailboxesPage() {
         )}
 
         {/* Filters */}
-        <div className="flex items-center gap-4">
-          <div className="relative flex-1 max-w-md">
+          <div className="flex items-center gap-4">
+            <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
             <input
               type="text"
@@ -357,6 +379,18 @@ export default function MailboxesPage() {
           </div>
           <div className="flex items-center gap-2">
             <Filter className="h-4 w-4 text-gray-400" />
+            <select
+              value={clientFilter}
+              onChange={(e) => setClientFilter(e.target.value)}
+              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+            >
+              <option value="all">All Clients</option>
+              {clients?.map((client) => (
+                <option key={client.id} value={client.id}>
+                  {client.name}
+                </option>
+              ))}
+            </select>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
@@ -382,9 +416,10 @@ export default function MailboxesPage() {
 
         {/* Bulk Actions */}
         <BulkActionsBar
-          selectedCount={selectedIds.length}
+          selectedCount={visibleSelectedIds.length}
           onEnableWarmup={handleBulkEnableWarmup}
           onDisableWarmup={handleBulkDisableWarmup}
+          onRegisterSmartlead={() => setIsSmartleadModalOpen(true)}
           onDelete={handleBulkDelete}
           onClear={() => setSelectedIds([])}
         />
@@ -395,15 +430,16 @@ export default function MailboxesPage() {
             <Mail className="h-12 w-12 text-gray-400 mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-gray-900 mb-2">
               {searchQuery || statusFilter !== "all" || warmupFilter !== "all"
+                || clientFilter !== "all"
                 ? "No mailboxes match your filters"
                 : "No mailboxes yet"}
             </h3>
             <p className="text-gray-500 mb-6">
-              {searchQuery || statusFilter !== "all" || warmupFilter !== "all"
+              {searchQuery || statusFilter !== "all" || warmupFilter !== "all" || clientFilter !== "all"
                 ? "Try adjusting your search or filters"
                 : "Add your first mailbox to start sending emails"}
             </p>
-            {!searchQuery && statusFilter === "all" && warmupFilter === "all" && (
+            {!searchQuery && statusFilter === "all" && warmupFilter === "all" && clientFilter === "all" && (
               <button
                 onClick={() => setIsAddModalOpen(true)}
                 className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
@@ -416,7 +452,7 @@ export default function MailboxesPage() {
         ) : (
           <MailboxesTable
             mailboxes={tableData}
-            selectedIds={selectedIds}
+            selectedIds={visibleSelectedIds}
             onSelectAll={handleSelectAll}
             onSelectOne={handleSelectOne}
             onToggleWarmup={handleToggleWarmup}
@@ -430,8 +466,23 @@ export default function MailboxesPage() {
 
         {/* Modals */}
         <AddInboxModal
+          key={`add-inbox-${selectedClientId ?? "none"}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
+          clientId={selectedClientId}
+        />
+
+        <BulkImportInboxesModal
+          key={`bulk-inboxes-${selectedClientId ?? "none"}`}
+          isOpen={isBulkImportOpen}
+          onClose={() => setIsBulkImportOpen(false)}
+          clientId={selectedClientId}
+        />
+
+        <BulkRegisterSmartleadModal
+          isOpen={isSmartleadModalOpen}
+          onClose={() => setIsSmartleadModalOpen(false)}
+          selectedIds={visibleSelectedIds}
         />
 
         {configMailbox && (

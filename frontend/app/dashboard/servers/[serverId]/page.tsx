@@ -10,6 +10,7 @@ import {
   Mail,
   Settings,
   Plus,
+  Upload,
   Trash2,
   RefreshCw,
   CheckCircle,
@@ -20,6 +21,7 @@ import {
   useServer,
   useDeleteServer,
   useTestServerConnection,
+  useTestServerProvisioning,
   useDomains,
   useInboxes,
   useDeleteDomain,
@@ -28,12 +30,37 @@ import {
   useUpdateServer,
   type Domain,
   type Inbox,
+  type ServerProvisioningResult,
 } from "@/hooks/api/useServers";
+import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
 import AddDomainModal from "@/components/servers/AddDomainModal";
 import AddInboxModal from "@/components/servers/AddInboxModal";
+import BulkImportDomainsModal from "@/components/servers/BulkImportDomainsModal";
+import BulkImportInboxesModal from "@/components/servers/BulkImportInboxesModal";
 
 type Tab = "overview" | "domains" | "inboxes" | "settings";
+
+type EditableNameserver = {
+  host: string;
+  ip: string;
+};
+
+function parseServerSshConfig(sshConfig: unknown): {
+  host?: string;
+  port?: number;
+  pdnsApiKey?: string;
+  nameservers?: Array<{ host: string; ip?: string }>;
+} | null {
+  if (!sshConfig) return null;
+  if (typeof sshConfig === "string") return JSON.parse(sshConfig);
+  return sshConfig as {
+    host?: string;
+    port?: number;
+    pdnsApiKey?: string;
+    nameservers?: Array<{ host: string; ip?: string }>;
+  };
+}
 
 function StatusBadge({ status }: { status: string }) {
   const statusConfig: Record<string, { color: string; label: string; icon: React.ElementType }> = {
@@ -173,19 +200,37 @@ export default function ServerDetailPage() {
   const serverId = params.serverId as string;
   const [activeTab, setActiveTab] = useState<Tab>("overview");
   const [isAddDomainOpen, setIsAddDomainOpen] = useState(false);
+  const [isBulkDomainImportOpen, setIsBulkDomainImportOpen] = useState(false);
   const [isAddInboxOpen, setIsAddInboxOpen] = useState(false);
+  const [isBulkInboxImportOpen, setIsBulkInboxImportOpen] = useState(false);
   const [editingSsh, setEditingSsh] = useState(false);
-  const [sshForm, setSshForm] = useState({ host: "", port: 22 });
+  const [selectedClientId, setSelectedClientId] = useState<string | undefined>(undefined);
+  const [sshForm, setSshForm] = useState<{
+    host: string;
+    port: number;
+    nameservers: EditableNameserver[];
+  }>({
+    host: "",
+    port: 22,
+    nameservers: [{ host: "", ip: "" }, { host: "", ip: "" }],
+  });
+  const [provisioningResult, setProvisioningResult] = useState<ServerProvisioningResult | null>(null);
 
   const { data: server, isLoading } = useServer(serverId);
   const { data: domains } = useDomains(serverId);
   const { data: inboxes } = useInboxes(serverId);
+  const { data: clients } = useClients();
   const deleteServer = useDeleteServer();
   const testConnection = useTestServerConnection();
+  const testProvisioning = useTestServerProvisioning();
   const deleteDomain = useDeleteDomain();
   const verifyDns = useVerifyDomainDns();
   const deleteInbox = useDeleteInbox();
   const updateServer = useUpdateServer();
+
+  const sshConfig = parseServerSshConfig(server?.sshConfig);
+  const configuredNameservers = sshConfig?.nameservers ?? [];
+  const effectiveClientId = selectedClientId ?? server?.clientId ?? "";
 
   const handleTestConnection = async () => {
     try {
@@ -197,6 +242,20 @@ export default function ServerDetailPage() {
       }
     } catch {
       toast.error("Failed to test connection");
+    }
+  };
+
+  const handleTestProvisioning = async () => {
+    try {
+      const result = await testProvisioning.mutateAsync(serverId);
+      setProvisioningResult(result);
+      if (result.success) {
+        toast.success("Provisioning path is healthy");
+      } else {
+        toast.error("Provisioning path has failing checks");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to test provisioning");
     }
   };
 
@@ -310,7 +369,15 @@ export default function ServerDetailPage() {
                 className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:opacity-50"
               >
                 <RefreshCw className={`h-4 w-4 ${testConnection.isPending ? "animate-spin" : ""}`} />
-                Test
+                Test SMTP
+              </button>
+              <button
+                onClick={handleTestProvisioning}
+                disabled={testProvisioning.isPending}
+                className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`h-4 w-4 ${testProvisioning.isPending ? "animate-spin" : ""}`} />
+                Test Provisioning
               </button>
             </div>
           </div>
@@ -362,6 +429,23 @@ export default function ServerDetailPage() {
                       : "Never"}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">Nameservers</dt>
+                  <dd className="space-y-1 text-foreground">
+                    {configuredNameservers.length > 0 ? (
+                      configuredNameservers.map((nameserver) => (
+                        <div key={nameserver.host} className="font-mono text-xs">
+                          {nameserver.host}
+                          {nameserver.ip ? ` (${nameserver.ip})` : ""}
+                        </div>
+                      ))
+                    ) : (
+                      <span className="text-sm text-muted-foreground">
+                        Platform defaults in use
+                      </span>
+                    )}
+                  </dd>
+                </div>
               </dl>
             </div>
 
@@ -400,7 +484,48 @@ export default function ServerDetailPage() {
                   <Mail className="h-4 w-4" />
                   Add Inbox
                 </button>
+                <button
+                  onClick={() => setIsBulkDomainImportOpen(true)}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                >
+                  <Upload className="h-4 w-4" />
+                  Bulk Import Domains
+                </button>
+                <button
+                  onClick={() => setIsBulkInboxImportOpen(true)}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                >
+                  <Upload className="h-4 w-4" />
+                  Bulk Import Inboxes
+                </button>
               </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === "overview" && provisioningResult && (
+          <div className="mt-6 rounded-xl border border-border bg-card p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-foreground">Provisioning Health</h3>
+                <p className="text-sm text-muted-foreground">
+                  SSH target {provisioningResult.target.host}:{provisioningResult.target.port}
+                </p>
+              </div>
+              <StatusBadge status={provisioningResult.success ? "connected" : "error"} />
+            </div>
+            <div className="space-y-3">
+              {provisioningResult.steps.map((step) => (
+                <div key={step.step} className="flex items-start justify-between gap-4 rounded-lg border border-border p-3">
+                  <div>
+                    <p className="font-medium text-foreground">{step.step.replaceAll("_", " ")}</p>
+                    <p className="text-sm text-muted-foreground">{step.detail || step.error}</p>
+                  </div>
+                  <span className={`text-xs font-medium ${step.success ? "text-green-600" : "text-red-600"}`}>
+                    {step.success ? "OK" : "Failed"}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         )}
@@ -409,13 +534,22 @@ export default function ServerDetailPage() {
           <div className="bg-card border border-border rounded-xl">
             <div className="p-4 border-b border-border flex items-center justify-between">
               <h3 className="font-semibold text-foreground">Domains</h3>
-              <button
-                onClick={() => setIsAddDomainOpen(true)}
-                className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
-              >
-                <Plus className="h-4 w-4" />
-                Add Domain
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setIsBulkDomainImportOpen(true)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                >
+                  <Upload className="h-4 w-4" />
+                  Import
+                </button>
+                <button
+                  onClick={() => setIsAddDomainOpen(true)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Domain
+                </button>
+              </div>
             </div>
             {domains && domains.length > 0 ? (
               <table className="w-full">
@@ -452,13 +586,22 @@ export default function ServerDetailPage() {
           <div className="bg-card border border-border rounded-xl">
             <div className="p-4 border-b border-border flex items-center justify-between">
               <h3 className="font-semibold text-foreground">Inboxes</h3>
-              <button
-                onClick={() => setIsAddInboxOpen(true)}
-                className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
-              >
-                <Plus className="h-4 w-4" />
-                Add Inbox
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setIsBulkInboxImportOpen(true)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                >
+                  <Upload className="h-4 w-4" />
+                  Import
+                </button>
+                <button
+                  onClick={() => setIsAddInboxOpen(true)}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Inbox
+                </button>
+              </div>
             </div>
             {inboxes && inboxes.length > 0 ? (
               <table className="w-full">
@@ -559,15 +702,83 @@ export default function ServerDetailPage() {
               )}
 
               <div className="border-b border-border pb-6">
+                <h4 className="text-sm font-medium text-foreground mb-4">Client Assignment</h4>
+                <div className="space-y-3">
+                  <select
+                    value={effectiveClientId}
+                    onChange={(event) => setSelectedClientId(event.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="">No default client</option>
+                    {clients?.map((client) => (
+                      <option key={client.id} value={client.id}>
+                        {client.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-muted-foreground">
+                    New domains and inboxes inherit this client unless you override them during creation or import.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      disabled={updateServer.isPending}
+                      onClick={async () => {
+                        try {
+                          await updateServer.mutateAsync({
+                            serverId,
+                            data: { clientId: effectiveClientId || null },
+                          });
+                          toast.success("Client assignment saved");
+                        } catch (error) {
+                          toast.error(error instanceof Error ? error.message : "Failed to save client assignment");
+                        }
+                      }}
+                      className="px-3 py-1.5 text-xs bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 disabled:opacity-50"
+                    >
+                      {updateServer.isPending ? "Saving..." : "Save"}
+                    </button>
+                    {effectiveClientId && (
+                      <button
+                        disabled={updateServer.isPending}
+                        onClick={async () => {
+                          try {
+                            await updateServer.mutateAsync({
+                              serverId,
+                              data: { clientId: null },
+                            });
+                            setSelectedClientId("");
+                            toast.success("Client assignment cleared");
+                          } catch (error) {
+                            toast.error(error instanceof Error ? error.message : "Failed to clear client assignment");
+                          }
+                        }}
+                        className="px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-muted disabled:opacity-50"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="border-b border-border pb-6">
                 <div className="flex items-center justify-between mb-4">
                   <h4 className="text-sm font-medium text-foreground">SSH Provisioning</h4>
                   <button
                     onClick={() => {
                       if (!editingSsh) {
-                        const cfg = typeof server.sshConfig === 'string'
-                          ? JSON.parse(server.sshConfig)
-                          : server.sshConfig;
-                        setSshForm({ host: cfg?.host ?? '', port: cfg?.port ?? 22 });
+                        const cfg = parseServerSshConfig(server.sshConfig);
+                        setSshForm({
+                          host: cfg?.host ?? "",
+                          port: cfg?.port ?? 22,
+                          nameservers:
+                            cfg?.nameservers && cfg.nameservers.length > 0
+                              ? cfg.nameservers.map((nameserver) => ({
+                                  host: nameserver.host,
+                                  ip: nameserver.ip ?? "",
+                                }))
+                              : [{ host: "", ip: "" }, { host: "", ip: "" }],
+                        });
                       }
                       setEditingSsh(!editingSsh);
                     }}
@@ -599,17 +810,99 @@ export default function ServerDetailPage() {
                         />
                       </div>
                     </div>
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <label className="block text-xs text-muted-foreground mb-1">
+                            Advertised nameservers
+                          </label>
+                          <p className="text-xs text-muted-foreground">
+                            These hostnames are written into PowerDNS zones. Point them at {server.ipAddress} or the right cluster IPs.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setSshForm((current) => ({
+                              ...current,
+                              nameservers: [...current.nameservers, { host: "", ip: "" }],
+                            }))
+                          }
+                          className="text-xs text-primary hover:underline"
+                        >
+                          Add nameserver
+                        </button>
+                      </div>
+
+                      <div className="space-y-2">
+                        {sshForm.nameservers.map((nameserver, index) => (
+                          <div key={`${index}-${nameserver.host}`} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+                            <input
+                              type="text"
+                              placeholder={`ns${index + 1}.example.com`}
+                              value={nameserver.host}
+                              onChange={(event) =>
+                                setSshForm((current) => ({
+                                  ...current,
+                                  nameservers: current.nameservers.map((row, rowIndex) =>
+                                    rowIndex === index ? { ...row, host: event.target.value } : row
+                                  ),
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                            />
+                            <input
+                              type="text"
+                              placeholder={server.ipAddress}
+                              value={nameserver.ip}
+                              onChange={(event) =>
+                                setSshForm((current) => ({
+                                  ...current,
+                                  nameservers: current.nameservers.map((row, rowIndex) =>
+                                    rowIndex === index ? { ...row, ip: event.target.value } : row
+                                  ),
+                                }))
+                              }
+                              className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSshForm((current) => ({
+                                  ...current,
+                                  nameservers:
+                                    current.nameservers.length > 1
+                                      ? current.nameservers.filter((_, rowIndex) => rowIndex !== index)
+                                      : [{ host: "", ip: "" }],
+                                }))
+                              }
+                              className="px-3 py-1.5 text-xs border border-border rounded-lg hover:bg-muted"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
                     <div className="flex gap-2">
                       <button
                         disabled={updateServer.isPending}
                         onClick={async () => {
                           try {
+                            const currentConfig = parseServerSshConfig(server.sshConfig);
                             await updateServer.mutateAsync({
                               serverId,
                               data: {
                                 sshConfig: {
+                                  ...(currentConfig?.pdnsApiKey ? { pdnsApiKey: currentConfig.pdnsApiKey } : {}),
                                   ...(sshForm.host ? { host: sshForm.host } : {}),
                                   port: sshForm.port,
+                                  nameservers: sshForm.nameservers
+                                    .filter((nameserver) => nameserver.host.trim())
+                                    .map((nameserver) => ({
+                                      host: nameserver.host.trim(),
+                                      ...(nameserver.ip.trim() ? { ip: nameserver.ip.trim() } : {}),
+                                    })),
                                 },
                               },
                             });
@@ -628,7 +921,7 @@ export default function ServerDetailPage() {
                           disabled={updateServer.isPending}
                           onClick={async () => {
                             try {
-                              await updateServer.mutateAsync({ serverId, data: { sshConfig: undefined } });
+                              await updateServer.mutateAsync({ serverId, data: { sshConfig: null } });
                               toast.success('SSH provisioning disabled');
                               setEditingSsh(false);
                             } catch {
@@ -643,23 +936,35 @@ export default function ServerDetailPage() {
                     </div>
                   </div>
                 ) : server.sshConfig ? (
-                  (() => {
-                    const cfg = typeof server.sshConfig === 'string'
-                      ? JSON.parse(server.sshConfig)
-                      : server.sshConfig;
-                    return (
-                      <div className="grid grid-cols-2 gap-4 text-sm">
-                        <div>
-                          <span className="text-muted-foreground">Host:</span>
-                          <span className="ml-2 font-mono text-foreground">{cfg?.host || server.hostname}</span>
-                        </div>
-                        <div>
-                          <span className="text-muted-foreground">Port:</span>
-                          <span className="ml-2 font-mono text-foreground">{cfg?.port ?? 22}</span>
-                        </div>
+                  <div className="space-y-3 text-sm">
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <span className="text-muted-foreground">Host:</span>
+                        <span className="ml-2 font-mono text-foreground">{sshConfig?.host || server.hostname}</span>
                       </div>
-                    );
-                  })()
+                      <div>
+                        <span className="text-muted-foreground">Port:</span>
+                        <span className="ml-2 font-mono text-foreground">{sshConfig?.port ?? 22}</span>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground">Nameservers:</span>
+                      <div className="mt-2 space-y-1">
+                        {configuredNameservers.length > 0 ? (
+                          configuredNameservers.map((nameserver) => (
+                            <div key={nameserver.host} className="font-mono text-foreground">
+                              {nameserver.host}
+                              {nameserver.ip ? ` (${nameserver.ip})` : ""}
+                            </div>
+                          ))
+                        ) : (
+                          <p className="text-sm text-muted-foreground">
+                            Platform defaults will be used until nameservers are configured.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 ) : (
                   <p className="text-sm text-muted-foreground">Not configured — SSH provisioning disabled.</p>
                 )}
@@ -690,16 +995,36 @@ export default function ServerDetailPage() {
         )}
 
         <AddDomainModal
+          key={`server-${serverId}-domain-${server.clientId ?? "none"}`}
           isOpen={isAddDomainOpen}
           onClose={() => setIsAddDomainOpen(false)}
           serverId={serverId}
+          clientId={server.clientId ?? undefined}
+        />
+
+        <BulkImportDomainsModal
+          key={`server-${serverId}-bulk-domain-${server.clientId ?? "none"}`}
+          isOpen={isBulkDomainImportOpen}
+          onClose={() => setIsBulkDomainImportOpen(false)}
+          serverId={serverId}
+          clientId={server.clientId ?? undefined}
         />
 
         <AddInboxModal
+          key={`server-${serverId}-inbox-${server.clientId ?? "none"}`}
           isOpen={isAddInboxOpen}
           onClose={() => setIsAddInboxOpen(false)}
           serverId={serverId}
+          clientId={server.clientId ?? undefined}
           domains={domains || []}
+        />
+
+        <BulkImportInboxesModal
+          key={`server-${serverId}-bulk-inbox-${server.clientId ?? "none"}`}
+          isOpen={isBulkInboxImportOpen}
+          onClose={() => setIsBulkInboxImportOpen(false)}
+          serverId={serverId}
+          clientId={server.clientId ?? undefined}
         />
       </div>
     </div>

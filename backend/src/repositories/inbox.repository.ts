@@ -138,11 +138,13 @@ export const getInboxesWithDomainInfo = async (
   organizationId: string,
   serverId?: string,
   domainId?: string,
+  clientId?: string,
 ) => {
   let query = db
     .selectFrom('inbox')
     .innerJoin('domain', 'inbox.domainId', 'domain.id')
     .innerJoin('server', 'inbox.serverId', 'server.id')
+    .leftJoin('client', 'inbox.clientId', 'client.id')
     .where('inbox.organizationId', '=', organizationId)
 
   if (serverId) {
@@ -153,12 +155,17 @@ export const getInboxesWithDomainInfo = async (
     query = query.where('inbox.domainId', '=', domainId)
   }
 
+  if (clientId) {
+    query = query.where('inbox.clientId', '=', clientId)
+  }
+
   return await query
     .select([
       'inbox.id',
       'inbox.organizationId',
       'inbox.serverId',
       'inbox.domainId',
+      'inbox.clientId',
       'inbox.email',
       'inbox.displayName',
       'inbox.status',
@@ -169,6 +176,7 @@ export const getInboxesWithDomainInfo = async (
       'inbox.updatedAt',
       'domain.name as domainName',
       'server.name as serverName',
+      'client.name as clientName',
     ])
     .orderBy('inbox.createdAt', 'desc')
     .execute()
@@ -253,13 +261,17 @@ export const getIssues = async (organizationId: string, inboxId: string) => {
 }
 
 // Get mailboxes with computed stats for the aggregated view
-export const getMailboxesWithStats = async (organizationId: string) => {
+export const getMailboxesWithStats = async (
+  organizationId: string,
+  clientId?: string,
+) => {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
 
   const inboxes = await db
     .selectFrom('inbox')
     .innerJoin('server', 'inbox.serverId', 'server.id')
+    .leftJoin('client', 'inbox.clientId', 'client.id')
     .leftJoin('inbox_daily_stats', (join) =>
       join
         .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
@@ -271,11 +283,13 @@ export const getMailboxesWithStats = async (organizationId: string) => {
         .on('inbox_issue.resolvedAt', 'is', null),
     )
     .where('inbox.organizationId', '=', organizationId)
+    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
     .select([
       'inbox.id',
       'inbox.organizationId',
       'inbox.serverId',
       'inbox.domainId',
+      'inbox.clientId',
       'inbox.email',
       'inbox.displayName',
       'inbox.status',
@@ -284,6 +298,7 @@ export const getMailboxesWithStats = async (organizationId: string) => {
       'inbox.createdAt',
       'inbox.updatedAt',
       'server.name as serverName',
+      'client.name as clientName',
     ])
     .select((eb) => [
       eb.fn
@@ -297,6 +312,7 @@ export const getMailboxesWithStats = async (organizationId: string) => {
       'inbox.organizationId',
       'inbox.serverId',
       'inbox.domainId',
+      'inbox.clientId',
       'inbox.email',
       'inbox.displayName',
       'inbox.status',
@@ -305,6 +321,7 @@ export const getMailboxesWithStats = async (organizationId: string) => {
       'inbox.createdAt',
       'inbox.updatedAt',
       'server.name',
+      'client.name',
       'inbox_daily_stats.sentCount',
     ])
     .orderBy('inbox.createdAt', 'desc')
@@ -355,6 +372,7 @@ export const getMailboxesWithStats = async (organizationId: string) => {
       organizationId: inbox.organizationId,
       serverId: inbox.serverId,
       domainId: inbox.domainId,
+      clientId: inbox.clientId,
       email: inbox.email,
       displayName: inbox.displayName,
       status: inbox.status,
@@ -362,6 +380,7 @@ export const getMailboxesWithStats = async (organizationId: string) => {
       createdAt: inbox.createdAt,
       updatedAt: inbox.updatedAt,
       serverName: inbox.serverName,
+      clientName: inbox.clientName as string | undefined,
       dailySent: Number(inbox.dailySent) || 0,
       dailyLimit: sendingLimits?.dailyLimit ?? 100,
       warmupEnabled: warmupConfig?.enabled ?? false,
@@ -379,12 +398,22 @@ export const getMailboxesWithStats = async (organizationId: string) => {
 }
 
 // Get overview stats for mailboxes page header
-export const getMailboxesOverviewStats = async (organizationId: string) => {
+export const getMailboxesOverviewStats = async (
+  organizationId: string,
+  clientId?: string,
+) => {
   const today = new Date()
   today.setHours(0, 0, 0, 0)
 
   // Get all inboxes with their configs
-  const inboxes = await findAll(organizationId)
+  const inboxes = clientId
+    ? await db
+        .selectFrom('inbox')
+        .where('organizationId', '=', organizationId)
+        .where('clientId', '=', clientId)
+        .selectAll()
+        .execute()
+    : await findAll(organizationId)
 
   let warmupEnabled = 0
   const warmupInboxIds: string[] = []
@@ -402,8 +431,10 @@ export const getMailboxesOverviewStats = async (organizationId: string) => {
   // Count inboxes with active issues
   const issueCount = await db
     .selectFrom('inbox_issue')
+    .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
     .where('organizationId', '=', organizationId)
     .where('resolvedAt', 'is', null)
+    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
     .select((eb) => eb.fn.countAll().as('count'))
     .executeTakeFirst()
 
@@ -412,6 +443,7 @@ export const getMailboxesOverviewStats = async (organizationId: string) => {
     .selectFrom('inbox_daily_stats')
     .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
     .where('inbox.organizationId', '=', organizationId)
+    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
     .where('inbox_daily_stats.date', '>=', today)
     .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
     .executeTakeFirst()

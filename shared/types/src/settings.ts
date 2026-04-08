@@ -29,6 +29,22 @@ export interface Integration {
   updatedAt: Date
 }
 
+export interface Client {
+  id: string
+  organizationId: string
+  name: string
+  slug: string
+  description?: string | null
+  hasSmartleadApiKey: boolean
+  smartleadIsActive: boolean
+  smartleadLastVerifiedAt?: Date | null
+  createdAt: Date
+  updatedAt: Date
+  serverCount?: number
+  domainCount?: number
+  inboxCount?: number
+}
+
 // API Key types (without full key for listing)
 export interface ApiKeyInfo {
   id: string
@@ -57,6 +73,37 @@ export const UpdateWorkspaceSettingsRequestSchema = z.object({
 
 export const ListIntegrationsRequestSchema = z.object({
   organizationId: z.string(),
+})
+
+export const ListClientsRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+export const CreateClientRequestSchema = z.object({
+  organizationId: z.string(),
+  name: z.string().min(1).max(100),
+  description: z.string().max(500).optional(),
+  smartleadApiKey: z.string().min(1).optional(),
+})
+
+export const UpdateClientRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
+  name: z.string().min(1).max(100).optional(),
+  description: z.string().max(500).nullable().optional(),
+  smartleadApiKey: z.string().min(1).optional(),
+  clearSmartleadApiKey: z.boolean().optional(),
+  smartleadIsActive: z.boolean().optional(),
+})
+
+export const DeleteClientRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
+})
+
+export const VerifyClientSmartleadRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
 })
 
 export const CreateIntegrationRequestSchema = z.object({
@@ -101,6 +148,13 @@ export const DeleteApiKeyRequestSchema = z.object({
 export type GetWorkspaceSettingsRequest = z.infer<typeof GetWorkspaceSettingsRequestSchema>
 export type UpdateWorkspaceSettingsRequest = z.infer<typeof UpdateWorkspaceSettingsRequestSchema>
 export type ListIntegrationsRequest = z.infer<typeof ListIntegrationsRequestSchema>
+export type ListClientsRequest = z.infer<typeof ListClientsRequestSchema>
+export type CreateClientRequest = z.infer<typeof CreateClientRequestSchema>
+export type UpdateClientRequest = z.infer<typeof UpdateClientRequestSchema>
+export type DeleteClientRequest = z.infer<typeof DeleteClientRequestSchema>
+export type VerifyClientSmartleadRequest = z.infer<
+  typeof VerifyClientSmartleadRequestSchema
+>
 export type CreateIntegrationRequest = z.infer<typeof CreateIntegrationRequestSchema>
 export type UpdateIntegrationRequest = z.infer<typeof UpdateIntegrationRequestSchema>
 export type DeleteIntegrationRequest = z.infer<typeof DeleteIntegrationRequestSchema>

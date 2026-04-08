@@ -12,17 +12,20 @@ import {
   UpdateServerRequestSchema,
   DeleteServerRequestSchema,
   TestServerConnectionRequestSchema,
+  TestServerProvisioningRequestSchema,
   GetDomainsRequestSchema,
   GetDomainRequestSchema,
   CreateDomainRequestSchema,
   UpdateDomainRequestSchema,
   DeleteDomainRequestSchema,
   VerifyDomainDnsRequestSchema,
+  BulkImportDomainsRequestSchema,
   GetInboxesRequestSchema,
   GetInboxRequestSchema,
   CreateInboxRequestSchema,
   UpdateInboxRequestSchema,
   DeleteInboxRequestSchema,
+  BulkImportInboxesRequestSchema,
   ConfigureWarmupRequestSchema,
   ToggleWarmupRequestSchema,
   GetInboxWarmupStatsRequestSchema,
@@ -30,6 +33,7 @@ import {
   GetInboxIssuesRequestSchema,
   TestInboxConnectionRequestSchema,
   BulkInboxOperationRequestSchema,
+  BulkRegisterSmartleadRequestSchema,
   GetMailboxesRequestSchema,
   GetMailboxesStatsRequestSchema,
   SendInboxEmailRequestSchema,
@@ -41,17 +45,20 @@ import {
   updateServerController,
   deleteServerController,
   testServerConnectionController,
+  testServerProvisioningController,
   getDomainsController,
   getDomainController,
   createDomainController,
   updateDomainController,
   deleteDomainController,
   verifyDomainDnsController,
+  bulkImportDomainsController,
   getInboxesController,
   getInboxController,
   createInboxController,
   updateInboxController,
   deleteInboxController,
+  bulkImportInboxesController,
   configureWarmupController,
   toggleWarmupController,
   getWarmupStatsController,
@@ -59,6 +66,7 @@ import {
   getInboxIssuesController,
   testInboxConnectionController,
   bulkInboxOperationController,
+  bulkRegisterSmartleadController,
   getMailboxesController,
   getMailboxesStatsController,
   sendInboxEmailController,
@@ -115,6 +123,14 @@ router.post(
   authenticatedRoute(testServerConnectionController),
 )
 
+router.post(
+  '/:organizationId/servers/:serverId/provisioning-test',
+  withBetterAuth,
+  validateAndMerge(TestServerProvisioningRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(testServerProvisioningController),
+)
+
 // Domain routes
 router.get(
   '/:organizationId/domains',
@@ -138,6 +154,14 @@ router.post(
   validateAndMerge(CreateDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createDomainController),
+)
+
+router.post(
+  '/:organizationId/domains/import',
+  withBetterAuth,
+  validateAndMerge(BulkImportDomainsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(bulkImportDomainsController),
 )
 
 router.patch(
@@ -187,6 +211,14 @@ router.post(
   validateAndMerge(CreateInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createInboxController),
+)
+
+router.post(
+  '/:organizationId/inboxes/import',
+  withBetterAuth,
+  validateAndMerge(BulkImportInboxesRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(bulkImportInboxesController),
 )
 
 router.patch(
@@ -260,6 +292,14 @@ router.post(
   validateAndMerge(BulkInboxOperationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkInboxOperationController),
+)
+
+router.post(
+  '/:organizationId/inboxes/smartlead/register',
+  withBetterAuth,
+  validateAndMerge(BulkRegisterSmartleadRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(bulkRegisterSmartleadController),
 )
 
 // Mailboxes aggregated view routes

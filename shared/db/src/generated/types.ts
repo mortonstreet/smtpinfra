@@ -84,6 +84,18 @@ export type CampaignLead = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type Client = {
+  id: string
+  organizationId: string
+  name: string
+  slug: string
+  description: string | null
+  smartleadApiKey: string | null
+  smartleadIsActive: Generated<boolean>
+  smartleadLastVerifiedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type CreditTransaction = {
   id: string
   organizationId: string
@@ -115,6 +127,7 @@ export type Domain = {
   id: string
   organizationId: string
   serverId: string
+  clientId: string | null
   name: string
   dnsRecords: unknown
   dnsStatus: Generated<unknown>
@@ -222,6 +235,7 @@ export type Inbox = {
   organizationId: string
   serverId: string
   domainId: string
+  clientId: string | null
   email: string
   displayName: string
   smtpCredentials: unknown
@@ -438,6 +452,7 @@ export type SequenceVariant = {
 export type Server = {
   id: string
   organizationId: string
+  clientId: string | null
   name: string
   hostname: string
   ipAddress: string
@@ -574,6 +589,7 @@ export type DB = {
   campaign: Campaign
   campaign_inbox: CampaignInbox
   campaign_lead: CampaignLead
+  client: Client
   credit_transaction: CreditTransaction
   csv_import: CsvImport
   domain: Domain

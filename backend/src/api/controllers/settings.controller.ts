@@ -4,6 +4,11 @@ import {
   GetWorkspaceSettingsRequest,
   UpdateWorkspaceSettingsRequest,
   ListIntegrationsRequest,
+  ListClientsRequest,
+  CreateClientRequest,
+  UpdateClientRequest,
+  DeleteClientRequest,
+  VerifyClientSmartleadRequest,
   CreateIntegrationRequest,
   UpdateIntegrationRequest,
   DeleteIntegrationRequest,
@@ -31,6 +36,91 @@ export const updateWorkspaceSettingsController: AuthRequestHandler<
     req.validated.settings,
   )
   return res.json({ settings })
+}
+
+export const listClientsController: AuthRequestHandler<
+  ListClientsRequest
+> = async (req, res) => {
+  const clients = await settingsService.listClients(
+    req.validated.organizationId,
+  )
+  return res.json({ clients })
+}
+
+export const createClientController: AuthRequestHandler<
+  CreateClientRequest
+> = async (req, res) => {
+  const client = await settingsService.createClient(
+    req.validated.organizationId,
+    {
+      name: req.validated.name,
+      description: req.validated.description,
+      smartleadApiKey: req.validated.smartleadApiKey,
+    },
+  )
+  return res.status(201).json({ client })
+}
+
+export const updateClientController: AuthRequestHandler<
+  UpdateClientRequest
+> = async (req, res) => {
+  try {
+    const client = await settingsService.updateClient(
+      req.validated.organizationId,
+      req.validated.clientId,
+      {
+        name: req.validated.name,
+        description: req.validated.description,
+        smartleadApiKey: req.validated.smartleadApiKey,
+        clearSmartleadApiKey: req.validated.clearSmartleadApiKey,
+        smartleadIsActive: req.validated.smartleadIsActive,
+      },
+    )
+    return res.json({ client })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const deleteClientController: AuthRequestHandler<
+  DeleteClientRequest
+> = async (req, res) => {
+  try {
+    await settingsService.deleteClient(
+      req.validated.organizationId,
+      req.validated.clientId,
+    )
+    return res.status(204).send()
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const verifyClientSmartleadController: AuthRequestHandler<
+  VerifyClientSmartleadRequest
+> = async (req, res) => {
+  try {
+    const result = await settingsService.verifyClientSmartlead(
+      req.validated.organizationId,
+      req.validated.clientId,
+    )
+    return res.json(result)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'Client not found' ||
+        error.message === 'Client Smartlead integration not configured')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
 }
 
 // Integration Controllers

@@ -27,11 +27,63 @@ interface ImapConfig {
 interface SshConfig {
   host?: string;
   port: number;
+  nameservers?: Array<{
+    host: string;
+    ip?: string;
+  }>;
+}
+
+export interface ServerProvisioningStep {
+  step: 'ssh' | 'sudo' | 'mailbox_add_script' | 'mailbox_remove_script' | 'powerdns';
+  success: boolean;
+  detail?: string;
+  error?: string;
+}
+
+export interface ServerProvisioningResult {
+  success: boolean;
+  target: {
+    host: string;
+    port: number;
+  };
+  nameservers: Array<{
+    host: string;
+    ip?: string;
+  }>;
+  steps: ServerProvisioningStep[];
+}
+
+export interface BulkDomainImportSummary {
+  success: boolean;
+  created: number;
+  skipped: number;
+  failed: number;
+  results: Array<{
+    rowNumber: number;
+    domain?: string;
+    serverId?: string;
+    status: 'created' | 'skipped' | 'failed';
+    detail: string;
+  }>;
+}
+
+export interface BulkInboxImportSummary {
+  success: boolean;
+  created: number;
+  skipped: number;
+  failed: number;
+  results: Array<{
+    rowNumber: number;
+    email?: string;
+    status: 'created' | 'skipped' | 'failed';
+    detail: string;
+  }>;
 }
 
 export interface Server {
   id: string;
   organizationId: string;
+  clientId?: string | null;
   name: string;
   hostname: string;
   ipAddress: string;
@@ -53,6 +105,7 @@ export interface Domain {
   id: string;
   organizationId: string;
   serverId: string;
+  clientId?: string | null;
   name: string;
   dnsRecords: Record<string, unknown> | string;
   dnsStatus: Record<string, unknown> | string;
@@ -67,6 +120,7 @@ export interface Inbox {
   organizationId: string;
   serverId: string;
   domainId: string;
+  clientId?: string | null;
   email: string;
   displayName: string;
   smtpCredentials: Record<string, unknown> | string;
@@ -79,9 +133,11 @@ export interface Inbox {
   updatedAt: string;
   domainName?: string;
   serverName?: string;
+  clientName?: string;
 }
 
 interface CreateServerData {
+  clientId?: string;
   name: string;
   hostname: string;
   ipAddress: string;
@@ -92,17 +148,19 @@ interface CreateServerData {
 }
 
 interface UpdateServerData {
+  clientId?: string | null;
   name?: string;
   hostname?: string;
   ipAddress?: string;
   provider?: string;
   smtpConfig?: SmtpConfig;
   imapConfig?: ImapConfig;
-  sshConfig?: SshConfig;
+  sshConfig?: SshConfig | null;
 }
 
 interface CreateDomainData {
   serverId: string;
+  clientId?: string;
   name: string;
   dnsRecords?: Record<string, unknown>;
 }
@@ -114,6 +172,7 @@ interface UpdateDomainData {
 interface CreateInboxData {
   serverId: string;
   domainId: string;
+  clientId?: string;
   email: string;
   displayName: string;
   smtpCredentials: {
@@ -164,15 +223,32 @@ interface UpdateInboxData {
   };
 }
 
+interface BulkImportDomainsData {
+  csvContent: string;
+  serverId?: string;
+  clientId?: string;
+  skipExisting?: boolean;
+  waitForProvisioning?: boolean;
+}
+
+interface BulkImportInboxesData {
+  csvContent: string;
+  serverId?: string;
+  domainId?: string;
+  clientId?: string;
+  skipExisting?: boolean;
+  waitForProvisioning?: boolean;
+}
+
 // Servers hooks
-export function useServers() {
+export function useServers(clientId?: string) {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
 
   return useQuery({
-    queryKey: QUERY_KEYS.servers(orgId),
+    queryKey: QUERY_KEYS.servers(orgId, clientId),
     queryFn: async () => {
-      const result = await get<{ servers: Server[] }>(ENDPOINTS.SERVERS.LIST(orgId!));
+      const result = await get<{ servers: Server[] }>(ENDPOINTS.SERVERS.LIST(orgId!, clientId));
       return result.servers ?? [];
     },
     enabled: !!orgId,
@@ -266,15 +342,28 @@ export function useTestServerConnection() {
   });
 }
 
+export function useTestServerProvisioning() {
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (serverId: string) => {
+      return await post<ServerProvisioningResult>(
+        ENDPOINTS.SERVERS.TEST_PROVISIONING(orgId!, serverId)
+      );
+    },
+  });
+}
+
 // Domains hooks
-export function useDomains(serverId?: string) {
+export function useDomains(serverId?: string, clientId?: string) {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
 
   return useQuery({
-    queryKey: QUERY_KEYS.domains(orgId, serverId),
+    queryKey: QUERY_KEYS.domains(orgId, serverId, clientId),
     queryFn: async () => {
-      const result = await get<{ domains: Domain[] }>(ENDPOINTS.DOMAINS.LIST(orgId!, serverId));
+      const result = await get<{ domains: Domain[] }>(ENDPOINTS.DOMAINS.LIST(orgId!, serverId, clientId));
       return result.domains;
     },
     enabled: !!orgId,
@@ -308,6 +397,22 @@ export function useCreateDomain() {
     onSuccess: (_, { serverId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId, serverId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+    },
+  });
+}
+
+export function useBulkImportDomains() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (data: BulkImportDomainsData) => {
+      return await post<BulkDomainImportSummary>(ENDPOINTS.DOMAINS.IMPORT(orgId!), data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
     },
   });
@@ -364,14 +469,14 @@ export function useVerifyDomainDns() {
 }
 
 // Inboxes hooks
-export function useInboxes(serverId?: string, domainId?: string) {
+export function useInboxes(serverId?: string, domainId?: string, clientId?: string) {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
 
   return useQuery({
-    queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId),
+    queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId, clientId),
     queryFn: async () => {
-      const result = await get<{ inboxes: Inbox[] }>(ENDPOINTS.INBOXES.LIST(orgId!, serverId, domainId));
+      const result = await get<{ inboxes: Inbox[] }>(ENDPOINTS.INBOXES.LIST(orgId!, serverId, domainId, clientId));
       return result.inboxes;
     },
     enabled: !!orgId,
@@ -406,6 +511,25 @@ export function useCreateInbox() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId, serverId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+    },
+  });
+}
+
+export function useBulkImportInboxes() {
+  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization();
+  const orgId = activeOrganization?.data?.id;
+
+  return useMutation({
+    mutationFn: async (data: BulkImportInboxesData) => {
+      return await post<BulkInboxImportSummary>(ENDPOINTS.INBOXES.IMPORT(orgId!), data);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });

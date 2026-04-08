@@ -104,6 +104,7 @@ model Organization {
   members              Member[]
   invitations          Invitation[]
   creditTransactions   CreditTransaction[]
+  clients              Client[]
   integrations         Integration[]
   apiKeys              ApiKey[]
   logs                 Log[]
@@ -191,6 +192,28 @@ model CreditTransaction {
   updatedAt        DateTime     @updatedAt
 
   @@map("credit_transaction")
+}
+
+model Client {
+  id                    String    @id @default(uuid())
+  organizationId        String
+  name                  String
+  slug                  String
+  description           String?
+  smartleadApiKey       String?
+  smartleadIsActive     Boolean   @default(true)
+  smartleadLastVerifiedAt DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  servers      Server[]
+  domains      Domain[]
+  inboxes      Inbox[]
+
+  @@unique([organizationId, slug])
+  @@index([organizationId])
+  @@map("client")
 }
 
 model Notification {
@@ -348,6 +371,7 @@ model BounceLog {
 model Server {
   id             String    @id @default(cuid())
   organizationId String
+  clientId       String?
   name           String
   hostname       String
   ipAddress      String
@@ -362,11 +386,13 @@ model Server {
   updatedAt      DateTime  @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
   ipAddresses  IpAddress[]
   domains      Domain[]
   inboxes      Inbox[]
 
   @@index([organizationId])
+  @@index([clientId])
   @@index([status])
   @@map("server")
 }
@@ -396,6 +422,7 @@ model Domain {
   id             String    @id @default(cuid())
   organizationId String
   serverId       String
+  clientId       String?
   name           String
   dnsRecords     Json
   dnsStatus      Json      @default("{}")
@@ -405,12 +432,14 @@ model Domain {
 
   organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   server        Server         @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
   inboxes       Inbox[]
   domainHealths DomainHealth[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
   @@index([serverId])
+  @@index([clientId])
   @@map("domain")
 }
 
@@ -419,6 +448,7 @@ model Inbox {
   organizationId  String
   serverId        String
   domainId        String
+  clientId        String?
   email           String
   displayName     String
   smtpCredentials Json
@@ -433,6 +463,7 @@ model Inbox {
   organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   server          Server            @relation(fields: [serverId], references: [id], onDelete: Cascade)
   domain          Domain            @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  client          Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
   warmupStats     WarmupStats[]
   inboundEmails   InboundEmail[]
   replyDrafts     ReplyDraft[]
@@ -445,6 +476,7 @@ model Inbox {
   @@index([organizationId])
   @@index([serverId])
   @@index([domainId])
+  @@index([clientId])
   @@index([status])
   @@map("inbox")
 }

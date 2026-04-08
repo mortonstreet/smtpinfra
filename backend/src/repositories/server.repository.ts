@@ -2,13 +2,19 @@ import { db } from '@/lib/db'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
 
-export const findAll = async (organizationId: string): Promise<DBServer[]> => {
-  return await db
+export const findAll = async (
+  organizationId: string,
+  clientId?: string,
+): Promise<DBServer[]> => {
+  let query = db
     .selectFrom('server')
     .where('organizationId', '=', organizationId)
-    .selectAll()
-    .orderBy('createdAt', 'desc')
-    .execute()
+
+  if (clientId) {
+    query = query.where('clientId', '=', clientId)
+  }
+
+  return await query.selectAll().orderBy('createdAt', 'desc').execute()
 }
 
 export const findById = async (
@@ -113,8 +119,11 @@ export const getServerWithCounts = async (
   }
 }
 
-export const getAllServersWithCounts = async (organizationId: string) => {
-  const servers = await findAll(organizationId)
+export const getAllServersWithCounts = async (
+  organizationId: string,
+  clientId?: string,
+) => {
+  const servers = await findAll(organizationId, clientId)
 
   const serversWithCounts = await Promise.all(
     servers.map(async (server) => {

@@ -4,6 +4,7 @@ import {
   createCipheriv,
   createDecipheriv,
 } from 'crypto'
+import * as clientRepo from '@/repositories/client.repository'
 import * as integrationRepo from '@/repositories/integration.repository'
 import * as apiKeyRepo from '@/repositories/api-key.repository'
 import * as settingsRepo from '@/repositories/settings.repository'
@@ -12,6 +13,7 @@ import {
   IntegrationProvider,
   WorkspaceSettings,
   Integration,
+  Client,
   ApiKeyInfo,
   ApiKeyWithSecret,
 } from '@shared/types/src'
@@ -65,6 +67,180 @@ const generateApiKey = (): string => {
   const prefix = 'sk_live_'
   const randomPart = randomBytes(24).toString('hex')
   return `${prefix}${randomPart}`
+}
+
+const slugifyName = (name: string): string => {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+}
+
+const mapClient = (client: {
+  id: string
+  organizationId: string
+  name: string
+  slug: string
+  description: string | null
+  smartleadApiKey: string | null
+  smartleadIsActive: boolean
+  smartleadLastVerifiedAt: Date | null
+  createdAt: Date
+  updatedAt: Date
+  serverCount?: number
+  domainCount?: number
+  inboxCount?: number
+}): Client => ({
+  id: client.id,
+  organizationId: client.organizationId,
+  name: client.name,
+  slug: client.slug,
+  description: client.description,
+  hasSmartleadApiKey: Boolean(client.smartleadApiKey),
+  smartleadIsActive: client.smartleadIsActive,
+  smartleadLastVerifiedAt: client.smartleadLastVerifiedAt,
+  createdAt: client.createdAt,
+  updatedAt: client.updatedAt,
+  serverCount: client.serverCount,
+  domainCount: client.domainCount,
+  inboxCount: client.inboxCount,
+})
+
+const generateUniqueClientSlug = async (
+  organizationId: string,
+  name: string,
+): Promise<string> => {
+  const baseSlug =
+    slugifyName(name) || `client-${randomBytes(4).toString('hex')}`
+  let candidate = baseSlug
+  let suffix = 2
+
+  while (await clientRepo.findBySlug(organizationId, candidate)) {
+    candidate = `${baseSlug}-${suffix}`
+    suffix += 1
+  }
+
+  return candidate
+}
+
+// Client services
+export const listClients = async (
+  organizationId: string,
+): Promise<Client[]> => {
+  const clients = await clientRepo.getAllWithCounts(organizationId)
+  return clients.map(mapClient)
+}
+
+export const createClient = async (
+  organizationId: string,
+  data: {
+    name: string
+    description?: string
+    smartleadApiKey?: string
+  },
+): Promise<Client> => {
+  const slug = await generateUniqueClientSlug(organizationId, data.name)
+  const client = await clientRepo.create({
+    organizationId,
+    name: data.name.trim(),
+    slug,
+    description: data.description?.trim() || null,
+    ...(data.smartleadApiKey
+      ? { smartleadApiKey: encrypt(data.smartleadApiKey.trim()) }
+      : {}),
+    smartleadIsActive: true,
+  })
+
+  return mapClient(client)
+}
+
+export const updateClient = async (
+  organizationId: string,
+  clientId: string,
+  data: {
+    name?: string
+    description?: string | null
+    smartleadApiKey?: string
+    clearSmartleadApiKey?: boolean
+    smartleadIsActive?: boolean
+  },
+): Promise<Client> => {
+  const current = await clientRepo.findById(organizationId, clientId)
+  if (!current) {
+    throw new Error('Client not found')
+  }
+
+  const updateData: Record<string, unknown> = {}
+
+  if (data.name && data.name.trim() && data.name.trim() !== current.name) {
+    updateData.name = data.name.trim()
+    updateData.slug = await generateUniqueClientSlug(organizationId, data.name)
+  }
+
+  if (data.description !== undefined) {
+    updateData.description = data.description?.trim() || null
+  }
+
+  if (data.smartleadApiKey !== undefined) {
+    updateData.smartleadApiKey = encrypt(data.smartleadApiKey.trim())
+    updateData.smartleadIsActive = true
+  }
+
+  if (data.clearSmartleadApiKey) {
+    updateData.smartleadApiKey = null
+    updateData.smartleadIsActive = false
+    updateData.smartleadLastVerifiedAt = null
+  }
+
+  if (data.smartleadIsActive !== undefined) {
+    updateData.smartleadIsActive = data.smartleadIsActive
+  }
+
+  const client = await clientRepo.update(organizationId, clientId, updateData)
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  return mapClient(client)
+}
+
+export const deleteClient = async (
+  organizationId: string,
+  clientId: string,
+): Promise<void> => {
+  const deleted = await clientRepo.remove(organizationId, clientId)
+  if (!deleted) {
+    throw new Error('Client not found')
+  }
+}
+
+export const verifyClientSmartlead = async (
+  organizationId: string,
+  clientId: string,
+): Promise<{ success: boolean; message: string }> => {
+  const client = await clientRepo.findById(organizationId, clientId)
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  if (!client.smartleadApiKey) {
+    throw new Error('Client Smartlead integration not configured')
+  }
+
+  const result = await smartleadIntegration.verifyApiKey(
+    decrypt(client.smartleadApiKey),
+  )
+
+  if (result.valid) {
+    await clientRepo.update(organizationId, clientId, {
+      smartleadLastVerifiedAt: new Date(),
+      smartleadIsActive: true,
+    })
+  }
+
+  return { success: result.valid, message: result.message }
 }
 
 // Integration Services
@@ -298,4 +474,18 @@ export const getDecryptedIntegrationKey = async (
   )
   if (!integration || !integration.apiKey) return null
   return decrypt(integration.apiKey)
+}
+
+export const getSmartleadApiKeyForClient = async (
+  organizationId: string,
+  clientId?: string | null,
+): Promise<string | null> => {
+  if (clientId) {
+    const client = await clientRepo.findById(organizationId, clientId)
+    if (client?.smartleadApiKey && client.smartleadIsActive) {
+      return decrypt(client.smartleadApiKey)
+    }
+  }
+
+  return getDecryptedIntegrationKey(organizationId, 'smartlead')
 }

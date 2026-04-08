@@ -5,6 +5,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   GeneralSettingsTab,
   TeamTab,
+  ClientsTab,
   IntegrationsTab,
   ApiKeysTab,
   BillingTab,
@@ -33,6 +34,7 @@ export default function SettingsPage() {
         <TabsList className="w-full justify-start">
           <TabsTrigger value="general">General</TabsTrigger>
           <TabsTrigger value="team">Team</TabsTrigger>
+          <TabsTrigger value="clients">Clients</TabsTrigger>
           <TabsTrigger value="integrations">Integrations</TabsTrigger>
           <TabsTrigger value="api-keys">API Keys</TabsTrigger>
           {canManageSettings && <TabsTrigger value="billing">Billing</TabsTrigger>}
@@ -52,6 +54,16 @@ export default function SettingsPage() {
         <TabsContent value="team">
           {activeOrganization ? (
             <TeamTab />
+          ) : (
+            <div className="text-center py-8 text-muted-foreground">
+              No organization selected
+            </div>
+          )}
+        </TabsContent>
+
+        <TabsContent value="clients">
+          {activeOrganization ? (
+            <ClientsTab />
           ) : (
             <div className="text-center py-8 text-muted-foreground">
               No organization selected

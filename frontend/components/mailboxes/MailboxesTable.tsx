@@ -16,6 +16,7 @@ export interface MailboxRowData {
   displayName: string;
   serverId: string;
   serverName?: string;
+  clientName?: string;
   status: string;
   dailySent: number;
   dailyLimit: number;
@@ -141,7 +142,10 @@ function MailboxRow({
           </div>
           <div>
             <p className="font-medium text-gray-900">{mailbox.email}</p>
-            <p className="text-xs text-gray-500">{mailbox.displayName}</p>
+            <p className="text-xs text-gray-500">
+              {mailbox.displayName}
+              {mailbox.clientName ? ` · ${mailbox.clientName}` : ''}
+            </p>
           </div>
         </div>
       </td>
@@ -283,6 +287,7 @@ interface BulkActionsBarProps {
   selectedCount: number;
   onEnableWarmup: () => void;
   onDisableWarmup: () => void;
+  onRegisterSmartlead: () => void;
   onDelete: () => void;
   onClear: () => void;
 }
@@ -291,6 +296,7 @@ export function BulkActionsBar({
   selectedCount,
   onEnableWarmup,
   onDisableWarmup,
+  onRegisterSmartlead,
   onDelete,
   onClear,
 }: BulkActionsBarProps) {
@@ -308,6 +314,9 @@ export function BulkActionsBar({
         </Button>
         <Button variant="outline" size="sm" onClick={onDisableWarmup}>
           Disable Warmup
+        </Button>
+        <Button variant="outline" size="sm" onClick={onRegisterSmartlead}>
+          Register Smartlead
         </Button>
         <Button variant="outline" size="sm" onClick={onDelete} className="text-red-600 hover:text-red-700">
           <Trash2 className="mr-1 h-3 w-3" />

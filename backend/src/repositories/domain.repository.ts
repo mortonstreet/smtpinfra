@@ -109,6 +109,7 @@ export const updateDnsStatus = async (
 export const getDomainsWithInboxCount = async (
   organizationId: string,
   serverId?: string,
+  clientId?: string,
 ) => {
   let query = db
     .selectFrom('domain')
@@ -116,6 +117,10 @@ export const getDomainsWithInboxCount = async (
 
   if (serverId) {
     query = query.where('domain.serverId', '=', serverId)
+  }
+
+  if (clientId) {
+    query = query.where('domain.clientId', '=', clientId)
   }
 
   const domains = await query.selectAll().orderBy('createdAt', 'desc').execute()

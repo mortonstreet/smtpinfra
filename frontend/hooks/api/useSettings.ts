@@ -7,6 +7,7 @@ import { get, patch, post, del } from '@/lib/api';
 import {
   WorkspaceSettings,
   Integration,
+  Client,
   ApiKeyInfo,
   ApiKeyWithSecret,
   IntegrationProvider
@@ -55,6 +56,10 @@ interface IntegrationsResponse {
   integrations: Integration[];
 }
 
+interface ClientsResponse {
+  clients: Client[];
+}
+
 interface IntegrationResponse {
   integration: Integration;
 }
@@ -62,6 +67,10 @@ interface IntegrationResponse {
 interface VerifyIntegrationResponse {
   success: boolean;
   message: string;
+}
+
+interface ClientResponse {
+  client: Client;
 }
 
 export function useIntegrations() {
@@ -75,6 +84,106 @@ export function useIntegrations() {
       return result.integrations;
     },
     enabled: !!orgId,
+  });
+}
+
+export function useClients() {
+  const { data: activeOrganization } = useActiveOrganization();
+  const orgId = activeOrganization?.id;
+
+  return useQuery({
+    queryKey: QUERY_KEYS.workspaceClients(orgId),
+    queryFn: async () => {
+      const result = await get<ClientsResponse>(ENDPOINTS.WORKSPACES.CLIENTS.LIST(orgId!));
+      return result.clients;
+    },
+    enabled: !!orgId,
+  });
+}
+
+export function useCreateClient() {
+  const queryClient = useQueryClient();
+  const { data: activeOrganization } = useActiveOrganization();
+
+  return useMutation({
+    mutationFn: async (params: { name: string; description?: string; smartleadApiKey?: string }) => {
+      if (!activeOrganization?.id) throw new Error('No active organization');
+      const result = await post<ClientResponse>(
+        ENDPOINTS.WORKSPACES.CLIENTS.CREATE(activeOrganization.id),
+        params
+      );
+      return result.client;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.workspaceClients(activeOrganization?.id) });
+    },
+  });
+}
+
+export function useUpdateClient() {
+  const queryClient = useQueryClient();
+  const { data: activeOrganization } = useActiveOrganization();
+
+  return useMutation({
+    mutationFn: async (params: {
+      clientId: string;
+      name?: string;
+      description?: string | null;
+      smartleadApiKey?: string;
+      clearSmartleadApiKey?: boolean;
+      smartleadIsActive?: boolean;
+    }) => {
+      if (!activeOrganization?.id) throw new Error('No active organization');
+      const { clientId, ...data } = params;
+      const result = await patch<ClientResponse>(
+        ENDPOINTS.WORKSPACES.CLIENTS.UPDATE(activeOrganization.id, clientId),
+        data
+      );
+      return result.client;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.workspaceClients(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(activeOrganization?.id) });
+    },
+  });
+}
+
+export function useDeleteClient() {
+  const queryClient = useQueryClient();
+  const { data: activeOrganization } = useActiveOrganization();
+
+  return useMutation({
+    mutationFn: async (clientId: string) => {
+      if (!activeOrganization?.id) throw new Error('No active organization');
+      await del(ENDPOINTS.WORKSPACES.CLIENTS.DELETE(activeOrganization.id, clientId));
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.workspaceClients(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(activeOrganization?.id) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(activeOrganization?.id) });
+    },
+  });
+}
+
+export function useVerifyClientSmartlead() {
+  const queryClient = useQueryClient();
+  const { data: activeOrganization } = useActiveOrganization();
+
+  return useMutation({
+    mutationFn: async (clientId: string) => {
+      if (!activeOrganization?.id) throw new Error('No active organization');
+      return await post<VerifyIntegrationResponse>(
+        ENDPOINTS.WORKSPACES.CLIENTS.VERIFY_SMARTLEAD(activeOrganization.id, clientId)
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.workspaceClients(activeOrganization?.id) });
+    },
   });
 }
 

@@ -10,6 +10,7 @@ interface ServerSshConfig {
   host?: string
   port?: number
   pdnsApiKey?: string
+  nameservers?: Array<{ host: string; ip?: string }>
 }
 
 export interface ProvisionResult {
@@ -41,6 +42,7 @@ async function getSshTarget(
   serverIp: string
   hostname: string
   pdnsApiKey?: string
+  nameservers?: string[]
 } | null> {
   const server = await db
     .selectFrom('server')
@@ -60,6 +62,7 @@ async function getSshTarget(
     serverIp: server.ipAddress,
     hostname: server.hostname,
     pdnsApiKey: sshConfig?.pdnsApiKey,
+    nameservers: sshConfig?.nameservers?.map((nameserver) => nameserver.host),
   }
 }
 
@@ -356,7 +359,7 @@ export async function provisionDomain(
     }
   }
 
-  const { target, serverIp, hostname, pdnsApiKey } = serverInfo
+  const { target, serverIp, hostname, pdnsApiKey, nameservers } = serverInfo
   const ips = allServerIps || [serverIp]
 
   logger.info(
@@ -409,7 +412,13 @@ export async function provisionDomain(
       ? rrsets
       : rrsets.filter((rs) => !rs.name.includes('_domainkey'))
 
-    await powerdns.createZone(target, apiKey, domainName, filteredRrsets)
+    await powerdns.createZone(
+      target,
+      apiKey,
+      domainName,
+      filteredRrsets,
+      nameservers,
+    )
     steps.push({ step: 'powerdns_zone', success: true })
   } catch (err) {
     steps.push({

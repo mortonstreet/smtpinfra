@@ -238,27 +238,28 @@ async function processDomainDnsCheck(organizationId: string, domainId: string) {
 
   // Get DNS status from domain record
   const dnsStatus = domain.dnsStatus as {
-    spf?: { valid: boolean }
-    dkim?: { valid: boolean }
-    dmarc?: { valid: boolean }
+    spf?: { valid?: boolean; verified?: boolean }
+    dkim?: { valid?: boolean; verified?: boolean }
+    dmarc?: { valid?: boolean; verified?: boolean }
   }
+
+  const spfValid = dnsStatus?.spf?.valid ?? dnsStatus?.spf?.verified ?? false
+  const dkimValid = dnsStatus?.dkim?.valid ?? dnsStatus?.dkim?.verified ?? false
+  const dmarcValid =
+    dnsStatus?.dmarc?.valid ?? dnsStatus?.dmarc?.verified ?? false
 
   const authStatus = {
     spf: {
-      valid: dnsStatus?.spf?.valid ?? false,
-      issues: dnsStatus?.spf?.valid ? [] : ['SPF record not found or invalid'],
+      valid: spfValid,
+      issues: spfValid ? [] : ['SPF record not found or invalid'],
     },
     dkim: {
-      valid: dnsStatus?.dkim?.valid ?? false,
-      issues: dnsStatus?.dkim?.valid
-        ? []
-        : ['DKIM record not found or invalid'],
+      valid: dkimValid,
+      issues: dkimValid ? [] : ['DKIM record not found or invalid'],
     },
     dmarc: {
-      valid: dnsStatus?.dmarc?.valid ?? false,
-      issues: dnsStatus?.dmarc?.valid
-        ? []
-        : ['DMARC record not found or invalid'],
+      valid: dmarcValid,
+      issues: dmarcValid ? [] : ['DMARC record not found or invalid'],
     },
   }
 

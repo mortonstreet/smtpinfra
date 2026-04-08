@@ -1,12 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useSession } from "@/lib/auth-client";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import AuthCard from "@/components/AuthCard";
 import Button from "@/components/ui/button";
 
-export default function AcceptInvitationPage() {
+function AcceptInvitationPageContent() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
   const params = useParams();
@@ -142,3 +142,16 @@ export default function AcceptInvitationPage() {
   );
 }
 
+export default function AcceptInvitationPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen grid place-items-center p-6">
+          <div className="text-muted-foreground">Loading...</div>
+        </div>
+      }
+    >
+      <AcceptInvitationPageContent />
+    </Suspense>
+  );
+}

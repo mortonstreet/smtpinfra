@@ -5,6 +5,10 @@ import {
   provisionMailbox,
   deprovisionMailbox,
 } from '@/services/provision.service'
+import {
+  provisionDomain as provisionDomainDns,
+  deprovisionDomain as deprovisionDomainDns,
+} from '@/services/dns-provision.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -255,6 +259,14 @@ export const createDomain = async (data: CreateDomainRequest) => {
     throw new Error('Domain already exists')
   }
 
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+
   const domain = await domainRepository.create({
     organizationId: data.organizationId,
     serverId: data.serverId,
@@ -270,6 +282,70 @@ export const createDomain = async (data: CreateDomainRequest) => {
     message: `Domain "${data.name}" created`,
     metadata: { domainId: domain.id, serverId: data.serverId },
   })
+
+  // Auto-provision DNS on the mail server (PowerDNS zone, DKIM keys,
+  // OpenDKIM config, Postfix virtual domain). Runs in background so
+  // the API response isn't delayed by SSH operations.
+  provisionDomainDns(data.organizationId, data.serverId, data.name)
+    .then(async (result) => {
+      // Store the generated DNS records (including DKIM public key) in the domain
+      const dnsRecords = {
+        ...(data.dnsRecords || {}),
+        spf: result.dnsRecords.spf,
+        dkim: result.dnsRecords.dkim
+          ? {
+              selector: result.dnsRecords.dkim.selector,
+              publicKey: result.dnsRecords.dkim.publicKey,
+              host: result.dnsRecords.dkim.host,
+            }
+          : undefined,
+        dmarc: result.dnsRecords.dmarc,
+        mx: result.dnsRecords.mx,
+      }
+
+      // Build initial DNS status from provisioning results
+      const powerDnsStep = result.steps.find(
+        (step) => step.step === 'powerdns_zone',
+      )
+      const dnsStatus: Record<string, unknown> = {
+        provisioned: result.success,
+        provisionedAt: new Date().toISOString(),
+        provisionSteps: result.steps,
+      }
+      if (powerDnsStep && !powerDnsStep.success) {
+        dnsStatus.provisionError = powerDnsStep.error
+      }
+
+      await domainRepository.update(data.organizationId, domain.id, {
+        dnsRecords,
+        dnsStatus,
+      })
+
+      const failedSteps = result.steps.filter((s) => !s.success)
+      if (failedSteps.length > 0) {
+        await createLog({
+          organizationId: data.organizationId,
+          level: 'warning',
+          category: 'server',
+          message: `DNS provisioning partially failed for "${data.name}": ${failedSteps.map((s) => s.step).join(', ')}`,
+          metadata: { domainId: domain.id, steps: result.steps },
+        })
+      } else {
+        await createLog({
+          organizationId: data.organizationId,
+          level: 'info',
+          category: 'server',
+          message: `DNS fully provisioned for "${data.name}" (PowerDNS + DKIM + OpenDKIM + Postfix)`,
+          metadata: { domainId: domain.id, dkimSelector: result.dkimSelector },
+        })
+      }
+    })
+    .catch((err) => {
+      logger.warn(
+        { error: err, domain: data.name },
+        'Background DNS provisioning failed',
+      )
+    })
 
   return domain
 }
@@ -303,6 +379,16 @@ export const deleteDomain = async (
       message: `Domain "${domain.name}" deleted`,
       metadata: { domainId },
     })
+
+    // Deprovision DNS on the mail server (PowerDNS zone, OpenDKIM, Postfix)
+    deprovisionDomainDns(organizationId, domain.serverId, domain.name).catch(
+      (err) => {
+        logger.warn(
+          { error: err, domain: domain.name },
+          'Background DNS deprovisioning failed',
+        )
+      },
+    )
   }
 
   return deleted
@@ -318,6 +404,10 @@ export const verifyDomainDns = async (
   }
 
   const domainName = domain.name
+  const existingDnsStatus =
+    typeof domain.dnsStatus === 'string'
+      ? (JSON.parse(domain.dnsStatus) as Record<string, unknown>)
+      : ((domain.dnsStatus as Record<string, unknown> | null) ?? {})
   const dnsStatus: {
     spf: {
       verified: boolean
@@ -434,7 +524,10 @@ export const verifyDomainDns = async (
   return await domainRepository.updateDnsStatus(
     organizationId,
     domainId,
-    dnsStatus,
+    {
+      ...existingDnsStatus,
+      ...dnsStatus,
+    },
     verifiedAt,
   )
 }

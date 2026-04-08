@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { X, Mail, Eye, EyeOff } from "lucide-react";
 import { useCreateInbox, useServers, useDomains, type Domain } from "@/hooks/api/useServers";
 import { toast } from "sonner";
@@ -38,22 +38,16 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
   const domains = initialDomains || (fetchedDomains ?? []);
   const isLoadingDomains = !initialDomains && domainsLoading;
 
-  // Auto-fill SMTP credentials from the selected server
-  useEffect(() => {
-    if (!effectiveServerId || !servers) return;
-    const server = servers.find((s) => s.id === effectiveServerId);
-    if (!server) return;
-    const smtp = typeof server.smtpConfig === 'string'
-      ? JSON.parse(server.smtpConfig)
-      : server.smtpConfig;
-    if (smtp?.username || smtp?.password) {
-      setFormData((prev) => ({
-        ...prev,
-        username: prev.username || smtp.username || '',
-        password: prev.password || smtp.password || '',
-      }));
-    }
-  }, [effectiveServerId, servers]);
+  const selectedServer = servers?.find((server) => server.id === effectiveServerId);
+  const smtpDefaults = selectedServer
+    ? (
+        typeof selectedServer.smtpConfig === "string"
+          ? JSON.parse(selectedServer.smtpConfig)
+          : selectedServer.smtpConfig
+      )
+    : null;
+  const resolvedUsername = formData.username || smtpDefaults?.username || "";
+  const resolvedPassword = formData.password || smtpDefaults?.password || "";
 
   const selectedDomain = domains.find((d) => d.id === formData.domainId);
   const email = formData.localPart && selectedDomain
@@ -81,7 +75,7 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
       return;
     }
 
-    if (!formData.username || !formData.password) {
+    if (!resolvedUsername || !resolvedPassword) {
       toast.error("Please enter SMTP credentials");
       return;
     }
@@ -93,8 +87,8 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
         email,
         displayName: formData.displayName,
         smtpCredentials: {
-          username: formData.username,
-          password: formData.password,
+          username: resolvedUsername,
+          password: resolvedPassword,
         },
         sendingLimits: {
           dailyLimit: formData.dailyLimit,
@@ -260,7 +254,7 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
                     <input
                       type="text"
                       name="username"
-                      value={formData.username}
+                      value={resolvedUsername}
                       onChange={handleChange}
                       placeholder="username"
                       className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
@@ -274,7 +268,7 @@ export default function AddInboxModal({ isOpen, onClose, serverId: initialServer
                       <input
                         type={showPassword ? "text" : "password"}
                         name="password"
-                        value={formData.password}
+                        value={resolvedPassword}
                         onChange={handleChange}
                         placeholder="password"
                         className="w-full px-3 py-2 pr-10 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import AuthCard from "@/components/AuthCard";
 import Input from '@/components/ui/input';
 import Button from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useSignUpEmail } from "@/hooks/api/useAuth";
 
-export default function SignupPage() {
+function SignupPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
@@ -92,5 +92,19 @@ export default function SignupPage() {
         </form>
       </AuthCard>
     </div>
+  );
+}
+
+export default function SignupPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen grid place-items-center p-6">
+          <div className="text-muted-foreground">Loading...</div>
+        </div>
+      }
+    >
+      <SignupPageContent />
+    </Suspense>
   );
 }

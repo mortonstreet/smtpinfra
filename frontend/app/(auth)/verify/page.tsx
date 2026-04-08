@@ -1,12 +1,12 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import AuthCard from "@/components/AuthCard";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useVerifyEmail, useSendVerificationEmail } from "@/hooks/api/useAuth";
 import { useSession } from "@/lib/auth-client";
 
-export default function VerifyEmailPage() {
+function VerifyEmailPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [verified, setVerified] = useState(false);
@@ -187,5 +187,19 @@ export default function VerifyEmailPage() {
         </div>
       </AuthCard>
     </div>
+  );
+}
+
+export default function VerifyEmailPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen grid place-items-center p-6">
+          <div className="text-muted-foreground">Loading...</div>
+        </div>
+      }
+    >
+      <VerifyEmailPageContent />
+    </Suspense>
   );
 }

@@ -1,0 +1,397 @@
+import { execSsh, SshTarget } from '@/integrations/ssh.integration'
+import logger from '@/lib/logger'
+
+// ── Types ──────────────────────────────────────────────────────────────────
+
+export interface PdnsRecord {
+  content: string
+  disabled: boolean
+}
+
+export interface PdnsRRSet {
+  name: string
+  type: string
+  ttl: number
+  changetype?: 'REPLACE' | 'DELETE'
+  records: PdnsRecord[]
+}
+
+interface PdnsZone {
+  name: string
+  kind: string
+  nameservers: string[]
+  rrsets?: PdnsRRSet[]
+}
+
+interface PdnsApiResponse {
+  error?: string
+  [key: string]: unknown
+}
+
+const PDNS_API_BASE = 'http://127.0.0.1:8081/api/v1/servers/localhost'
+
+// ── Helpers ────────────────────────────────────────────────────────────────
+
+/** Ensure zone/record names end with a dot (FQDN) */
+function fqdn(name: string): string {
+  return name.endsWith('.') ? name : `${name}.`
+}
+
+/**
+ * Execute a curl command against the local PowerDNS API via SSH.
+ * Uses base64-encoded body to avoid shell quoting issues.
+ */
+async function pdnsCurl(
+  target: SshTarget,
+  apiKey: string,
+  method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; data: PdnsApiResponse | null }> {
+  let cmd: string
+
+  if (body) {
+    const json = JSON.stringify(body)
+    const b64 = Buffer.from(json).toString('base64')
+    cmd = `echo '${b64}' | base64 -d | curl -s -w '\\n%{http_code}' -X ${method} '${PDNS_API_BASE}${path}' -H 'X-API-Key: ${apiKey}' -H 'Content-Type: application/json' -d @-`
+  } else {
+    cmd = `curl -s -w '\\n%{http_code}' -X ${method} '${PDNS_API_BASE}${path}' -H 'X-API-Key: ${apiKey}'`
+  }
+
+  const result = await execSsh(target, cmd)
+
+  if (result.code !== 0) {
+    logger.error(
+      { stderr: result.stderr, code: result.code, path },
+      'PowerDNS curl command failed',
+    )
+    throw new Error(`PowerDNS API call failed: ${result.stderr}`)
+  }
+
+  // Parse response — last line is HTTP status code
+  const lines = result.stdout.trim().split('\n')
+  const statusCode = parseInt(lines.pop() || '0', 10)
+  const responseBody = lines.join('\n').trim()
+
+  let data: PdnsApiResponse | null = null
+  if (responseBody) {
+    try {
+      data = JSON.parse(responseBody)
+    } catch {
+      // Some endpoints return empty body on success
+      data = null
+    }
+  }
+
+  return { status: statusCode, data }
+}
+
+// ── Public API ─────────────────────────────────────────────────────────────
+
+/**
+ * Resolve the PowerDNS API key, preferring an explicit fallback.
+ * If no fallback is provided, read the plaintext value from pdns.conf.
+ */
+export async function getApiKey(
+  target: SshTarget,
+  fallbackKey?: string,
+): Promise<string> {
+  if (fallbackKey?.trim()) {
+    return fallbackKey.trim()
+  }
+
+  const result = await execSsh(
+    target,
+    "sudo grep -E '^api-key=' /etc/powerdns/pdns.conf 2>/dev/null | head -1 | cut -d= -f2 | tr -d ' \\n'",
+  )
+
+  if (result.code === 0 && result.stdout.trim()) {
+    const apiKey = result.stdout.trim()
+    if (/^(?:\$|argon2|pbkdf2)/i.test(apiKey)) {
+      throw new Error(
+        'PowerDNS API key in pdns.conf appears hashed; set PDNS_API_KEY in the backend environment',
+      )
+    }
+    return apiKey
+  }
+
+  throw new Error(
+    'Could not read PowerDNS API key from /etc/powerdns/pdns.conf and no PDNS_API_KEY fallback was provided',
+  )
+}
+
+async function setZoneMetadata(
+  target: SshTarget,
+  zoneName: string,
+  kind: string,
+  metadataKey: string,
+  metadataValues: string[],
+): Promise<void> {
+  const values = metadataValues.filter(Boolean)
+  if (values.length === 0) return
+
+  const quotedValues = values.map((value) => `'${value}'`).join(' ')
+  const commands = [
+    `sudo pdnsutil zone set-kind '${zoneName}' '${kind}' 2>/dev/null || sudo pdnsutil set-kind '${zoneName}' '${kind}'`,
+    `sudo pdnsutil metadata set '${zoneName}' '${metadataKey}' ${quotedValues} 2>/dev/null || sudo pdnsutil set-meta '${zoneName}' '${metadataKey}' ${quotedValues}`,
+  ]
+
+  const result = await execSsh(target, commands.join(' && '))
+  if (result.code !== 0) {
+    logger.error(
+      { zone: zoneName, metadataKey, stderr: result.stderr, code: result.code },
+      'Failed to configure PowerDNS zone metadata',
+    )
+    throw new Error(
+      `PowerDNS metadata configuration failed: ${result.stderr || 'unknown error'}`,
+    )
+  }
+}
+
+/**
+ * Create a new DNS zone with initial records.
+ * Returns true if created, false if zone already exists.
+ */
+export async function createZone(
+  target: SshTarget,
+  apiKey: string,
+  zoneName: string,
+  rrsets: PdnsRRSet[],
+): Promise<boolean> {
+  const zone: PdnsZone = {
+    name: fqdn(zoneName),
+    kind: 'Master',
+    nameservers: ['ns1.smtpinfra.com.', 'ns2.smtpinfra.com.'],
+    rrsets,
+  }
+
+  const { status, data } = await pdnsCurl(
+    target,
+    apiKey,
+    'POST',
+    '/zones',
+    zone,
+  )
+
+  if (status === 201) {
+    await setZoneMetadata(target, zoneName, 'MASTER', 'ALLOW-AXFR-FROM', [
+      'AUTO-NS',
+    ])
+    logger.info({ zone: zoneName }, 'PowerDNS zone created')
+    return true
+  }
+
+  // 409 = zone already exists — fall back to patching records
+  if (status === 409) {
+    logger.info(
+      { zone: zoneName },
+      'PowerDNS zone already exists, patching records',
+    )
+    await patchRecords(target, apiKey, zoneName, rrsets)
+    await setZoneMetadata(target, zoneName, 'MASTER', 'ALLOW-AXFR-FROM', [
+      'AUTO-NS',
+    ])
+    return false
+  }
+
+  logger.error(
+    { zone: zoneName, status, response: data },
+    'Failed to create PowerDNS zone',
+  )
+  throw new Error(
+    `PowerDNS zone creation failed (${status}): ${data?.error || 'unknown error'}`,
+  )
+}
+
+/**
+ * Update records in an existing zone (PATCH).
+ * Each rrset must have changetype set.
+ */
+export async function patchRecords(
+  target: SshTarget,
+  apiKey: string,
+  zoneName: string,
+  rrsets: PdnsRRSet[],
+): Promise<void> {
+  // Ensure all rrsets have changetype
+  const patchedRrsets = rrsets.map((rs) => ({
+    ...rs,
+    changetype: rs.changetype || ('REPLACE' as const),
+  }))
+
+  const { status, data } = await pdnsCurl(
+    target,
+    apiKey,
+    'PATCH',
+    `/zones/${fqdn(zoneName)}`,
+    { rrsets: patchedRrsets },
+  )
+
+  if (status === 204 || status === 200) {
+    logger.info(
+      { zone: zoneName, recordCount: rrsets.length },
+      'PowerDNS records patched',
+    )
+    return
+  }
+
+  logger.error(
+    { zone: zoneName, status, response: data },
+    'Failed to patch PowerDNS records',
+  )
+  throw new Error(
+    `PowerDNS record patch failed (${status}): ${data?.error || 'unknown error'}`,
+  )
+}
+
+/**
+ * Delete a DNS zone.
+ */
+export async function deleteZone(
+  target: SshTarget,
+  apiKey: string,
+  zoneName: string,
+): Promise<void> {
+  const { status, data } = await pdnsCurl(
+    target,
+    apiKey,
+    'DELETE',
+    `/zones/${fqdn(zoneName)}`,
+  )
+
+  if (status === 204 || status === 200) {
+    logger.info({ zone: zoneName }, 'PowerDNS zone deleted')
+    return
+  }
+
+  // 404 = zone doesn't exist — that's fine for cleanup
+  if (status === 404) {
+    logger.info({ zone: zoneName }, 'PowerDNS zone not found (already deleted)')
+    return
+  }
+
+  logger.error(
+    { zone: zoneName, status, response: data },
+    'Failed to delete PowerDNS zone',
+  )
+  throw new Error(
+    `PowerDNS zone deletion failed (${status}): ${data?.error || 'unknown error'}`,
+  )
+}
+
+/**
+ * Check if a zone exists in PowerDNS.
+ */
+export async function zoneExists(
+  target: SshTarget,
+  apiKey: string,
+  zoneName: string,
+): Promise<boolean> {
+  const { status } = await pdnsCurl(
+    target,
+    apiKey,
+    'GET',
+    `/zones/${fqdn(zoneName)}`,
+  )
+  return status === 200
+}
+
+// ── Record Builders ────────────────────────────────────────────────────────
+
+/** Build an A record RRSet */
+export function aRecord(name: string, ip: string, ttl = 3600): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'A',
+    ttl,
+    changetype: 'REPLACE',
+    records: [{ content: ip, disabled: false }],
+  }
+}
+
+/** Build an MX record RRSet */
+export function mxRecord(
+  name: string,
+  mailserver: string,
+  priority = 10,
+  ttl = 3600,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'MX',
+    ttl,
+    changetype: 'REPLACE',
+    records: [{ content: `${priority} ${fqdn(mailserver)}`, disabled: false }],
+  }
+}
+
+/** Build a TXT record RRSet */
+export function txtRecord(name: string, value: string, ttl = 3600): PdnsRRSet {
+  // PowerDNS requires TXT content to be quoted
+  const quoted = value.startsWith('"') ? value : `"${value}"`
+  return {
+    name: fqdn(name),
+    type: 'TXT',
+    ttl,
+    changetype: 'REPLACE',
+    records: [{ content: quoted, disabled: false }],
+  }
+}
+
+/** Build SPF record */
+export function spfRecord(
+  domain: string,
+  serverIps: string[],
+  ttl = 3600,
+): PdnsRRSet {
+  const ipParts = serverIps.map((ip) => `ip4:${ip}`).join(' ')
+  return txtRecord(domain, `v=spf1 ${ipParts} ~all`, ttl)
+}
+
+/** Build DMARC record */
+export function dmarcRecord(
+  domain: string,
+  policy = 'none',
+  ttl = 3600,
+): PdnsRRSet {
+  return txtRecord(
+    `_dmarc.${domain}`,
+    `v=DMARC1; p=${policy}; rua=mailto:dmarc@${domain}`,
+    ttl,
+  )
+}
+
+/** Build DKIM record */
+export function dkimRecord(
+  domain: string,
+  publicKey: string,
+  selector = 'default',
+  ttl = 3600,
+): PdnsRRSet {
+  return txtRecord(
+    `${selector}._domainkey.${domain}`,
+    `v=DKIM1; h=sha256; k=rsa; p=${publicKey}`,
+    ttl,
+  )
+}
+
+/**
+ * Build the complete set of DNS records for an email domain.
+ */
+export function buildEmailDomainRecords(
+  domain: string,
+  serverIp: string,
+  mailserverHostname: string,
+  dkimPublicKey: string,
+  dkimSelector = 'default',
+  allServerIps?: string[],
+): PdnsRRSet[] {
+  const ips = allServerIps || [serverIp]
+  return [
+    aRecord(domain, serverIp),
+    mxRecord(domain, mailserverHostname),
+    spfRecord(domain, ips),
+    dkimRecord(domain, dkimPublicKey, dkimSelector),
+    dmarcRecord(domain),
+  ]
+}

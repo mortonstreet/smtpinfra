@@ -82,21 +82,39 @@ export const GetDomainRequestSchema = z.object({
 
 export const DnsRecordsSchema = z.object({
   spf: z.string().optional(),
-  dkim: z.object({
-    selector: z.string(),
-    publicKey: z.string(),
-  }).optional(),
+  dkim: z
+    .object({
+      selector: z.string(),
+      publicKey: z.string(),
+      host: z.string().optional(),
+    })
+    .optional(),
   dmarc: z.string().optional(),
-  mx: z.array(z.object({
-    priority: z.number(),
-    host: z.string(),
-  })).optional(),
+  mx: z
+    .array(
+      z.object({
+        priority: z.number(),
+        host: z.string(),
+      }),
+    )
+    .optional(),
 })
+
+const DomainNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(253)
+  .regex(
+    /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
+    'Invalid domain name',
+  )
 
 export const CreateDomainRequestSchema = z.object({
   organizationId: z.string(),
   serverId: z.string(),
-  name: z.string().min(1).max(253),
+  name: DomainNameSchema,
   dnsRecords: DnsRecordsSchema.optional(),
 })
 

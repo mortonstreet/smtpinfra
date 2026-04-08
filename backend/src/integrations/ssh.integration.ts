@@ -18,7 +18,7 @@ export async function execSsh(
   const privateKey = config.ssh?.provisionPrivateKey
   if (!privateKey) {
     throw new Error(
-      'SSH_PROVISION_PRIVATE_KEY is not set — cannot provision mailbox via SSH',
+      'SSH_PROVISION_PRIVATE_KEY is not set — cannot run provisioning over SSH',
     )
   }
 

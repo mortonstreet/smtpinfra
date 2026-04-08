@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { withId, withIdAndTimestamps } from './utils'
-import { sql } from 'kysely'
+import { sql, type SqlBool } from 'kysely'
 
 // ==========================================
 // IP Reputation Repository
@@ -304,7 +304,7 @@ export const findWarmupOverviewByOrganization = async (
     )
     .where('inbox.organizationId', '=', organizationId)
     .where('inbox.status', 'in', ['active', 'warming'])
-    .where(sql`inbox."warmupConfig"->>'enabled' = 'true'`)
+    .where(sql<SqlBool>`inbox."warmupConfig"->>'enabled' = 'true'`)
     .select([
       'inbox.id as inboxId',
       'inbox.email',

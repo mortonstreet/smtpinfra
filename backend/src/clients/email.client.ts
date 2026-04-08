@@ -1,4 +1,5 @@
 import { transporter } from '@/lib/email'
+import logger from '@/lib/logger'
 
 export const sendEmail = async (to: string, subject: string, text: string) => {
   await transporter.sendMail({
@@ -128,11 +129,12 @@ export const sendResetPasswordEmail = async (to: string, url: string) => {
 }
 
 export const sendMagicLinkOTP = async (to: string, otp: string) => {
-  await transporter.sendMail({
-    from: 'SMTP INFRA <noreply@smtpinfra.com>',
-    to,
-    subject: `${otp} is your verification code`,
-    html: `
+  try {
+    const result = await transporter.sendMail({
+      from: 'SMTP INFRA <noreply@smtpinfra.com>',
+      to,
+      subject: `${otp} is your verification code`,
+      html: `
       <!DOCTYPE html>
       <html>
       <head>
@@ -182,7 +184,18 @@ export const sendMagicLinkOTP = async (to: string, otp: string) => {
       </body>
       </html>
     `,
-  })
+    })
+    logger.info(
+      { to, messageId: result.messageId },
+      'Magic link OTP email sent',
+    )
+  } catch (error) {
+    logger.error(
+      { to, error: error instanceof Error ? error.message : error },
+      'Failed to send magic link OTP email via Resend',
+    )
+    throw error
+  }
 }
 
 export const sendOrganizationInvitation = async ({

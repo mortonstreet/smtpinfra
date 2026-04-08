@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 "use client";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import AuthCard from "@/components/AuthCard";
 import Input from '@/components/ui/input';
 import Button from "@/components/ui/button";
@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForgotPassword, useResetPassword } from "@/hooks/api/useAuth";
 
-export default function ResetPasswordPage() {
+function ResetPasswordPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
@@ -224,3 +224,16 @@ export default function ResetPasswordPage() {
   );
 }
 
+export default function ResetPasswordPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen grid place-items-center p-6">
+          <div className="text-muted-foreground">Loading...</div>
+        </div>
+      }
+    >
+      <ResetPasswordPageContent />
+    </Suspense>
+  );
+}

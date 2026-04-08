@@ -148,6 +148,9 @@ export const createDomainController: AuthRequestHandler<
     if (error instanceof Error && error.message === 'Domain already exists') {
       return res.status(409).json({ error: error.message })
     }
+    if (error instanceof Error && error.message === 'Server not found') {
+      return res.status(404).json({ error: error.message })
+    }
     throw error
   }
 }

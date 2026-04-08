@@ -36,6 +36,7 @@ const envSchema = z.object({
   STRIPE_WEBHOOK_SECRET: z.string(),
   RESEND_API_KEY: z.string().default(''),
   MCP_API_KEY: z.string().default(''),
+  PDNS_API_KEY: z.string().optional(),
   // Pusher/Soketi
   PUSHER_ENABLED: z
     .string()
@@ -101,6 +102,9 @@ export const config = {
   },
   resend: {
     apiKey: env.RESEND_API_KEY,
+  },
+  powerdns: {
+    apiKey: env.PDNS_API_KEY,
   },
   mcp: {
     apiKey: env.MCP_API_KEY,

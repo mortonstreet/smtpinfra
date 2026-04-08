@@ -75,12 +75,19 @@ async function fetchEmailsFromImap(
         { envelope: true, source: true },
       )) {
         try {
+          if (!message.source || !message.envelope) {
+            continue
+          }
+
           const parsed = await simpleParser(message.source)
 
           const fromAddr = message.envelope.from?.[0]
           const toAddr = message.envelope.to?.[0]
 
           if (!fromAddr) continue
+
+          const parsedHtml =
+            typeof parsed.html === 'string' ? parsed.html : undefined
 
           const fromEmail = fromAddr.address ?? ''
           const toEmail = toAddr?.address ?? ''
@@ -93,8 +100,8 @@ async function fetchEmailsFromImap(
             fromName: fromAddr.name || undefined,
             to: toEmail,
             subject: message.envelope.subject ?? '(no subject)',
-            text: parsed.text ?? parsed.html?.replace(/<[^>]*>/g, '') ?? '',
-            html: parsed.html ?? undefined,
+            text: parsed.text ?? parsedHtml?.replace(/<[^>]*>/g, '') ?? '',
+            html: parsedHtml,
             date: message.envelope.date ?? new Date(),
           })
         } catch (parseErr) {

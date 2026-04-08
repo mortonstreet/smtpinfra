@@ -12,8 +12,20 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
     ? JSON.parse(domain.dnsStatus)
     : domain.dnsStatus;
 
-  const statusValues = dnsStatus ? Object.values(dnsStatus) : [];
-  const isVerified = !!domain.verifiedAt || (statusValues.length > 0 && statusValues.every((v: any) => v?.verified === true));
+  const statusValues =
+    dnsStatus && typeof dnsStatus === 'object'
+      ? Object.values(dnsStatus as Record<string, unknown>)
+      : [];
+  const isVerified =
+    !!domain.verifiedAt ||
+    (statusValues.length > 0 &&
+      statusValues.every(
+        (value) =>
+          typeof value === 'object' &&
+          value !== null &&
+          'verified' in value &&
+          (value as { verified?: boolean }).verified === true,
+      ));
 
   if (isVerified) {
     return (

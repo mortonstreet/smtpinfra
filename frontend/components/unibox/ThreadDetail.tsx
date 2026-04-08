@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import DOMPurify from 'dompurify';
 import { format } from 'date-fns';
 import Link from 'next/link';
@@ -85,15 +85,13 @@ export function ThreadDetail({
   const [showReplyComposer, setShowReplyComposer] = useState(false);
   const [activityFilter, setActivityFilter] = useState('all');
   const [showSnoozeModal, setShowSnoozeModal] = useState(false);
-  const [leadStatus, setLeadStatus] = useState<LeadStatusDisplay>('new');
+  const [leadStatuses, setLeadStatuses] = useState<
+    Record<string, LeadStatusDisplay>
+  >({});
   const updateThread = useUpdateThread(organizationId);
   const updateEmail = useUpdateEmail(organizationId);
   const updateLead = useUpdateLead(thread.leadId ?? '');
-
-  // Sync lead status badge when thread changes
-  useEffect(() => {
-    setLeadStatus('new');
-  }, [thread.id]);
+  const leadStatus = leadStatuses[thread.id] ?? 'new';
 
   const handleToggleStar = () => {
     updateThread.mutate({
@@ -135,7 +133,10 @@ export function ThreadDetail({
   };
 
   const handleLeadStatusChange = (status: LeadStatusDisplay) => {
-    setLeadStatus(status);
+    setLeadStatuses((current) => ({
+      ...current,
+      [thread.id]: status,
+    }));
     if (thread.leadId) {
       updateLead.mutate(
         { status },

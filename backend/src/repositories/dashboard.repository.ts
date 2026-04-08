@@ -202,18 +202,16 @@ export const getIpHealth = async (organizationId: string) => {
     .selectFrom('ip_address')
     .where('organizationId', '=', organizationId)
     .leftJoin('ip_reputation', (join) =>
-      join
-        .onRef('ip_reputation.ipAddressId', '=', 'ip_address.id')
-        .on(
-          'ip_reputation.id',
-          '=',
-          sql`(
+      join.onRef('ip_reputation.ipAddressId', '=', 'ip_address.id').on(
+        'ip_reputation.id',
+        '=',
+        sql`(
             SELECT ir.id FROM ip_reputation ir
             WHERE ir."ipAddressId" = ip_address.id
             ORDER BY ir."checkedAt" DESC
             LIMIT 1
           )`,
-        ),
+      ),
     )
     .select([
       'ip_address.id',
@@ -227,10 +225,12 @@ export const getIpHealth = async (organizationId: string) => {
 
   return ips.map((ip) => {
     const blacklistStatus = parseBlacklistStatus(ip.blacklistStatus)
-    const blacklistCount = blacklistStatus.filter(
-      (status): status is { listed?: boolean } =>
-        typeof status === 'object' && status !== null,
-    ).filter((status) => status.listed === true).length
+    const blacklistCount = blacklistStatus
+      .filter(
+        (status): status is { listed?: boolean } =>
+          typeof status === 'object' && status !== null,
+      )
+      .filter((status) => status.listed === true).length
     const reputationScore = ip.latestScore ?? ip.reputationScore ?? 100
 
     return {

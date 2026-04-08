@@ -1,18 +1,65 @@
-import { transporter } from '@/lib/email'
+import { config } from '@/config'
+import { resend, resendFromAddress } from '@/lib/resend'
 import logger from '@/lib/logger'
 
+type TransactionalEmail = {
+  from?: string
+  to: string | string[]
+  subject: string
+  tags?: Array<{ name: string; value: string }>
+} & (
+  | {
+      html: string
+      text?: string
+    }
+  | {
+      text: string
+      html?: string
+    }
+)
+
+const sendTransactionalEmail = async ({
+  from = resendFromAddress,
+  subject,
+  ...payload
+}: TransactionalEmail) => {
+  if (!config.resend.apiKey) {
+    throw new Error('RESEND_API_KEY is not configured')
+  }
+
+  const { data, error } = await resend.emails.send({
+    from,
+    subject,
+    ...payload,
+  })
+
+  if (error) {
+    logger.error(
+      {
+        to: payload.to,
+        subject,
+        from,
+        error,
+      },
+      'Failed to send transactional email via Resend',
+    )
+    throw new Error(error.message)
+  }
+
+  return data
+}
+
 export const sendEmail = async (to: string, subject: string, text: string) => {
-  await transporter.sendMail({
-    from: 'noreply@update-me.com',
+  await sendTransactionalEmail({
     to,
     subject,
     text,
+    tags: [{ name: 'flow', value: 'generic' }],
   })
 }
 
 export const sendVerificationEmail = async (to: string, url: string) => {
-  await transporter.sendMail({
-    from: 'update-me <noreply@update-me.com>',
+  await sendTransactionalEmail({
     to,
     subject: 'Verify your email',
     html: `
@@ -54,7 +101,7 @@ export const sendVerificationEmail = async (to: string, url: string) => {
                 <tr>
                   <td style="padding: 24px 40px; background-color: #f9f9fa; border-radius: 0 0 12px 12px; border-top: 1px solid #e5e5e5;">
                     <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #999; text-align: center;">
-                      If you didn't create an account with update-me, you can safely ignore this email.<br>
+                      If you didn't create an account with SMTP INFRA, you can safely ignore this email.<br>
                       This verification link will expire in 1 hour.
                     </p>
                   </td>
@@ -66,12 +113,12 @@ export const sendVerificationEmail = async (to: string, url: string) => {
       </body>
       </html>
     `,
+    tags: [{ name: 'flow', value: 'email_verification' }],
   })
 }
 
 export const sendResetPasswordEmail = async (to: string, url: string) => {
-  await transporter.sendMail({
-    from: 'update-me <noreply@update-me.com>',
+  await sendTransactionalEmail({
     to,
     subject: 'Reset your password',
     html: `
@@ -125,13 +172,13 @@ export const sendResetPasswordEmail = async (to: string, url: string) => {
       </body>
       </html>
     `,
+    tags: [{ name: 'flow', value: 'password_reset' }],
   })
 }
 
 export const sendMagicLinkOTP = async (to: string, otp: string) => {
   try {
-    const result = await transporter.sendMail({
-      from: 'SMTP INFRA <noreply@smtpinfra.com>',
+    const result = await sendTransactionalEmail({
       to,
       subject: `${otp} is your verification code`,
       html: `
@@ -184,9 +231,10 @@ export const sendMagicLinkOTP = async (to: string, otp: string) => {
       </body>
       </html>
     `,
+      tags: [{ name: 'flow', value: 'login_otp' }],
     })
     logger.info(
-      { to, messageId: result.messageId },
+      { to, emailId: result?.id },
       'Magic link OTP email sent',
     )
   } catch (error) {
@@ -211,10 +259,9 @@ export const sendOrganizationInvitation = async ({
   teamName: string
   inviteLink: string
 }) => {
-  await transporter.sendMail({
-    from: 'update-me <noreply@update-me.com>',
+  await sendTransactionalEmail({
     to: email,
-    subject: `${invitedByUsername} invited you to join ${teamName} on update-me`,
+    subject: `${invitedByUsername} invited you to join ${teamName} on SMTP INFRA`,
     html: `
       <!DOCTYPE html>
       <html>
@@ -233,7 +280,7 @@ export const sendOrganizationInvitation = async ({
                       You've been invited!
                     </h1>
                     <p style="margin: 0 0 32px 0; font-size: 16px; line-height: 1.6; color: #666;">
-                      <strong>${invitedByUsername}</strong> (${invitedByEmail}) has invited you to join the <strong>${teamName}</strong> organization on update-me.
+                      <strong>${invitedByUsername}</strong> (${invitedByEmail}) has invited you to join the <strong>${teamName}</strong> organization on SMTP INFRA.
                     </p>
                     <table role="presentation" style="margin: 0 auto;">
                       <tr>
@@ -266,5 +313,6 @@ export const sendOrganizationInvitation = async ({
       </body>
       </html>
     `,
+    tags: [{ name: 'flow', value: 'organization_invite' }],
   })
 }

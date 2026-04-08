@@ -35,6 +35,8 @@ const envSchema = z.object({
   STRIPE_SECRET_KEY: z.string(),
   STRIPE_WEBHOOK_SECRET: z.string(),
   RESEND_API_KEY: z.string().default(''),
+  RESEND_FROM_EMAIL: z.string().email().default('noreply@smtpinfra.com'),
+  RESEND_FROM_NAME: z.string().default('SMTP INFRA'),
   MCP_API_KEY: z.string().default(''),
   PDNS_API_KEY: z.string().optional(),
   // Pusher/Soketi
@@ -102,6 +104,8 @@ export const config = {
   },
   resend: {
     apiKey: env.RESEND_API_KEY,
+    fromEmail: env.RESEND_FROM_EMAIL,
+    fromName: env.RESEND_FROM_NAME,
   },
   powerdns: {
     apiKey: env.PDNS_API_KEY,

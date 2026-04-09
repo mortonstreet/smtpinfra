@@ -77,15 +77,6 @@ router.delete(
   authenticatedRoute(cleanupLogs),
 )
 
-// GET /api/v1/logs/:id?organizationId=...
-router.get(
-  '/:id',
-  withBetterAuth,
-  validateAndMerge(withOrganizationId(GetLogRequestSchema)),
-  validateMemberOfOrganization,
-  authenticatedRoute(getLogById),
-)
-
 // =====================================================
 // Email Send Logs
 // =====================================================
@@ -150,6 +141,15 @@ router.get(
   validateAndMerge(withOrganizationId(GetLogRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getBounceLogById),
+)
+
+// GET /api/v1/logs/:id?organizationId=...
+router.get(
+  '/:id',
+  withBetterAuth,
+  validateAndMerge(withOrganizationId(GetLogRequestSchema)),
+  validateMemberOfOrganization,
+  authenticatedRoute(getLogById),
 )
 
 export default router

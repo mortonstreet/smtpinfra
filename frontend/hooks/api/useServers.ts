@@ -1,574 +1,674 @@
-"use client";
+'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useActiveOrganization } from '@/lib/auth-client';
-import { ENDPOINTS, QUERY_KEYS } from '@/lib/config';
-import { get, post, patch, del } from '@/lib/api';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useActiveOrganization } from '@/lib/auth-client'
+import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
+import { get, post, patch, del } from '@/lib/api'
 
 // Types
 interface SmtpConfig {
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
-  secure?: boolean;
-  tls?: boolean;
+  host: string
+  port: number
+  username?: string
+  password?: string
+  secure?: boolean
+  tls?: boolean
 }
 
 interface ImapConfig {
-  host: string;
-  port: number;
-  username: string;
-  password: string;
-  secure?: boolean;
-  tls?: boolean;
+  host: string
+  port: number
+  username: string
+  password: string
+  secure?: boolean
+  tls?: boolean
 }
 
 interface SshConfig {
-  host?: string;
-  port: number;
+  host?: string
+  port: number
   nameservers?: Array<{
-    host: string;
-    ip?: string;
-  }>;
+    host: string
+    ip?: string
+  }>
 }
 
 export interface ServerProvisioningStep {
-  step: 'ssh' | 'sudo' | 'mailbox_add_script' | 'mailbox_remove_script' | 'powerdns';
-  success: boolean;
-  detail?: string;
-  error?: string;
+  step:
+    | 'ssh'
+    | 'sudo'
+    | 'mailbox_add_script'
+    | 'mailbox_remove_script'
+    | 'powerdns'
+  success: boolean
+  detail?: string
+  error?: string
 }
 
 export interface ServerProvisioningResult {
-  success: boolean;
+  success: boolean
   target: {
-    host: string;
-    port: number;
-  };
+    host: string
+    port: number
+  }
   nameservers: Array<{
-    host: string;
-    ip?: string;
-  }>;
-  steps: ServerProvisioningStep[];
+    host: string
+    ip?: string
+  }>
+  steps: ServerProvisioningStep[]
+}
+
+export interface ServerConnectionTestResult {
+  server: Server
+  connected: boolean
+  error?: string
+  responseTime?: number
 }
 
 export interface BulkDomainImportSummary {
-  success: boolean;
-  created: number;
-  skipped: number;
-  failed: number;
+  success: boolean
+  created: number
+  skipped: number
+  failed: number
   results: Array<{
-    rowNumber: number;
-    domain?: string;
-    serverId?: string;
-    status: 'created' | 'skipped' | 'failed';
-    detail: string;
-  }>;
+    rowNumber: number
+    domain?: string
+    serverId?: string
+    status: 'created' | 'skipped' | 'failed'
+    detail: string
+  }>
 }
 
 export interface BulkInboxImportSummary {
-  success: boolean;
-  created: number;
-  skipped: number;
-  failed: number;
+  success: boolean
+  created: number
+  skipped: number
+  failed: number
   results: Array<{
-    rowNumber: number;
-    email?: string;
-    status: 'created' | 'skipped' | 'failed';
-    detail: string;
-  }>;
+    rowNumber: number
+    email?: string
+    status: 'created' | 'skipped' | 'failed'
+    detail: string
+  }>
 }
 
 export interface Server {
-  id: string;
-  organizationId: string;
-  clientId?: string | null;
-  name: string;
-  hostname: string;
-  ipAddress: string;
-  provider?: string;
-  status: string;
-  smtpConfig: SmtpConfig | string;
-  imapConfig?: ImapConfig | string | null;
-  sshConfig?: SshConfig | string | null;
-  lastCheckedAt?: string;
-  errorMessage?: string;
-  createdAt: string;
-  updatedAt: string;
-  ipCount?: number;
-  domainCount?: number;
-  inboxCount?: number;
+  id: string
+  organizationId: string
+  clientId?: string | null
+  name: string
+  hostname: string
+  ipAddress: string
+  provider?: string
+  status: string
+  smtpConfig: SmtpConfig | string
+  imapConfig?: ImapConfig | string | null
+  sshConfig?: SshConfig | string | null
+  lastCheckedAt?: string
+  errorMessage?: string
+  createdAt: string
+  updatedAt: string
+  ipCount?: number
+  domainCount?: number
+  inboxCount?: number
 }
 
 export interface Domain {
-  id: string;
-  organizationId: string;
-  serverId: string;
-  clientId?: string | null;
-  name: string;
-  dnsRecords: Record<string, unknown> | string;
-  dnsStatus: Record<string, unknown> | string;
-  verifiedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-  inboxCount?: number;
+  id: string
+  organizationId: string
+  serverId: string
+  clientId?: string | null
+  name: string
+  dnsRecords: Record<string, unknown> | string
+  dnsStatus: Record<string, unknown> | string
+  verifiedAt?: string
+  createdAt: string
+  updatedAt: string
+  inboxCount?: number
 }
 
 export interface Inbox {
-  id: string;
-  organizationId: string;
-  serverId: string;
-  domainId: string;
-  clientId?: string | null;
-  email: string;
-  displayName: string;
-  smtpCredentials: Record<string, unknown> | string;
-  imapCredentials?: Record<string, unknown> | string | null;
-  status: string;
-  warmupConfig?: Record<string, unknown> | string | null;
-  sendingLimits: Record<string, unknown> | string;
-  stats: Record<string, unknown> | string;
-  createdAt: string;
-  updatedAt: string;
-  domainName?: string;
-  serverName?: string;
-  clientName?: string;
+  id: string
+  organizationId: string
+  serverId: string
+  domainId: string
+  clientId?: string | null
+  email: string
+  displayName: string
+  smtpCredentials: Record<string, unknown> | string
+  imapCredentials?: Record<string, unknown> | string | null
+  status: string
+  warmupConfig?: Record<string, unknown> | string | null
+  sendingLimits: Record<string, unknown> | string
+  stats: Record<string, unknown> | string
+  createdAt: string
+  updatedAt: string
+  domainName?: string
+  serverName?: string
+  clientName?: string
 }
 
 interface CreateServerData {
-  clientId?: string;
-  name: string;
-  hostname: string;
-  ipAddress: string;
-  provider?: string;
-  smtpConfig: SmtpConfig;
-  imapConfig?: ImapConfig;
-  sshConfig?: SshConfig;
+  clientId?: string
+  name: string
+  hostname: string
+  ipAddress: string
+  provider?: string
+  smtpConfig: SmtpConfig
+  imapConfig?: ImapConfig
+  sshConfig?: SshConfig
 }
 
 interface UpdateServerData {
-  clientId?: string | null;
-  name?: string;
-  hostname?: string;
-  ipAddress?: string;
-  provider?: string;
-  smtpConfig?: SmtpConfig;
-  imapConfig?: ImapConfig;
-  sshConfig?: SshConfig | null;
+  clientId?: string | null
+  name?: string
+  hostname?: string
+  ipAddress?: string
+  provider?: string
+  smtpConfig?: SmtpConfig
+  imapConfig?: ImapConfig
+  sshConfig?: SshConfig | null
 }
 
 interface CreateDomainData {
-  serverId: string;
-  clientId?: string;
-  name: string;
-  dnsRecords?: Record<string, unknown>;
+  serverId: string
+  clientId?: string
+  name: string
+  dnsRecords?: Record<string, unknown>
 }
 
 interface UpdateDomainData {
-  dnsRecords?: Record<string, unknown>;
+  dnsRecords?: Record<string, unknown>
 }
 
 interface CreateInboxData {
-  serverId: string;
-  domainId: string;
-  clientId?: string;
-  email: string;
-  displayName: string;
+  serverId: string
+  domainId: string
+  clientId?: string
+  email: string
+  displayName: string
   smtpCredentials?: {
-    username: string;
-    password: string;
-  };
+    username: string
+    password: string
+  }
   imapCredentials?: {
-    username: string;
-    password: string;
-  };
+    username: string
+    password: string
+  }
   sendingLimits?: {
-    dailyLimit: number;
-    hourlyLimit: number;
-    minDelay: number;
-    maxDelay: number;
-  };
+    dailyLimit: number
+    hourlyLimit: number
+    minDelay: number
+    maxDelay: number
+  }
   warmupConfig?: {
-    enabled: boolean;
-    dailyTarget: number;
-  };
+    enabled: boolean
+    dailyTarget: number
+  }
 }
 
 interface UpdateInboxData {
-  displayName?: string;
+  displayName?: string
   smtpCredentials?: {
-    username: string;
-    password: string;
-  };
+    username: string
+    password: string
+  }
   imapCredentials?: {
-    host: string;
-    port: number;
-    user: string;
-    password: string;
-    tls?: boolean;
-  };
-  status?: 'active' | 'paused' | 'disabled';
+    host: string
+    port: number
+    user: string
+    password: string
+    tls?: boolean
+  }
+  status?: 'active' | 'paused' | 'disabled'
   sendingLimits?: {
-    dailyLimit: number;
-    hourlyLimit: number;
-    minDelay: number;
-    maxDelay: number;
-  };
+    dailyLimit: number
+    hourlyLimit: number
+    minDelay: number
+    maxDelay: number
+  }
   warmupConfig?: {
-    enabled: boolean;
-    dailyTarget: number;
-    currentDay?: number;
-    startDate?: string;
-  };
+    enabled: boolean
+    dailyTarget: number
+    currentDay?: number
+    startDate?: string
+  }
 }
 
 interface BulkImportDomainsData {
-  csvContent: string;
-  serverId?: string;
-  clientId?: string;
-  skipExisting?: boolean;
-  waitForProvisioning?: boolean;
+  csvContent: string
+  serverId?: string
+  clientId?: string
+  skipExisting?: boolean
+  waitForProvisioning?: boolean
 }
 
 interface BulkImportInboxesData {
-  csvContent: string;
-  serverId?: string;
-  domainId?: string;
-  clientId?: string;
-  localPartSchema?: "first" | "firstlast" | "first.last" | "first_last" | "f.last" | "firstl";
-  skipExisting?: boolean;
-  waitForProvisioning?: boolean;
+  csvContent: string
+  serverId?: string
+  domainId?: string
+  clientId?: string
+  localPartSchema?:
+    | 'first'
+    | 'firstlast'
+    | 'first.last'
+    | 'first_last'
+    | 'f.last'
+    | 'firstl'
+  skipExisting?: boolean
+  waitForProvisioning?: boolean
 }
 
 // Servers hooks
 export function useServers(clientId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.servers(orgId, clientId),
     queryFn: async () => {
-      const result = await get<{ servers: Server[] }>(ENDPOINTS.SERVERS.LIST(orgId!, clientId));
-      return result.servers ?? [];
+      const result = await get<{ servers: Server[] }>(
+        ENDPOINTS.SERVERS.LIST(orgId!, clientId),
+      )
+      return result.servers ?? []
     },
     enabled: !!orgId,
-  });
+  })
 }
 
 export function useServer(serverId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.server(orgId, serverId),
     queryFn: async () => {
-      const result = await get<{ server: Server }>(ENDPOINTS.SERVERS.GET(orgId!, serverId!));
+      const result = await get<{ server: Server }>(
+        ENDPOINTS.SERVERS.GET(orgId!, serverId!),
+      )
       if (!result.server) {
-        throw new Error('Server not found');
+        throw new Error('Server not found')
       }
-      return result.server;
+      return result.server
     },
     enabled: !!orgId && !!serverId,
-  });
+  })
 }
 
 export function useCreateServer() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: CreateServerData) => {
-      const result = await post<{ server: Server }>(ENDPOINTS.SERVERS.CREATE(orgId!), data);
-      return result.server;
+      const result = await post<{ server: Server }>(
+        ENDPOINTS.SERVERS.CREATE(orgId!),
+        data,
+      )
+      return result.server
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
     },
-  });
+  })
 }
 
 export function useUpdateServer() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ serverId, data }: { serverId: string; data: UpdateServerData }) => {
-      const result = await patch<{ server: Server }>(ENDPOINTS.SERVERS.UPDATE(orgId!, serverId), data);
-      return result.server;
+    mutationFn: async ({
+      serverId,
+      data,
+    }: {
+      serverId: string
+      data: UpdateServerData
+    }) => {
+      const result = await patch<{ server: Server }>(
+        ENDPOINTS.SERVERS.UPDATE(orgId!, serverId),
+        data,
+      )
+      return result.server
     },
     onSuccess: (_, { serverId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.server(orgId, serverId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.server(orgId, serverId),
+      })
     },
-  });
+  })
 }
 
 export function useDeleteServer() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (serverId: string) => {
-      await del(ENDPOINTS.SERVERS.DELETE(orgId!, serverId));
+      await del(ENDPOINTS.SERVERS.DELETE(orgId!, serverId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
     },
-  });
+  })
 }
 
 export function useTestServerConnection() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (serverId: string) => {
-      const result = await post<{
-        server: Server;
-        connected: boolean;
-        error?: string;
-        responseTime?: number;
-      }>(ENDPOINTS.SERVERS.TEST(orgId!, serverId));
-      return result;
+      const result = await post<ServerConnectionTestResult>(
+        ENDPOINTS.SERVERS.TEST(orgId!, serverId),
+      )
+      return result
     },
     onSuccess: (_, serverId) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.server(orgId, serverId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.server(orgId, serverId),
+      })
+      queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
     },
-  });
+  })
 }
 
 export function useTestServerProvisioning() {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (serverId: string) => {
       return await post<ServerProvisioningResult>(
-        ENDPOINTS.SERVERS.TEST_PROVISIONING(orgId!, serverId)
-      );
+        ENDPOINTS.SERVERS.TEST_PROVISIONING(orgId!, serverId),
+      )
     },
-  });
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
+    },
+  })
 }
 
 // Domains hooks
 export function useDomains(serverId?: string, clientId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.domains(orgId, serverId, clientId),
     queryFn: async () => {
-      const result = await get<{ domains: Domain[] }>(ENDPOINTS.DOMAINS.LIST(orgId!, serverId, clientId));
-      return result.domains;
+      const result = await get<{ domains: Domain[] }>(
+        ENDPOINTS.DOMAINS.LIST(orgId!, serverId, clientId),
+      )
+      return result.domains
     },
     enabled: !!orgId,
-  });
+  })
 }
 
 export function useDomain(domainId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.domain(orgId, domainId),
     queryFn: async () => {
-      const result = await get<{ domain: Domain }>(ENDPOINTS.DOMAINS.GET(orgId!, domainId!));
-      return result.domain;
+      const result = await get<{ domain: Domain }>(
+        ENDPOINTS.DOMAINS.GET(orgId!, domainId!),
+      )
+      return result.domain
     },
     enabled: !!orgId && !!domainId,
-  });
+  })
 }
 
 export function useCreateDomain() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: CreateDomainData) => {
-      const result = await post<{ domain: Domain }>(ENDPOINTS.DOMAINS.CREATE(orgId!), data);
-      return result.domain;
+      const result = await post<{ domain: Domain }>(
+        ENDPOINTS.DOMAINS.CREATE(orgId!),
+        data,
+      )
+      return result.domain
     },
     onSuccess: (_, { serverId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId, serverId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.domains(orgId, serverId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
     },
-  });
+  })
 }
 
 export function useBulkImportDomains() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: BulkImportDomainsData) => {
-      return await post<BulkDomainImportSummary>(ENDPOINTS.DOMAINS.IMPORT(orgId!), data);
+      return await post<BulkDomainImportSummary>(
+        ENDPOINTS.DOMAINS.IMPORT(orgId!),
+        data,
+      )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
     },
-  });
+  })
 }
 
 export function useUpdateDomain() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ domainId, data }: { domainId: string; data: UpdateDomainData }) => {
-      const result = await patch<{ domain: Domain }>(ENDPOINTS.DOMAINS.UPDATE(orgId!, domainId), data);
-      return result.domain;
+    mutationFn: async ({
+      domainId,
+      data,
+    }: {
+      domainId: string
+      data: UpdateDomainData
+    }) => {
+      const result = await patch<{ domain: Domain }>(
+        ENDPOINTS.DOMAINS.UPDATE(orgId!, domainId),
+        data,
+      )
+      return result.domain
     },
     onSuccess: (_, { domainId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domain(orgId, domainId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.domain(orgId, domainId),
+      })
     },
-  });
+  })
 }
 
 export function useDeleteDomain() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (domainId: string) => {
-      await del(ENDPOINTS.DOMAINS.DELETE(orgId!, domainId));
+      await del(ENDPOINTS.DOMAINS.DELETE(orgId!, domainId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
     },
-  });
+  })
 }
 
 export function useVerifyDomainDns() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (domainId: string) => {
-      const result = await post<{ domain: Domain }>(ENDPOINTS.DOMAINS.VERIFY(orgId!, domainId));
-      return result.domain;
+      const result = await post<{ domain: Domain }>(
+        ENDPOINTS.DOMAINS.VERIFY(orgId!, domainId),
+      )
+      return result.domain
     },
     onSuccess: (_, domainId) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domain(orgId, domainId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.domain(orgId, domainId),
+      })
     },
-  });
+  })
 }
 
 // Inboxes hooks
-export function useInboxes(serverId?: string, domainId?: string, clientId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+export function useInboxes(
+  serverId?: string,
+  domainId?: string,
+  clientId?: string,
+) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId, clientId),
     queryFn: async () => {
-      const result = await get<{ inboxes: Inbox[] }>(ENDPOINTS.INBOXES.LIST(orgId!, serverId, domainId, clientId));
-      return result.inboxes;
+      const result = await get<{ inboxes: Inbox[] }>(
+        ENDPOINTS.INBOXES.LIST(orgId!, serverId, domainId, clientId),
+      )
+      return result.inboxes
     },
     enabled: !!orgId,
-  });
+  })
 }
 
 export function useInbox(inboxId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.inbox(orgId, inboxId),
     queryFn: async () => {
-      const result = await get<{ inbox: Inbox }>(ENDPOINTS.INBOXES.GET(orgId!, inboxId!));
-      return result.inbox;
+      const result = await get<{ inbox: Inbox }>(
+        ENDPOINTS.INBOXES.GET(orgId!, inboxId!),
+      )
+      return result.inbox
     },
     enabled: !!orgId && !!inboxId,
-  });
+  })
 }
 
 export function useCreateInbox() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: CreateInboxData) => {
-      const result = await post<{ inbox: Inbox }>(ENDPOINTS.INBOXES.CREATE(orgId!), data);
-      return result.inbox;
+      const result = await post<{ inbox: Inbox }>(
+        ENDPOINTS.INBOXES.CREATE(orgId!),
+        data,
+      )
+      return result.inbox
     },
     onSuccess: (_, { serverId, domainId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId, serverId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxes(orgId, serverId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
     },
-  });
+  })
 }
 
 export function useBulkImportInboxes() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: BulkImportInboxesData) => {
-      return await post<BulkInboxImportSummary>(ENDPOINTS.INBOXES.IMPORT(orgId!), data);
+      return await post<BulkInboxImportSummary>(
+        ENDPOINTS.INBOXES.IMPORT(orgId!),
+        data,
+      )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
     },
-  });
+  })
 }
 
 export function useUpdateInbox() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ inboxId, data }: { inboxId: string; data: UpdateInboxData }) => {
-      const result = await patch<{ inbox: Inbox }>(ENDPOINTS.INBOXES.UPDATE(orgId!, inboxId), data);
-      return result.inbox;
+    mutationFn: async ({
+      inboxId,
+      data,
+    }: {
+      inboxId: string
+      data: UpdateInboxData
+    }) => {
+      const result = await patch<{ inbox: Inbox }>(
+        ENDPOINTS.INBOXES.UPDATE(orgId!, inboxId),
+        data,
+      )
+      return result.inbox
     },
     onSuccess: (_, { inboxId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inbox(orgId, inboxId),
+      })
     },
-  });
+  })
 }
 
 export function useDeleteInbox() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (inboxId: string) => {
-      await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId));
+      await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
     },
-  });
+  })
 }

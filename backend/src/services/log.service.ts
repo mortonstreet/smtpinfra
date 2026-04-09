@@ -428,6 +428,7 @@ export const logServerConnection = async (
     status: 'success' | 'failed'
     responseTime?: number
     errorMessage?: string
+    metadata?: Record<string, unknown>
   },
 ) => {
   return createServerConnectionLog({

@@ -1,35 +1,49 @@
-"use client";
+'use client'
 
-import { useState } from "react";
-import { X, Server } from "lucide-react";
-import { useCreateServer, useTestServerConnection, useTestServerProvisioning } from "@/hooks/api/useServers";
-import { useClients } from "@/hooks/api/useSettings";
-import { toast } from "sonner";
+import { useState } from 'react'
+import { X, Server } from 'lucide-react'
+import {
+  useCreateServer,
+  useTestServerConnection,
+  useTestServerProvisioning,
+} from '@/hooks/api/useServers'
+import { useClients } from '@/hooks/api/useSettings'
+import {
+  summarizeConnectionFailure,
+  summarizeProvisioningFailure,
+} from '@/lib/server-diagnostics'
+import { toast } from 'sonner'
 
 interface AddServerModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  clientId?: string;
+  isOpen: boolean
+  onClose: () => void
+  clientId?: string
 }
 
-export default function AddServerModal({ isOpen, onClose, clientId }: AddServerModalProps) {
+export default function AddServerModal({
+  isOpen,
+  onClose,
+  clientId,
+}: AddServerModalProps) {
   const [formData, setFormData] = useState({
-    clientId: clientId ?? "",
-    name: "",
-    hostname: "",
-    ipAddress: "",
-    provider: "",
-  });
+    clientId: clientId ?? '',
+    name: '',
+    hostname: '',
+    ipAddress: '',
+    provider: '',
+  })
 
-  const createServer = useCreateServer();
-  const testConnection = useTestServerConnection();
-  const testProvisioning = useTestServerProvisioning();
-  const { data: clients } = useClients();
+  const createServer = useCreateServer()
+  const testConnection = useTestServerConnection()
+  const testProvisioning = useTestServerProvisioning()
+  const { data: clients } = useClients()
 
-  const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
-    const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-  };
+  const handleChange = (
+    e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
+  ) => {
+    const { name, value } = e.target
+    setFormData((prev) => ({ ...prev, [name]: value }))
+  }
 
   const handleSubmit = async () => {
     try {
@@ -48,46 +62,78 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
         sshConfig: {
           port: 22,
           nameservers: [
-            { host: "ns1.smtpinfra.com", ip: formData.ipAddress },
-            { host: "ns2.smtpinfra.com", ip: formData.ipAddress },
+            { host: 'ns1.smtpinfra.com', ip: formData.ipAddress },
+            { host: 'ns2.smtpinfra.com', ip: formData.ipAddress },
           ],
         },
-      });
-      const serverName = formData.name;
-      const serverId = result.id;
-      handleClose();
-      const toastId = toast.loading(`Testing ${serverName}...`);
+      })
+      const serverName = formData.name
+      const serverId = result.id
+      handleClose()
+      const toastId = toast.loading(`Testing ${serverName}...`)
       Promise.allSettled([
         testConnection.mutateAsync(serverId),
         testProvisioning.mutateAsync(serverId),
       ]).then(([connResult, provResult]) => {
-        const connected = connResult.status === "fulfilled" && connResult.value.connected;
-        const provisioned = provResult.status === "fulfilled" && provResult.value.success;
+        const connected =
+          connResult.status === 'fulfilled' && connResult.value.connected
+        const provisioned =
+          provResult.status === 'fulfilled' && provResult.value.success
+        const connectionError =
+          connResult.status === 'fulfilled' && !connResult.value.connected
+            ? summarizeConnectionFailure(connResult.value)
+            : connResult.status === 'rejected'
+              ? connResult.reason instanceof Error
+                ? connResult.reason.message
+                : 'SMTP test failed'
+              : undefined
+        const provisioningError =
+          provResult.status === 'fulfilled' && !provResult.value.success
+            ? summarizeProvisioningFailure(provResult.value)
+            : provResult.status === 'rejected'
+              ? provResult.reason instanceof Error
+                ? provResult.reason.message
+                : 'Provisioning test failed'
+              : undefined
+
         if (connected && provisioned) {
-          toast.success(`${serverName} connected and provisioning ready`, { id: toastId });
+          toast.success(`${serverName} connected and provisioning ready`, {
+            id: toastId,
+          })
         } else if (connected) {
-          toast.warning(`${serverName} SMTP connected but provisioning check failed — verify SSH key and scripts`, { id: toastId });
+          toast.warning(
+            `${serverName} SMTP connected but provisioning failed: ${provisioningError || 'verify SSH key and provisioning scripts'}`,
+            { id: toastId },
+          )
         } else {
-          toast.error(`${serverName} added but connection failed — check hostname and firewall`, { id: toastId });
+          const details = [connectionError, provisioningError]
+            .filter(Boolean)
+            .join(' | ')
+          toast.error(
+            `${serverName} added but checks failed: ${details || 'check hostname, SMTP listener, SSH, and firewall'}`,
+            { id: toastId },
+          )
         }
-      });
+      })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to add server");
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to add server',
+      )
     }
-  };
+  }
 
   const handleClose = () => {
     setFormData({
-      clientId: clientId ?? "",
-      name: "",
-      hostname: "",
-      ipAddress: "",
-      provider: "",
-    });
-    onClose();
-  };
+      clientId: clientId ?? '',
+      name: '',
+      hostname: '',
+      ipAddress: '',
+      provider: '',
+    })
+    onClose()
+  }
 
-  if (!isOpen) return null;
+  if (!isOpen) return null
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
@@ -99,8 +145,12 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
               <Server className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-foreground">Add Server</h2>
-              <p className="text-sm text-muted-foreground">Register a mail server for inbox provisioning</p>
+              <h2 className="text-lg font-semibold text-foreground">
+                Add Server
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                Register a mail server for inbox provisioning
+              </p>
             </div>
           </div>
           <button
@@ -201,7 +251,8 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
             </div>
 
             <p className="text-xs text-muted-foreground pt-2">
-              SMTP (port 587/STARTTLS), IMAP, and SSH provisioning are configured automatically using the hostname.
+              SMTP (port 587/STARTTLS), IMAP, and SSH provisioning are
+              configured automatically using the hostname.
             </p>
           </div>
         </div>
@@ -215,13 +266,18 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
           </button>
           <button
             onClick={handleSubmit}
-            disabled={!formData.name || !formData.hostname || !formData.ipAddress || createServer.isPending}
+            disabled={
+              !formData.name ||
+              !formData.hostname ||
+              !formData.ipAddress ||
+              createServer.isPending
+            }
             className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
-            {createServer.isPending ? "Adding..." : "Add Server"}
+            {createServer.isPending ? 'Adding...' : 'Add Server'}
           </button>
         </div>
       </div>
     </div>
-  );
+  )
 }

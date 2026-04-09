@@ -30,6 +30,7 @@ import {
 import * as smtpSendService from '@/services/smtp-send.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as settingsService from '@/services/settings.service'
+import { logServerConnection } from '@/services/log.service'
 import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
 import dns from 'dns/promises'
@@ -266,6 +267,44 @@ async function createLogSafe(data: Omit<InsertDBLog, 'id'>) {
   }
 }
 
+function summarizeProvisioningSteps(steps: ServerProvisioningTestStep[]) {
+  const failedSteps = steps.filter((step) => !step.success)
+
+  if (failedSteps.length === 0) {
+    return undefined
+  }
+
+  return failedSteps
+    .map((step) => `${step.step}: ${step.error ?? step.detail ?? 'failed'}`)
+    .join(' | ')
+}
+
+async function logServerConnectionSafe(
+  organizationId: string,
+  data: {
+    serverId?: string
+    connectionType: string
+    status: 'success' | 'failed'
+    responseTime?: number
+    errorMessage?: string
+    metadata?: Record<string, unknown>
+  },
+) {
+  try {
+    await logServerConnection(organizationId, data)
+  } catch (error) {
+    logger.warn(
+      {
+        error,
+        organizationId,
+        serverId: data.serverId,
+        connectionType: data.connectionType,
+      },
+      'Failed to create server connection log',
+    )
+  }
+}
+
 // Server operations
 export const getServers = async (organizationId: string, clientId?: string) => {
   return await serverRepository.getAllServersWithCounts(
@@ -420,6 +459,7 @@ export const testServerConnection = async (
   }
 
   const startTime = Date.now()
+  let smtpMetadata: Record<string, unknown> | undefined
 
   try {
     // Parse SMTP config
@@ -429,7 +469,24 @@ export const testServerConnection = async (
         : server.smtpConfig
 
     if (!smtpConfig || !smtpConfig.host) {
-      return { connected: false, error: 'SMTP configuration is missing' }
+      const errorMessage = 'SMTP configuration is missing'
+
+      await serverRepository.updateStatus(
+        organizationId,
+        serverId,
+        'error',
+        errorMessage,
+      )
+
+      await logServerConnectionSafe(organizationId, {
+        serverId,
+        connectionType: 'smtp',
+        status: 'failed',
+        errorMessage,
+        metadata: { reason: 'missing_smtp_config' },
+      })
+
+      return { connected: false, error: errorMessage }
     }
 
     // Create transporter with server's SMTP config
@@ -443,6 +500,13 @@ export const testServerConnection = async (
     const authPass =
       (smtpConfig.password as string | undefined) ??
       (smtpConfig.pass as string | undefined)
+    smtpMetadata = {
+      host: smtpConfig.host,
+      port,
+      secure,
+      tls: smtpConfig.tls ?? null,
+      authConfigured: Boolean(authUser && authPass),
+    }
     const transporter = nodemailer.createTransport({
       host: smtpConfig.host,
       port,
@@ -475,6 +539,14 @@ export const testServerConnection = async (
       null,
     )
 
+    await logServerConnectionSafe(organizationId, {
+      serverId,
+      connectionType: 'smtp',
+      status: 'success',
+      responseTime,
+      metadata: smtpMetadata,
+    })
+
     await createLog({
       organizationId,
       level: 'info',
@@ -496,6 +568,15 @@ export const testServerConnection = async (
       'error',
       errorMessage,
     )
+
+    await logServerConnectionSafe(organizationId, {
+      serverId,
+      connectionType: 'smtp',
+      status: 'failed',
+      responseTime,
+      errorMessage,
+      metadata: smtpMetadata,
+    })
 
     await createLog({
       organizationId,
@@ -526,8 +607,26 @@ export const testServerProvisioning = async (
   const nameservers = sshConfig?.nameservers ?? []
   const steps: ServerProvisioningTestStep[] = []
 
+  const finalizeProvisioningResult = async (
+    result: ServerProvisioningTestResult,
+  ) => {
+    await logServerConnectionSafe(organizationId, {
+      serverId,
+      connectionType: 'provisioning',
+      status: result.success ? 'success' : 'failed',
+      errorMessage: summarizeProvisioningSteps(result.steps),
+      metadata: {
+        target: result.target,
+        nameservers: result.nameservers,
+        steps: result.steps,
+      },
+    })
+
+    return result
+  }
+
   if (!config.ssh.provisionPrivateKey) {
-    return {
+    return finalizeProvisioningResult({
       success: false,
       target,
       nameservers,
@@ -539,7 +638,7 @@ export const testServerProvisioning = async (
             'SSH_PROVISION_PRIVATE_KEY is not configured in the backend environment',
         },
       ],
-    }
+    })
   }
 
   try {
@@ -554,7 +653,12 @@ export const testServerProvisioning = async (
     })
 
     if (whoami.code !== 0) {
-      return { success: false, target, nameservers, steps }
+      return finalizeProvisioningResult({
+        success: false,
+        target,
+        nameservers,
+        steps,
+      })
     }
   } catch (error) {
     steps.push({
@@ -562,7 +666,12 @@ export const testServerProvisioning = async (
       success: false,
       error: error instanceof Error ? error.message : 'SSH connection failed',
     })
-    return { success: false, target, nameservers, steps }
+    return finalizeProvisioningResult({
+      success: false,
+      target,
+      nameservers,
+      steps,
+    })
   }
 
   const checks: Array<{
@@ -630,12 +739,12 @@ export const testServerProvisioning = async (
     })
   }
 
-  return {
+  return finalizeProvisioningResult({
     success: steps.every((step) => step.success),
     target,
     nameservers,
     steps,
-  }
+  })
 }
 
 // Domain operations

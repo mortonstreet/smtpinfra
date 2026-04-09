@@ -1,37 +1,59 @@
-"use client";
+'use client'
 
-import { useState } from "react";
-import { Plus, Server, Globe, Mail, MoreVertical, Trash2, Settings, RefreshCw } from "lucide-react";
-import { useServers, useDeleteServer, useTestServerConnection, type Server as ServerType } from "@/hooks/api/useServers";
-import { useClients } from "@/hooks/api/useSettings";
-import { toast } from "sonner";
-import Link from "next/link";
-import AddServerModal from "@/components/servers/AddServerModal";
+import { useState } from 'react'
+import {
+  Plus,
+  Server,
+  Globe,
+  Mail,
+  MoreVertical,
+  Trash2,
+  Settings,
+  RefreshCw,
+} from 'lucide-react'
+import {
+  useServers,
+  useDeleteServer,
+  useTestServerConnection,
+  type Server as ServerType,
+} from '@/hooks/api/useServers'
+import { useClients } from '@/hooks/api/useSettings'
+import { summarizeConnectionFailure } from '@/lib/server-diagnostics'
+import { toast } from 'sonner'
+import Link from 'next/link'
+import AddServerModal from '@/components/servers/AddServerModal'
 
 function StatusBadge({ status }: { status: string }) {
   const statusConfig: Record<string, { color: string; label: string }> = {
-    connected: { color: "bg-green-100 text-green-800", label: "Connected" },
-    disconnected: { color: "bg-gray-100 text-gray-800", label: "Disconnected" },
-    error: { color: "bg-red-100 text-red-800", label: "Error" },
-    checking: { color: "bg-yellow-100 text-yellow-800", label: "Checking..." },
-  };
+    connected: { color: 'bg-green-100 text-green-800', label: 'Connected' },
+    disconnected: { color: 'bg-gray-100 text-gray-800', label: 'Disconnected' },
+    error: { color: 'bg-red-100 text-red-800', label: 'Error' },
+    checking: { color: 'bg-yellow-100 text-yellow-800', label: 'Checking...' },
+  }
 
-  const config = statusConfig[status] || statusConfig.disconnected;
+  const config = statusConfig[status] || statusConfig.disconnected
 
   return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}>
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${config.color}`}
+    >
       {config.label}
     </span>
-  );
+  )
 }
 
-function ServerCard({ server, clientName, onDelete, onTest }: {
-  server: ServerType;
-  clientName?: string;
-  onDelete: (id: string) => void;
-  onTest: (id: string) => void;
+function ServerCard({
+  server,
+  clientName,
+  onDelete,
+  onTest,
+}: {
+  server: ServerType
+  clientName?: string
+  onDelete: (id: string) => void
+  onTest: (id: string) => void
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false)
 
   return (
     <div className="bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow">
@@ -49,7 +71,9 @@ function ServerCard({ server, clientName, onDelete, onTest }: {
             </Link>
             <p className="text-sm text-muted-foreground">{server.hostname}</p>
             {clientName && (
-              <p className="text-xs text-muted-foreground mt-1">Client: {clientName}</p>
+              <p className="text-xs text-muted-foreground mt-1">
+                Client: {clientName}
+              </p>
             )}
           </div>
         </div>
@@ -64,8 +88,8 @@ function ServerCard({ server, clientName, onDelete, onTest }: {
             <div className="absolute right-0 mt-1 w-40 bg-card border border-border rounded-lg shadow-lg z-10">
               <button
                 onClick={() => {
-                  onTest(server.id);
-                  setMenuOpen(false);
+                  onTest(server.id)
+                  setMenuOpen(false)
                 }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
               >
@@ -81,8 +105,8 @@ function ServerCard({ server, clientName, onDelete, onTest }: {
               </Link>
               <button
                 onClick={() => {
-                  onDelete(server.id);
-                  setMenuOpen(false);
+                  onDelete(server.id)
+                  setMenuOpen(false)
                 }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
               >
@@ -101,68 +125,89 @@ function ServerCard({ server, clientName, onDelete, onTest }: {
         </span>
       </div>
 
+      {server.status === 'error' && server.errorMessage && (
+        <div
+          className="mb-4 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          title={server.errorMessage}
+        >
+          {server.errorMessage}
+        </div>
+      )}
+
       <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border">
         <div className="text-center">
           <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
             <Globe className="h-3.5 w-3.5" />
           </div>
-          <p className="text-lg font-semibold text-foreground">{server.domainCount ?? 0}</p>
+          <p className="text-lg font-semibold text-foreground">
+            {server.domainCount ?? 0}
+          </p>
           <p className="text-xs text-muted-foreground">Domains</p>
         </div>
         <div className="text-center">
           <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
             <Mail className="h-3.5 w-3.5" />
           </div>
-          <p className="text-lg font-semibold text-foreground">{server.inboxCount ?? 0}</p>
+          <p className="text-lg font-semibold text-foreground">
+            {server.inboxCount ?? 0}
+          </p>
           <p className="text-xs text-muted-foreground">Inboxes</p>
         </div>
         <div className="text-center">
           <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
             <Server className="h-3.5 w-3.5" />
           </div>
-          <p className="text-lg font-semibold text-foreground">{server.ipCount ?? 0}</p>
+          <p className="text-lg font-semibold text-foreground">
+            {server.ipCount ?? 0}
+          </p>
           <p className="text-xs text-muted-foreground">IPs</p>
         </div>
       </div>
     </div>
-  );
+  )
 }
 
 export default function ServersPage() {
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [clientFilter, setClientFilter] = useState("all");
-  const selectedClientId = clientFilter === "all" ? undefined : clientFilter;
-  const { data: servers, isLoading } = useServers(selectedClientId);
-  const { data: clients } = useClients();
-  const deleteServer = useDeleteServer();
-  const testConnection = useTestServerConnection();
-  const clientMap = new Map(clients?.map((client) => [client.id, client.name]) ?? []);
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [clientFilter, setClientFilter] = useState('all')
+  const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
+  const { data: servers, isLoading } = useServers(selectedClientId)
+  const { data: clients } = useClients()
+  const deleteServer = useDeleteServer()
+  const testConnection = useTestServerConnection()
+  const clientMap = new Map(
+    clients?.map((client) => [client.id, client.name]) ?? [],
+  )
 
   const handleDelete = async (serverId: string) => {
-    if (!confirm("Are you sure you want to delete this server? This will also delete all associated domains and inboxes.")) {
-      return;
+    if (
+      !confirm(
+        'Are you sure you want to delete this server? This will also delete all associated domains and inboxes.',
+      )
+    ) {
+      return
     }
 
     try {
-      await deleteServer.mutateAsync(serverId);
-      toast.success("Server deleted successfully");
+      await deleteServer.mutateAsync(serverId)
+      toast.success('Server deleted successfully')
     } catch {
-      toast.error("Failed to delete server");
+      toast.error('Failed to delete server')
     }
-  };
+  }
 
   const handleTest = async (serverId: string) => {
     try {
-      const result = await testConnection.mutateAsync(serverId);
+      const result = await testConnection.mutateAsync(serverId)
       if (result.connected) {
-        toast.success(`Connection successful! (${result.responseTime}ms)`);
+        toast.success(`Connection successful! (${result.responseTime}ms)`)
       } else {
-        toast.error(`Connection failed: ${result.error || 'Unknown error'}`);
+        toast.error(`Connection failed: ${summarizeConnectionFailure(result)}`)
       }
     } catch {
-      toast.error("Failed to test connection");
+      toast.error('Failed to test connection')
     }
-  };
+  }
 
   if (isLoading) {
     return (
@@ -178,7 +223,7 @@ export default function ServersPage() {
           </div>
         </div>
       </div>
-    );
+    )
   }
 
   return (
@@ -218,12 +263,14 @@ export default function ServersPage() {
           <div className="text-center py-16 bg-card border border-border rounded-xl">
             <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-foreground mb-2">
-              {selectedClientId ? "No servers for this client" : "No servers yet"}
+              {selectedClientId
+                ? 'No servers for this client'
+                : 'No servers yet'}
             </h3>
             <p className="text-muted-foreground mb-6">
               {selectedClientId
-                ? "Try a different client filter or add a new server for this client."
-                : "Add your first SMTP server to start sending emails"}
+                ? 'Try a different client filter or add a new server for this client.'
+                : 'Add your first SMTP server to start sending emails'}
             </p>
             <button
               onClick={() => setIsAddModalOpen(true)}
@@ -239,7 +286,9 @@ export default function ServersPage() {
               <ServerCard
                 key={server.id}
                 server={server}
-                clientName={server.clientId ? clientMap.get(server.clientId) : undefined}
+                clientName={
+                  server.clientId ? clientMap.get(server.clientId) : undefined
+                }
                 onDelete={handleDelete}
                 onTest={handleTest}
               />
@@ -248,12 +297,12 @@ export default function ServersPage() {
         )}
 
         <AddServerModal
-          key={`add-server-${selectedClientId ?? "none"}`}
+          key={`add-server-${selectedClientId ?? 'none'}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
           clientId={selectedClientId}
         />
       </div>
     </div>
-  );
+  )
 }

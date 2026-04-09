@@ -30,6 +30,13 @@ export default function AddInboxModal({
     dailyLimit: 100,
     hourlyLimit: 20,
   });
+  const [manualCredentials, setManualCredentials] = useState(false);
+  const [credentials, setCredentials] = useState({
+    smtpUsername: "",
+    smtpPassword: "",
+    imapUsername: "",
+    imapPassword: "",
+  });
 
   const createInbox = useCreateInbox();
   const { data: servers, isLoading: serversLoading } = useServers();
@@ -71,6 +78,11 @@ export default function AddInboxModal({
       return;
     }
 
+    if (manualCredentials && !credentials.smtpPassword.trim()) {
+      toast.error("SMTP password is required when using manual credentials");
+      return;
+    }
+
     try {
       await createInbox.mutateAsync({
         serverId: effectiveServerId,
@@ -78,6 +90,27 @@ export default function AddInboxModal({
         clientId: selectedClientId || undefined,
         email,
         displayName: formData.displayName,
+        ...(manualCredentials
+          ? {
+              smtpCredentials: {
+                username: credentials.smtpUsername.trim() || email,
+                password: credentials.smtpPassword.trim(),
+              },
+              imapCredentials:
+                credentials.imapUsername.trim() ||
+                credentials.imapPassword.trim()
+                  ? {
+                      username: credentials.imapUsername.trim() || email,
+                      password:
+                        credentials.imapPassword.trim() ||
+                        credentials.smtpPassword.trim(),
+                    }
+                  : {
+                      username: credentials.smtpUsername.trim() || email,
+                      password: credentials.smtpPassword.trim(),
+                    },
+            }
+          : {}),
         sendingLimits: {
           dailyLimit: formData.dailyLimit,
           hourlyLimit: formData.hourlyLimit,
@@ -103,6 +136,13 @@ export default function AddInboxModal({
       displayName: "",
       dailyLimit: 100,
       hourlyLimit: 20,
+    });
+    setManualCredentials(false);
+    setCredentials({
+      smtpUsername: "",
+      smtpPassword: "",
+      imapUsername: "",
+      imapPassword: "",
     });
     setSelectedServerId(initialServerId || "");
     setSelectedClientId(initialClientId || "");
@@ -247,8 +287,106 @@ export default function AddInboxModal({
                 />
               </div>
 
-              <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
-                SMTP and IMAP credentials will be generated on the server during provisioning. This action creates the mailbox and stores the generated credentials automatically.
+              <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+                <label className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={manualCredentials}
+                    onChange={(event) =>
+                      setManualCredentials(event.target.checked)
+                    }
+                    className="mt-0.5"
+                  />
+                  <span>
+                    Use existing mailbox credentials instead of automatic server
+                    provisioning.
+                  </span>
+                </label>
+
+                {manualCredentials ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-background p-3">
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-1">
+                        SMTP Username
+                      </label>
+                      <input
+                        type="text"
+                        value={credentials.smtpUsername}
+                        onChange={(event) =>
+                          setCredentials((current) => ({
+                            ...current,
+                            smtpUsername: event.target.value,
+                          }))
+                        }
+                        placeholder={email || "user@example.com"}
+                        className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-1">
+                        SMTP Password
+                      </label>
+                      <input
+                        type="password"
+                        value={credentials.smtpPassword}
+                        onChange={(event) =>
+                          setCredentials((current) => ({
+                            ...current,
+                            smtpPassword: event.target.value,
+                          }))
+                        }
+                        placeholder="Required"
+                        className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1">
+                          IMAP Username
+                        </label>
+                        <input
+                          type="text"
+                          value={credentials.imapUsername}
+                          onChange={(event) =>
+                            setCredentials((current) => ({
+                              ...current,
+                              imapUsername: event.target.value,
+                            }))
+                          }
+                          placeholder="Defaults to email/SMTP username"
+                          className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-sm font-medium text-foreground mb-1">
+                          IMAP Password
+                        </label>
+                        <input
+                          type="password"
+                          value={credentials.imapPassword}
+                          onChange={(event) =>
+                            setCredentials((current) => ({
+                              ...current,
+                              imapPassword: event.target.value,
+                            }))
+                          }
+                          placeholder="Defaults to SMTP password"
+                          className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                        />
+                      </div>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      This skips the missing Dovecot mailbox scripts and stores
+                      the credentials directly for MVP use.
+                    </p>
+                  </div>
+                ) : (
+                  <p>
+                    SMTP and IMAP credentials will be generated on the server
+                    during provisioning. This action creates the mailbox and
+                    stores the generated credentials automatically.
+                  </p>
+                )}
               </div>
 
               <div className="border-t border-border pt-4">

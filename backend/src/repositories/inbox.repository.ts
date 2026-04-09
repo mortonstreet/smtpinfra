@@ -1,6 +1,12 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBInbox, InsertDBInbox, UpdateDBInbox } from '@shared/db/src/types'
+import {
+  isLegacyClientSchemaError,
+  omitClientId,
+  omitNullClientId,
+} from './clientSchemaCompat'
 
 export const findAll = async (organizationId: string): Promise<DBInbox[]> => {
   return await db
@@ -64,14 +70,34 @@ export const findByEmail = async (
 export const create = async (
   data: Omit<InsertDBInbox, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBInbox> => {
-  const inbox = await db
-    .insertInto('inbox')
-    .values(
-      withIdAndTimestamps({ ...data, email: data.email.toLowerCase() }, true),
-    )
-    .returningAll()
-    .executeTakeFirstOrThrow()
-  return inbox
+  const insertData = withIdAndTimestamps(
+    omitNullClientId({ ...data, email: data.email.toLowerCase() }),
+    true,
+  )
+
+  try {
+    const inbox = await db
+      .insertInto('inbox')
+      .values(insertData)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    return inbox
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      const inbox = await db
+        .insertInto('inbox')
+        .values(
+          withIdAndTimestamps(
+            omitClientId({ ...data, email: data.email.toLowerCase() }),
+            true,
+          ),
+        )
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      return inbox
+    }
+    throw error
+  }
 }
 
 export const update = async (
@@ -79,13 +105,70 @@ export const update = async (
   id: string,
   data: Omit<UpdateDBInbox, 'id' | 'organizationId' | 'createdAt'>,
 ): Promise<DBInbox | undefined> => {
-  return await db
-    .updateTable('inbox')
-    .set(withTimestamps(data))
-    .where('organizationId', '=', organizationId)
-    .where('id', '=', id)
-    .returningAll()
-    .executeTakeFirst()
+  const updateData = withTimestamps(omitNullClientId(data))
+
+  try {
+    return await db
+      .updateTable('inbox')
+      .set(updateData)
+      .where('organizationId', '=', organizationId)
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirst()
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      return await db
+        .updateTable('inbox')
+        .set(withTimestamps(omitClientId(data)))
+        .where('organizationId', '=', organizationId)
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirst()
+    }
+    throw error
+  }
+}
+
+const getInboxesWithDomainInfoLegacy = async (
+  organizationId: string,
+  serverId?: string,
+  domainId?: string,
+) => {
+  let query = db
+    .selectFrom('inbox')
+    .innerJoin('domain', 'inbox.domainId', 'domain.id')
+    .innerJoin('server', 'inbox.serverId', 'server.id')
+    .where('inbox.organizationId', '=', organizationId)
+
+  if (serverId) {
+    query = query.where('inbox.serverId', '=', serverId)
+  }
+
+  if (domainId) {
+    query = query.where('inbox.domainId', '=', domainId)
+  }
+
+  return await query
+    .select([
+      'inbox.id',
+      'inbox.organizationId',
+      'inbox.serverId',
+      'inbox.domainId',
+      sql<string | null>`null`.as('clientId'),
+      'inbox.email',
+      'inbox.displayName',
+      'inbox.status',
+      'inbox.warmupConfig',
+      'inbox.sendingLimits',
+      'inbox.stats',
+      'inbox.createdAt',
+      'inbox.updatedAt',
+      'domain.name as domainName',
+      'server.name as serverName',
+      sql<string | null>`null`.as('clientName'),
+    ])
+    .orderBy('inbox.createdAt', 'desc')
+    .execute()
 }
 
 export const remove = async (
@@ -140,46 +223,57 @@ export const getInboxesWithDomainInfo = async (
   domainId?: string,
   clientId?: string,
 ) => {
-  let query = db
-    .selectFrom('inbox')
-    .innerJoin('domain', 'inbox.domainId', 'domain.id')
-    .innerJoin('server', 'inbox.serverId', 'server.id')
-    .leftJoin('client', 'inbox.clientId', 'client.id')
-    .where('inbox.organizationId', '=', organizationId)
+  try {
+    let query = db
+      .selectFrom('inbox')
+      .innerJoin('domain', 'inbox.domainId', 'domain.id')
+      .innerJoin('server', 'inbox.serverId', 'server.id')
+      .leftJoin('client', 'inbox.clientId', 'client.id')
+      .where('inbox.organizationId', '=', organizationId)
 
-  if (serverId) {
-    query = query.where('inbox.serverId', '=', serverId)
+    if (serverId) {
+      query = query.where('inbox.serverId', '=', serverId)
+    }
+
+    if (domainId) {
+      query = query.where('inbox.domainId', '=', domainId)
+    }
+
+    if (clientId) {
+      query = query.where('inbox.clientId', '=', clientId)
+    }
+
+    return await query
+      .select([
+        'inbox.id',
+        'inbox.organizationId',
+        'inbox.serverId',
+        'inbox.domainId',
+        'inbox.clientId',
+        'inbox.email',
+        'inbox.displayName',
+        'inbox.status',
+        'inbox.warmupConfig',
+        'inbox.sendingLimits',
+        'inbox.stats',
+        'inbox.createdAt',
+        'inbox.updatedAt',
+        'domain.name as domainName',
+        'server.name as serverName',
+        'client.name as clientName',
+      ])
+      .orderBy('inbox.createdAt', 'desc')
+      .execute()
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      return await getInboxesWithDomainInfoLegacy(
+        organizationId,
+        serverId,
+        domainId,
+      )
+    }
+    throw error
   }
-
-  if (domainId) {
-    query = query.where('inbox.domainId', '=', domainId)
-  }
-
-  if (clientId) {
-    query = query.where('inbox.clientId', '=', clientId)
-  }
-
-  return await query
-    .select([
-      'inbox.id',
-      'inbox.organizationId',
-      'inbox.serverId',
-      'inbox.domainId',
-      'inbox.clientId',
-      'inbox.email',
-      'inbox.displayName',
-      'inbox.status',
-      'inbox.warmupConfig',
-      'inbox.sendingLimits',
-      'inbox.stats',
-      'inbox.createdAt',
-      'inbox.updatedAt',
-      'domain.name as domainName',
-      'server.name as serverName',
-      'client.name as clientName',
-    ])
-    .orderBy('inbox.createdAt', 'desc')
-    .execute()
 }
 
 // Warmup stats - get last N days of daily stats
@@ -268,64 +362,147 @@ export const getMailboxesWithStats = async (
   const today = new Date()
   today.setHours(0, 0, 0, 0)
 
-  const inboxes = await db
-    .selectFrom('inbox')
-    .innerJoin('server', 'inbox.serverId', 'server.id')
-    .leftJoin('client', 'inbox.clientId', 'client.id')
-    .leftJoin('inbox_daily_stats', (join) =>
-      join
-        .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
-        .on('inbox_daily_stats.date', '>=', today),
-    )
-    .leftJoin('inbox_issue', (join) =>
-      join
-        .onRef('inbox_issue.inboxId', '=', 'inbox.id')
-        .on('inbox_issue.resolvedAt', 'is', null),
-    )
-    .where('inbox.organizationId', '=', organizationId)
-    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
-    .select([
-      'inbox.id',
-      'inbox.organizationId',
-      'inbox.serverId',
-      'inbox.domainId',
-      'inbox.clientId',
-      'inbox.email',
-      'inbox.displayName',
-      'inbox.status',
-      'inbox.warmupConfig',
-      'inbox.sendingLimits',
-      'inbox.createdAt',
-      'inbox.updatedAt',
-      'server.name as serverName',
-      'client.name as clientName',
-    ])
-    .select((eb) => [
-      eb.fn
-        .coalesce(eb.ref('inbox_daily_stats.sentCount'), eb.lit(0))
-        .as('dailySent'),
-      eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
-      eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
-    ])
-    .groupBy([
-      'inbox.id',
-      'inbox.organizationId',
-      'inbox.serverId',
-      'inbox.domainId',
-      'inbox.clientId',
-      'inbox.email',
-      'inbox.displayName',
-      'inbox.status',
-      'inbox.warmupConfig',
-      'inbox.sendingLimits',
-      'inbox.createdAt',
-      'inbox.updatedAt',
-      'server.name',
-      'client.name',
-      'inbox_daily_stats.sentCount',
-    ])
-    .orderBy('inbox.createdAt', 'desc')
-    .execute()
+  type MailboxStatsRow = {
+    id: string
+    organizationId: string
+    serverId: string
+    domainId: string
+    clientId: string | null
+    email: string
+    displayName: string
+    status: string
+    warmupConfig: unknown | null
+    sendingLimits: unknown
+    createdAt: Date
+    updatedAt: Date
+    serverName: string
+    clientName: string | null
+    dailySent: number | string | bigint | null
+    highestIssueSeverity: string | null
+    issueMessage: string | null
+  }
+
+  let inboxes: MailboxStatsRow[]
+
+  try {
+    inboxes = (await db
+      .selectFrom('inbox')
+      .innerJoin('server', 'inbox.serverId', 'server.id')
+      .leftJoin('client', 'inbox.clientId', 'client.id')
+      .leftJoin('inbox_daily_stats', (join) =>
+        join
+          .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
+          .on('inbox_daily_stats.date', '>=', today),
+      )
+      .leftJoin('inbox_issue', (join) =>
+        join
+          .onRef('inbox_issue.inboxId', '=', 'inbox.id')
+          .on('inbox_issue.resolvedAt', 'is', null),
+      )
+      .where('inbox.organizationId', '=', organizationId)
+      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .select([
+        'inbox.id',
+        'inbox.organizationId',
+        'inbox.serverId',
+        'inbox.domainId',
+        'inbox.clientId',
+        'inbox.email',
+        'inbox.displayName',
+        'inbox.status',
+        'inbox.warmupConfig',
+        'inbox.sendingLimits',
+        'inbox.createdAt',
+        'inbox.updatedAt',
+        'server.name as serverName',
+        'client.name as clientName',
+      ])
+      .select((eb) => [
+        eb.fn
+          .coalesce(eb.ref('inbox_daily_stats.sentCount'), eb.lit(0))
+          .as('dailySent'),
+        eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
+        eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
+      ])
+      .groupBy([
+        'inbox.id',
+        'inbox.organizationId',
+        'inbox.serverId',
+        'inbox.domainId',
+        'inbox.clientId',
+        'inbox.email',
+        'inbox.displayName',
+        'inbox.status',
+        'inbox.warmupConfig',
+        'inbox.sendingLimits',
+        'inbox.createdAt',
+        'inbox.updatedAt',
+        'server.name',
+        'client.name',
+        'inbox_daily_stats.sentCount',
+      ])
+      .orderBy('inbox.createdAt', 'desc')
+      .execute()) as MailboxStatsRow[]
+  } catch (error) {
+    if (!isLegacyClientSchemaError(error)) {
+      throw error
+    }
+
+    inboxes = (await db
+      .selectFrom('inbox')
+      .innerJoin('server', 'inbox.serverId', 'server.id')
+      .leftJoin('inbox_daily_stats', (join) =>
+        join
+          .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
+          .on('inbox_daily_stats.date', '>=', today),
+      )
+      .leftJoin('inbox_issue', (join) =>
+        join
+          .onRef('inbox_issue.inboxId', '=', 'inbox.id')
+          .on('inbox_issue.resolvedAt', 'is', null),
+      )
+      .where('inbox.organizationId', '=', organizationId)
+      .select([
+        'inbox.id',
+        'inbox.organizationId',
+        'inbox.serverId',
+        'inbox.domainId',
+        sql<string | null>`null`.as('clientId'),
+        'inbox.email',
+        'inbox.displayName',
+        'inbox.status',
+        'inbox.warmupConfig',
+        'inbox.sendingLimits',
+        'inbox.createdAt',
+        'inbox.updatedAt',
+        'server.name as serverName',
+        sql<string | null>`null`.as('clientName'),
+      ])
+      .select((eb) => [
+        eb.fn
+          .coalesce(eb.ref('inbox_daily_stats.sentCount'), eb.lit(0))
+          .as('dailySent'),
+        eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
+        eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
+      ])
+      .groupBy([
+        'inbox.id',
+        'inbox.organizationId',
+        'inbox.serverId',
+        'inbox.domainId',
+        'inbox.email',
+        'inbox.displayName',
+        'inbox.status',
+        'inbox.warmupConfig',
+        'inbox.sendingLimits',
+        'inbox.createdAt',
+        'inbox.updatedAt',
+        'server.name',
+        'inbox_daily_stats.sentCount',
+      ])
+      .orderBy('inbox.createdAt', 'desc')
+      .execute()) as MailboxStatsRow[]
+  }
 
   // Fetch latest warmup_stats inboxRate per inbox in one query
   const inboxIds = inboxes.map((i) => i.id)
@@ -405,15 +582,23 @@ export const getMailboxesOverviewStats = async (
   const today = new Date()
   today.setHours(0, 0, 0, 0)
 
-  // Get all inboxes with their configs
-  const inboxes = clientId
-    ? await db
-        .selectFrom('inbox')
-        .where('organizationId', '=', organizationId)
-        .where('clientId', '=', clientId)
-        .selectAll()
-        .execute()
-    : await findAll(organizationId)
+  let inboxes: DBInbox[]
+
+  try {
+    inboxes = clientId
+      ? await db
+          .selectFrom('inbox')
+          .where('organizationId', '=', organizationId)
+          .where('clientId', '=', clientId)
+          .selectAll()
+          .execute()
+      : await findAll(organizationId)
+  } catch (error) {
+    if (!isLegacyClientSchemaError(error)) {
+      throw error
+    }
+    inboxes = await findAll(organizationId)
+  }
 
   let warmupEnabled = 0
   const warmupInboxIds: string[] = []
@@ -429,24 +614,54 @@ export const getMailboxesOverviewStats = async (
   })
 
   // Count inboxes with active issues
-  const issueCount = await db
-    .selectFrom('inbox_issue')
-    .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
-    .where('organizationId', '=', organizationId)
-    .where('resolvedAt', 'is', null)
-    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
-    .select((eb) => eb.fn.countAll().as('count'))
-    .executeTakeFirst()
+  let issueCount
+
+  try {
+    issueCount = await db
+      .selectFrom('inbox_issue')
+      .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
+      .where('organizationId', '=', organizationId)
+      .where('resolvedAt', 'is', null)
+      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .select((eb) => eb.fn.countAll().as('count'))
+      .executeTakeFirst()
+  } catch (error) {
+    if (!isLegacyClientSchemaError(error)) {
+      throw error
+    }
+    issueCount = await db
+      .selectFrom('inbox_issue')
+      .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
+      .where('organizationId', '=', organizationId)
+      .where('resolvedAt', 'is', null)
+      .select((eb) => eb.fn.countAll().as('count'))
+      .executeTakeFirst()
+  }
 
   // Get total sent today
-  const todayStats = await db
-    .selectFrom('inbox_daily_stats')
-    .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
-    .where('inbox.organizationId', '=', organizationId)
-    .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
-    .where('inbox_daily_stats.date', '>=', today)
-    .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
-    .executeTakeFirst()
+  let todayStats
+
+  try {
+    todayStats = await db
+      .selectFrom('inbox_daily_stats')
+      .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
+      .where('inbox.organizationId', '=', organizationId)
+      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .where('inbox_daily_stats.date', '>=', today)
+      .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
+      .executeTakeFirst()
+  } catch (error) {
+    if (!isLegacyClientSchemaError(error)) {
+      throw error
+    }
+    todayStats = await db
+      .selectFrom('inbox_daily_stats')
+      .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
+      .where('inbox.organizationId', '=', organizationId)
+      .where('inbox_daily_stats.date', '>=', today)
+      .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
+      .executeTakeFirst()
+  }
 
   // Average warmup reputation from real warmup_stats inboxRate (only warm-up enabled inboxes with data)
   let avgWarmupReputation: number | null = null

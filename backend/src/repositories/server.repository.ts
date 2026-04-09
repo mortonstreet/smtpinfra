@@ -1,20 +1,37 @@
 import { db } from '@/lib/db'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
+import {
+  isLegacyClientSchemaError,
+  omitClientId,
+  omitNullClientId,
+} from './clientSchemaCompat'
 
 export const findAll = async (
   organizationId: string,
   clientId?: string,
 ): Promise<DBServer[]> => {
-  let query = db
-    .selectFrom('server')
-    .where('organizationId', '=', organizationId)
+  try {
+    let query = db
+      .selectFrom('server')
+      .where('organizationId', '=', organizationId)
 
-  if (clientId) {
-    query = query.where('clientId', '=', clientId)
+    if (clientId) {
+      query = query.where('clientId', '=', clientId)
+    }
+
+    return await query.selectAll().orderBy('createdAt', 'desc').execute()
+  } catch (error) {
+    if (clientId && isLegacyClientSchemaError(error)) {
+      return await db
+        .selectFrom('server')
+        .where('organizationId', '=', organizationId)
+        .selectAll()
+        .orderBy('createdAt', 'desc')
+        .execute()
+    }
+    throw error
   }
-
-  return await query.selectAll().orderBy('createdAt', 'desc').execute()
 }
 
 export const findById = async (
@@ -32,12 +49,26 @@ export const findById = async (
 export const create = async (
   data: Omit<InsertDBServer, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBServer> => {
-  const server = await db
-    .insertInto('server')
-    .values(withIdAndTimestamps(data, true))
-    .returningAll()
-    .executeTakeFirstOrThrow()
-  return server
+  const insertData = withIdAndTimestamps(omitNullClientId(data), true)
+
+  try {
+    const server = await db
+      .insertInto('server')
+      .values(insertData)
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    return server
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      const server = await db
+        .insertInto('server')
+        .values(withIdAndTimestamps(omitClientId(data), true))
+        .returningAll()
+        .executeTakeFirstOrThrow()
+      return server
+    }
+    throw error
+  }
 }
 
 export const update = async (
@@ -45,13 +76,28 @@ export const update = async (
   id: string,
   data: Omit<UpdateDBServer, 'id' | 'organizationId' | 'createdAt'>,
 ): Promise<DBServer | undefined> => {
-  return await db
-    .updateTable('server')
-    .set(withTimestamps(data))
-    .where('organizationId', '=', organizationId)
-    .where('id', '=', id)
-    .returningAll()
-    .executeTakeFirst()
+  const updateData = withTimestamps(omitNullClientId(data))
+
+  try {
+    return await db
+      .updateTable('server')
+      .set(updateData)
+      .where('organizationId', '=', organizationId)
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirst()
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      return await db
+        .updateTable('server')
+        .set(withTimestamps(omitClientId(data)))
+        .where('organizationId', '=', organizationId)
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirst()
+    }
+    throw error
+  }
 }
 
 export const remove = async (

@@ -35,6 +35,7 @@ import nodemailer from 'nodemailer'
 import dns from 'dns/promises'
 import { parse } from 'csv-parse/sync'
 import type { ProvisionResult as DomainProvisionResult } from '@/services/dns-provision.service'
+import type { InsertDBLog } from '@shared/types/src'
 
 type CsvRow = Record<string, string>
 
@@ -249,6 +250,22 @@ async function ensureClientExists(
   return client.id
 }
 
+async function createLogSafe(data: Omit<InsertDBLog, 'id'>) {
+  try {
+    await createLog(data)
+  } catch (error) {
+    logger.warn(
+      {
+        error,
+        organizationId: data.organizationId,
+        category: data.category,
+        message: data.message,
+      },
+      'Failed to persist log entry',
+    )
+  }
+}
+
 // Server operations
 export const getServers = async (organizationId: string, clientId?: string) => {
   return await serverRepository.getAllServersWithCounts(
@@ -280,7 +297,7 @@ export const createServer = async (data: CreateServerRequest) => {
     status: 'disconnected',
   })
 
-  await createLog({
+  await createLogSafe({
     organizationId: data.organizationId,
     level: 'info',
     category: 'server',
@@ -290,15 +307,22 @@ export const createServer = async (data: CreateServerRequest) => {
 
   // Register the IP and immediately queue a reputation check
   if (data.ipAddress) {
-    const ipAddress = await reputationRepository.createIpAddress({
-      organizationId: data.organizationId,
-      serverId: server.id,
-      address: data.ipAddress,
-    })
-    if (ipAddress) {
-      await addIpBlacklistCheck(data.organizationId, ipAddress.id).catch(
-        (err) =>
-          logger.warn({ err }, 'Failed to queue initial blacklist check'),
+    try {
+      const ipAddress = await reputationRepository.createIpAddress({
+        organizationId: data.organizationId,
+        serverId: server.id,
+        address: data.ipAddress,
+      })
+      if (ipAddress) {
+        await addIpBlacklistCheck(data.organizationId, ipAddress.id).catch(
+          (err) =>
+            logger.warn({ err }, 'Failed to queue initial blacklist check'),
+        )
+      }
+    } catch (error) {
+      logger.warn(
+        { error, serverId: server.id, ipAddress: data.ipAddress },
+        'Failed to register server IP after server creation',
       )
     }
   }
@@ -663,7 +687,7 @@ async function createDomainRecord(data: CreateDomainRequest) {
     dnsStatus: {},
   })
 
-  await createLog({
+  await createLogSafe({
     organizationId: data.organizationId,
     level: 'info',
     category: 'server',
@@ -1196,7 +1220,7 @@ async function createInboxRecord(data: CreateInboxRequest) {
     stats: {},
   })
 
-  await createLog({
+  await createLogSafe({
     organizationId: data.organizationId,
     level: 'info',
     category: 'server',

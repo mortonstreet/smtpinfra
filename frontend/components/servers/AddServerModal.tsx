@@ -71,8 +71,8 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
           toast.error(`${serverName} added but connection failed — check hostname and firewall`, { id: toastId });
         }
       });
-    } catch {
-      toast.error("Failed to add server");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Failed to add server");
     }
   };
 

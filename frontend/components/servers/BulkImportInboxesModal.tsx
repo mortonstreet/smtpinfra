@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Upload, FileSpreadsheet } from "lucide-react";
+import { Upload } from "lucide-react";
 import { Modal } from "@/components/ui/modal";
 import {
   useBulkImportInboxes,
@@ -27,6 +27,7 @@ export default function BulkImportInboxesModal({
   domainId,
   clientId,
 }: BulkImportInboxesModalProps) {
+  const [localPartSchema, setLocalPartSchema] = useState<"first" | "firstlast" | "first.last" | "first_last" | "f.last" | "firstl">("first.last");
   const [selectedServerId, setSelectedServerId] = useState(serverId ?? "");
   const [selectedDomainId, setSelectedDomainId] = useState(domainId ?? "");
   const [selectedClientId, setSelectedClientId] = useState(clientId ?? "");
@@ -48,6 +49,7 @@ export default function BulkImportInboxesModal({
 
   const handleClose = () => {
     setCsvContent("");
+    setLocalPartSchema("first.last");
     setSkipExisting(true);
     setWaitForProvisioning(true);
     setResult(null);
@@ -78,6 +80,7 @@ export default function BulkImportInboxesModal({
         serverId: effectiveServerId || undefined,
         domainId: effectiveDomainId || undefined,
         clientId: selectedClientId || undefined,
+        localPartSchema,
         skipExisting,
         waitForProvisioning,
       });
@@ -96,7 +99,7 @@ export default function BulkImportInboxesModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Bulk Import Inboxes"
-      subtitle="Upload or paste mailbox rows and provision them directly from the dashboard."
+      subtitle="Upload names or mailbox rows and provision SMTP, IMAP, and mailbox credentials directly from the dashboard."
       className="max-w-3xl"
     >
       <div className="space-y-5">
@@ -158,6 +161,25 @@ export default function BulkImportInboxesModal({
           </select>
         </div>
 
+        <div className="space-y-2">
+          <label className="text-sm font-medium text-foreground">Address schema</label>
+          <select
+            value={localPartSchema}
+            onChange={(event) => setLocalPartSchema(event.target.value as typeof localPartSchema)}
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          >
+            <option value="first.last">`first.last` → john.doe</option>
+            <option value="firstlast">`firstlast` → johndoe</option>
+            <option value="first">`first` → john</option>
+            <option value="firstl">`firstl` → johnd</option>
+            <option value="f.last">`f.last` → j.doe</option>
+            <option value="first_last">`first_last` → john_doe</option>
+          </select>
+          <p className="text-xs text-muted-foreground">
+            Used when a row includes `firstName` and `lastName` instead of a full email or local part.
+          </p>
+        </div>
+
         <div className="space-y-3">
           <div className="flex items-center justify-between">
             <label className="text-sm font-medium text-foreground">CSV content</label>
@@ -175,16 +197,16 @@ export default function BulkImportInboxesModal({
               setResult(null);
             }}
             rows={11}
-            placeholder={"email,displayName\nalice@example.com,Alice\nbob@example.com,Bob"}
+            placeholder={"firstName,lastName,domain\nAlice,Nguyen,example.com\nMarcus,Lee,example.com"}
             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
           />
 
           <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
             <p className="font-medium text-foreground">Supported columns</p>
             <p>
-              `email` or `localPart`, `displayName`, optional `domain`, `domainId`, `server`, `serverId`,
-              `client`, `clientSlug`, `clientId`,
-              `smtpUsername`, `smtpPassword`, `dailyLimit`, `hourlyLimit`, `minDelay`, `maxDelay`.
+              `email`, `localPart`, or `firstName` + `lastName`, plus optional `displayName`, `domain`, `domainId`,
+              `server`, `serverId`, `client`, `clientSlug`, `clientId`, `smtpPassword`, `dailyLimit`, `hourlyLimit`,
+              `minDelay`, `maxDelay`.
             </p>
           </div>
         </div>
@@ -215,7 +237,7 @@ export default function BulkImportInboxesModal({
             <span>
               <span className="font-medium text-foreground">Wait for mailbox provisioning</span>
               <span className="mt-1 block text-muted-foreground">
-                Keep the import open until SSH mailbox creation finishes for each row.
+                Keep the import open until the mailbox exists on the server and generated SMTP/IMAP credentials are saved for each row.
               </span>
             </span>
           </label>
@@ -279,7 +301,7 @@ export default function BulkImportInboxesModal({
             disabled={!canSubmit || importInboxes.isPending}
             className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <FileSpreadsheet className="h-4 w-4" />
+            <Upload className="h-4 w-4" />
             {importInboxes.isPending ? "Importing..." : "Import inboxes"}
           </button>
         </div>

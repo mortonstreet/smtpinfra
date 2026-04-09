@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X, Mail, Eye, EyeOff } from "lucide-react";
+import { X, Mail } from "lucide-react";
 import { useCreateInbox, useServers, useDomains, type Domain } from "@/hooks/api/useServers";
 import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
@@ -21,15 +21,12 @@ export default function AddInboxModal({
   clientId: initialClientId,
   domains: initialDomains,
 }: AddInboxModalProps) {
-  const [showPassword, setShowPassword] = useState(false);
   const [selectedServerId, setSelectedServerId] = useState(initialServerId || "");
   const [selectedClientId, setSelectedClientId] = useState(initialClientId || "");
   const [formData, setFormData] = useState({
     domainId: "",
     localPart: "",
     displayName: "",
-    username: "",
-    password: "",
     dailyLimit: 100,
     hourlyLimit: 20,
   });
@@ -47,17 +44,6 @@ export default function AddInboxModal({
   // Use provided domains if available, otherwise use fetched domains
   const domains = initialDomains || (fetchedDomains ?? []);
   const isLoadingDomains = !initialDomains && domainsLoading;
-
-  const selectedServer = servers?.find((server) => server.id === effectiveServerId);
-  const smtpDefaults = selectedServer
-    ? (
-        typeof selectedServer.smtpConfig === "string"
-          ? JSON.parse(selectedServer.smtpConfig)
-          : selectedServer.smtpConfig
-      )
-    : null;
-  const resolvedUsername = formData.username || smtpDefaults?.username || "";
-  const resolvedPassword = formData.password || smtpDefaults?.password || "";
 
   const selectedDomain = domains.find((d) => d.id === formData.domainId);
   const email = formData.localPart && selectedDomain
@@ -85,11 +71,6 @@ export default function AddInboxModal({
       return;
     }
 
-    if (!resolvedUsername || !resolvedPassword) {
-      toast.error("Please enter SMTP credentials");
-      return;
-    }
-
     try {
       await createInbox.mutateAsync({
         serverId: effectiveServerId,
@@ -97,10 +78,6 @@ export default function AddInboxModal({
         clientId: selectedClientId || undefined,
         email,
         displayName: formData.displayName,
-        smtpCredentials: {
-          username: resolvedUsername,
-          password: resolvedPassword,
-        },
         sendingLimits: {
           dailyLimit: formData.dailyLimit,
           hourlyLimit: formData.hourlyLimit,
@@ -124,8 +101,6 @@ export default function AddInboxModal({
       domainId: "",
       localPart: "",
       displayName: "",
-      username: "",
-      password: "",
       dailyLimit: 100,
       hourlyLimit: 20,
     });
@@ -272,45 +247,8 @@ export default function AddInboxModal({
                 />
               </div>
 
-              <div className="border-t border-border pt-4">
-                <h3 className="text-sm font-semibold text-foreground mb-3">SMTP Credentials</h3>
-                <div className="space-y-3">
-                  <div>
-                    <label className="block text-sm font-medium text-foreground mb-1">
-                      Username
-                    </label>
-                    <input
-                      type="text"
-                      name="username"
-                      value={resolvedUsername}
-                      onChange={handleChange}
-                      placeholder="username"
-                      className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-sm font-medium text-foreground mb-1">
-                      Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? "text" : "password"}
-                        name="password"
-                        value={resolvedPassword}
-                        onChange={handleChange}
-                        placeholder="password"
-                        className="w-full px-3 py-2 pr-10 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
+              <div className="rounded-lg border border-border bg-muted/30 p-3 text-sm text-muted-foreground">
+                SMTP and IMAP credentials will be generated on the server during provisioning. This action creates the mailbox and stores the generated credentials automatically.
               </div>
 
               <div className="border-t border-border pt-4">

@@ -9,8 +9,8 @@ import { get, post, patch, del } from '@/lib/api';
 interface SmtpConfig {
   host: string;
   port: number;
-  username: string;
-  password: string;
+  username?: string;
+  password?: string;
   secure?: boolean;
   tls?: boolean;
 }
@@ -175,7 +175,7 @@ interface CreateInboxData {
   clientId?: string;
   email: string;
   displayName: string;
-  smtpCredentials: {
+  smtpCredentials?: {
     username: string;
     password: string;
   };
@@ -236,6 +236,7 @@ interface BulkImportInboxesData {
   serverId?: string;
   domainId?: string;
   clientId?: string;
+  localPartSchema?: "first" | "firstlast" | "first.last" | "first_last" | "f.last" | "firstl";
   skipExisting?: boolean;
   waitForProvisioning?: boolean;
 }

@@ -654,8 +654,10 @@ export default function ServerDetailPage() {
                         <span className="ml-2 font-mono text-foreground">{smtpConfig?.port || 587}</span>
                       </div>
                       <div>
-                        <span className="text-muted-foreground">Username:</span>
-                        <span className="ml-2 font-mono text-foreground">{smtpConfig?.username || 'Not set'}</span>
+                        <span className="text-muted-foreground">Auth:</span>
+                        <span className="ml-2 text-foreground">
+                          Per-inbox SMTP credentials are generated during mailbox provisioning
+                        </span>
                       </div>
                       <div>
                         <span className="text-muted-foreground">Security:</span>

@@ -289,6 +289,13 @@ export const createInboxController: AuthRequestHandler<
     ) {
       return res.status(404).json({ error: error.message })
     }
+    if (
+      error instanceof Error &&
+      (error.message.includes('Automatic mailbox provisioning failed') ||
+        error.message.includes('Mailbox provisioning did not return a password'))
+    ) {
+      return res.status(422).json({ error: error.message })
+    }
     throw error
   }
 }

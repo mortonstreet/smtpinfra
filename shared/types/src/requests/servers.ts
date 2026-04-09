@@ -4,8 +4,8 @@ import { z } from 'zod'
 export const SmtpConfigSchema = z.object({
   host: z.string().min(1),
   port: z.number().int().min(1).max(65535),
-  username: z.string().min(1),
-  password: z.string().min(1),
+  username: z.string().min(1).optional(),
+  password: z.string().min(1).optional(),
   secure: z.boolean().default(true),
   tls: z.boolean().default(true),
 })
@@ -202,7 +202,7 @@ export const CreateInboxRequestSchema = z.object({
   clientId: z.string().optional(),
   email: z.string().email(),
   displayName: z.string().min(1).max(100),
-  smtpCredentials: SmtpCredentialsSchema,
+  smtpCredentials: SmtpCredentialsSchema.optional(),
   imapCredentials: SmtpCredentialsSchema.optional(),
   sendingLimits: SendingLimitsSchema.optional(),
   warmupConfig: WarmupConfigSchema.optional(),
@@ -230,6 +230,9 @@ export const BulkImportInboxesRequestSchema = z.object({
   serverId: z.string().optional(),
   domainId: z.string().optional(),
   clientId: z.string().optional(),
+  localPartSchema: z
+    .enum(['first', 'firstlast', 'first.last', 'first_last', 'f.last', 'firstl'])
+    .default('first.last'),
   skipExisting: z.boolean().default(true),
   waitForProvisioning: z.boolean().default(true),
 })

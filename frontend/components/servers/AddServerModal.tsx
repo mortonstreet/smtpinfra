@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { X, Server, Eye, EyeOff } from "lucide-react";
+import { X, Server } from "lucide-react";
 import { useCreateServer, useTestServerConnection } from "@/hooks/api/useServers";
 import { useClients } from "@/hooks/api/useSettings";
 import { toast } from "sonner";
@@ -14,7 +14,6 @@ interface AddServerModalProps {
 
 export default function AddServerModal({ isOpen, onClose, clientId }: AddServerModalProps) {
   const [step, setStep] = useState(1);
-  const [showPassword, setShowPassword] = useState(false);
   const [formData, setFormData] = useState({
     clientId: clientId ?? "",
     name: "",
@@ -23,8 +22,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
     provider: "",
     smtpHost: "",
     smtpPort: 587,
-    smtpUsername: "",
-    smtpPassword: "",
     smtpSecure: false,
     smtpTls: true,
     enableImap: false,
@@ -34,7 +31,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
     imapPassword: "",
     imapSecure: true,
     imapTls: true,
-    enableSsh: false,
     sshPort: 22,
   });
 
@@ -81,8 +77,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
         smtpConfig: {
           host: formData.smtpHost || formData.hostname,
           port: formData.smtpPort,
-          username: formData.smtpUsername,
-          password: formData.smtpPassword,
           secure: formData.smtpSecure,
           tls: formData.smtpTls,
         },
@@ -96,9 +90,7 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
               tls: formData.imapTls,
             }
           : undefined,
-        sshConfig: formData.enableSsh
-          ? { port: formData.sshPort }
-          : undefined,
+        sshConfig: { port: formData.sshPort },
       });
       const serverName = formData.name;
       const serverId = result.id;
@@ -129,8 +121,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
       provider: "",
       smtpHost: "",
       smtpPort: 587,
-      smtpUsername: "",
-      smtpPassword: "",
       smtpSecure: false,
       smtpTls: true,
       enableImap: false,
@@ -140,7 +130,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
       imapPassword: "",
       imapSecure: true,
       imapTls: true,
-      enableSsh: false,
       sshPort: 22,
     });
     onClose();
@@ -265,7 +254,10 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
           {step === 2 && (
             <div className="space-y-6">
               <div>
-                <h3 className="text-sm font-semibold text-foreground mb-3">SMTP Configuration</h3>
+                <h3 className="text-sm font-semibold text-foreground mb-2">Mail Transport</h3>
+                <p className="text-xs text-muted-foreground mb-4">
+                  This server provides the SMTP endpoint for every generated inbox. Mailbox usernames and passwords are provisioned automatically when inboxes are created.
+                </p>
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-4">
                     <div>
@@ -292,43 +284,6 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
                         onChange={handleChange}
                         className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
                       />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-foreground mb-1">
-                      Username
-                    </label>
-                    <input
-                      type="text"
-                      name="smtpUsername"
-                      value={formData.smtpUsername}
-                      onChange={handleChange}
-                      placeholder="username"
-                      className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-medium text-foreground mb-1">
-                      Password
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? "text" : "password"}
-                        name="smtpPassword"
-                        value={formData.smtpPassword}
-                        onChange={handleChange}
-                        placeholder="password"
-                        className="w-full px-3 py-2 pr-10 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword(!showPassword)}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
                     </div>
                   </div>
 
@@ -371,6 +326,9 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
 
                 {formData.enableImap && (
                   <div className="space-y-4 pl-6 border-l-2 border-primary/20">
+                    <p className="text-xs text-muted-foreground">
+                      Optional. Configure a Dovecot master user only if you want the app to sync replies centrally. Generated inboxes will still receive direct IMAP credentials for Smartlead and mailbox testing.
+                    </p>
                     <div className="grid grid-cols-2 gap-4">
                       <div>
                         <label className="block text-sm font-medium text-foreground mb-1">
@@ -432,33 +390,21 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
               </div>
 
               <div className="border-t border-border pt-6">
-                <label className="flex items-center gap-2 mb-2">
-                  <input
-                    type="checkbox"
-                    name="enableSsh"
-                    checked={formData.enableSsh}
-                    onChange={handleChange}
-                    className="rounded border-border"
-                  />
-                  <span className="text-sm font-semibold text-foreground">Enable SSH Provisioning</span>
-                </label>
-                <p className="text-xs text-muted-foreground mb-4 ml-6">
-                  Automatically creates Dovecot mailboxes when inboxes are added. Requires <code>SSH_PROVISION_PRIVATE_KEY</code> env var and <code>setup-provision-user.sh</code> run on the server.
+                <h3 className="text-sm font-semibold text-foreground mb-2">Mailbox Provisioning</h3>
+                <p className="text-xs text-muted-foreground mb-4">
+                  New inboxes are created over SSH using the <code>provision</code> user. This server should already have the provisioning scripts and PowerDNS/Dovecot/Postfix tooling installed.
                 </p>
-
-                {formData.enableSsh && (
-                  <div className="pl-6 border-l-2 border-primary/20">
-                    <label className="block text-sm font-medium text-foreground mb-1">SSH Port</label>
-                    <input
-                      type="number"
-                      name="sshPort"
-                      value={formData.sshPort}
-                      onChange={handleChange}
-                      className="w-32 px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                    />
-                    <p className="text-xs text-muted-foreground mt-1">Host defaults to server hostname. User is always <code>provision</code>.</p>
-                  </div>
-                )}
+                <div className="pl-6 border-l-2 border-primary/20">
+                  <label className="block text-sm font-medium text-foreground mb-1">SSH Port</label>
+                  <input
+                    type="number"
+                    name="sshPort"
+                    value={formData.sshPort}
+                    onChange={handleChange}
+                    className="w-32 px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                  />
+                  <p className="text-xs text-muted-foreground mt-1">Host defaults to server hostname. User is always <code>provision</code>.</p>
+                </div>
               </div>
             </div>
           )}
@@ -492,7 +438,7 @@ export default function AddServerModal({ isOpen, onClose, clientId }: AddServerM
           ) : (
             <button
               onClick={handleSubmit}
-              disabled={!formData.smtpUsername || !formData.smtpPassword || createServer.isPending}
+              disabled={createServer.isPending}
               className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {createServer.isPending ? "Adding..." : testConnection.isPending ? "Testing..." : "Add Server"}

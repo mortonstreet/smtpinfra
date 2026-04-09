@@ -40,6 +40,14 @@ type CsvRow = Record<string, string>
 
 type CsvImportStatus = 'created' | 'skipped' | 'failed'
 
+type LocalPartSchema =
+  | 'first'
+  | 'firstlast'
+  | 'first.last'
+  | 'first_last'
+  | 'f.last'
+  | 'firstl'
+
 type ParsedSshConfig = {
   host?: string
   port?: number
@@ -94,6 +102,8 @@ export interface BulkSmartleadRegistrationResult {
   smartleadAccountId?: number
 }
 
+const PROVISIONING_PLACEHOLDER_PASSWORD = '__provisioning__'
+
 function parseObject<T>(value: unknown): T | null {
   if (!value) return null
   if (typeof value === 'string') {
@@ -145,6 +155,61 @@ function buildEmail(
 ) {
   if (!localPart || !domainName) return undefined
   return `${localPart}@${domainName}`.toLowerCase()
+}
+
+function sanitizeLocalPartSegment(value: string | undefined): string {
+  if (!value) return ''
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '')
+    .toLowerCase()
+}
+
+function buildLocalPartFromSchema(
+  firstName: string | undefined,
+  lastName: string | undefined,
+  schema: LocalPartSchema,
+): string | undefined {
+  const first = sanitizeLocalPartSegment(firstName)
+  const last = sanitizeLocalPartSegment(lastName)
+
+  if (!first && !last) return undefined
+
+  switch (schema) {
+    case 'first':
+      return first || last
+    case 'firstlast':
+      return `${first}${last}` || undefined
+    case 'first.last':
+      return [first, last].filter(Boolean).join('.') || undefined
+    case 'first_last':
+      return [first, last].filter(Boolean).join('_') || undefined
+    case 'f.last':
+      return [first.slice(0, 1), last].filter(Boolean).join('.') || undefined
+    case 'firstl':
+      return `${first}${last.slice(0, 1)}` || undefined
+    default:
+      return [first, last].filter(Boolean).join('.') || undefined
+  }
+}
+
+function buildDisplayName(
+  row: CsvRow,
+  localPart: string,
+): string {
+  const explicit = pickField(row, ['displayName', 'name', 'fullName'])
+  if (explicit) return explicit
+
+  const derived = [
+    pickField(row, ['firstName', 'first']),
+    pickField(row, ['lastName', 'last']),
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .trim()
+
+  return derived || localPart
 }
 
 function normalizeRef(value: string): string {
@@ -351,14 +416,24 @@ export const testServerConnection = async (
     const port = smtpConfig.port || 587
     const secure =
       port === 465 ? true : port === 587 ? false : (smtpConfig.secure ?? false)
+    const authUser =
+      (smtpConfig.username as string | undefined) ??
+      (smtpConfig.user as string | undefined)
+    const authPass =
+      (smtpConfig.password as string | undefined) ??
+      (smtpConfig.pass as string | undefined)
     const transporter = nodemailer.createTransport({
       host: smtpConfig.host,
       port,
       secure,
-      auth: {
-        user: smtpConfig.username || smtpConfig.user || '',
-        pass: smtpConfig.password || smtpConfig.pass || '',
-      },
+      ...(authUser && authPass
+        ? {
+            auth: {
+              user: authUser,
+              pass: authPass,
+            },
+          }
+        : {}),
       tls: {
         rejectUnauthorized: false, // Allow self-signed certs
       },
@@ -1113,7 +1188,11 @@ async function createInboxRecord(data: CreateInboxRequest) {
     clientId,
     email: data.email,
     displayName: data.displayName,
-    smtpCredentials: data.smtpCredentials,
+    smtpCredentials:
+      data.smtpCredentials ?? {
+        username: data.email,
+        password: PROVISIONING_PLACEHOLDER_PASSWORD,
+      },
     imapCredentials: data.imapCredentials ?? null,
     status: 'active',
     sendingLimits: data.sendingLimits || DEFAULT_INBOX_LIMITS,
@@ -1143,65 +1222,105 @@ export async function completeInboxProvisioning(
     | 'imapCredentials'
   >,
 ): Promise<InboxProvisioningResult> {
-  // Auto-provision Dovecot mailbox on the server (no-op if SSH not configured).
-  // The provision script returns a per-mailbox password for both SMTP relay and
-  // IMAP direct auth — store it in imapCredentials for Smartlead compatibility.
   try {
-    const provisionedPassword = await provisionMailbox(
-      data.serverId,
-      data.email,
-    )
-    if (data.imapCredentials) {
-      return { success: true, source: 'provided-imap' }
-    }
-
-    // Resolve the SMTP / IMAP host from the server's config
     const server = await serverRepository.findById(
       data.organizationId,
       data.serverId,
     )
+    if (!server) {
+      return { success: false, error: 'Server not found' }
+    }
+
+    const provisionedPassword = await provisionMailbox(data.serverId, data.email)
+
     const smtpConfig = server?.smtpConfig
       ? ((typeof server.smtpConfig === 'string'
           ? JSON.parse(server.smtpConfig)
           : server.smtpConfig) as Record<string, unknown>)
       : null
+    const imapConfig = server?.imapConfig
+      ? ((typeof server.imapConfig === 'string'
+          ? JSON.parse(server.imapConfig)
+          : server.imapConfig) as Record<string, unknown>)
+      : null
 
+    const smtpHost =
+      (smtpConfig?.host as string | undefined) ??
+      (imapConfig?.host as string | undefined) ??
+      server?.hostname ??
+      data.email.split('@')[1]
     const imapHost =
+      (imapConfig?.host as string | undefined) ??
       (smtpConfig?.host as string | undefined) ??
       server?.hostname ??
       data.email.split('@')[1]
-
-    // Use the provisioned password if available, otherwise fall back to the
-    // SMTP password — both should work for IMAP auth on the mailserver.
-    const imapPassword =
+    const smtpPort = Number(smtpConfig?.port ?? 587)
+    const imapPort = Number(imapConfig?.port ?? 993)
+    const smtpPassword =
       provisionedPassword ??
       ((data.smtpCredentials as Record<string, unknown> | undefined)
         ?.password as string | undefined)
+    const smtpUsername =
+      ((data.smtpCredentials as Record<string, unknown> | undefined)
+        ?.username as string | undefined) ?? data.email
 
-    if (!imapPassword) {
-      return { success: true, source: 'skipped' }
+    if (!smtpPassword) {
+      return {
+        success: false,
+        error:
+          'Mailbox provisioning did not return a password. Check SSH provisioning and Dovecot mailbox scripts on the server.',
+      }
     }
 
-    await inboxRepository.update(data.organizationId, inboxId, {
-      imapCredentials: {
-        host: imapHost,
-        port: 993,
-        username: data.email,
-        password: imapPassword,
+    const imapPassword =
+      provisionedPassword ??
+      ((data.imapCredentials as Record<string, unknown> | undefined)
+        ?.password as string | undefined) ??
+      ((data.smtpCredentials as Record<string, unknown> | undefined)
+        ?.password as string | undefined)
+    const imapUsername =
+      ((data.imapCredentials as Record<string, unknown> | undefined)
+        ?.username as string | undefined) ?? data.email
+
+    const updates: Record<string, unknown> = {
+      smtpCredentials: {
+        host: smtpHost,
+        port: smtpPort,
+        username: smtpUsername.trim(),
+        password: smtpPassword.trim(),
       },
-    })
+    }
+
+    if (imapPassword) {
+      updates.imapCredentials = {
+        host: imapHost,
+        port: imapPort,
+        username: imapUsername.trim(),
+        password: imapPassword.trim(),
+      }
+    }
+
+    await inboxRepository.update(data.organizationId, inboxId, updates)
     logger.info(
       {
         inboxId,
         email: data.email,
-        source: provisionedPassword ? 'provisioned' : 'smtp-fallback',
+        source: data.imapCredentials
+          ? 'provided-imap'
+          : provisionedPassword
+            ? 'provisioned'
+            : 'smtp-fallback',
       },
-      'Per-mailbox IMAP credentials stored',
+      'Per-mailbox SMTP and IMAP credentials stored',
     )
 
     return {
       success: true,
-      source: provisionedPassword ? 'provisioned' : 'smtp-fallback',
+      source: data.imapCredentials
+        ? 'provided-imap'
+        : provisionedPassword
+          ? 'provisioned'
+          : 'smtp-fallback',
     }
   } catch (error) {
     return {
@@ -1213,6 +1332,18 @@ export async function completeInboxProvisioning(
 
 export const createInbox = async (data: CreateInboxRequest) => {
   const inbox = await createInboxRecord(data)
+
+  if (!data.smtpCredentials) {
+    const provisioning = await completeInboxProvisioning(inbox.id, data)
+    if (!provisioning.success) {
+      await inboxRepository.remove(data.organizationId, inbox.id)
+      throw new Error(
+        provisioning.error ?? 'Automatic mailbox provisioning failed',
+      )
+    }
+
+    return (await inboxRepository.findById(data.organizationId, inbox.id)) ?? inbox
+  }
 
   void completeInboxProvisioning(inbox.id, data).then((result) => {
     if (!result.success) {
@@ -1231,13 +1362,23 @@ export const createInboxWithProvisioning = async (data: CreateInboxRequest) => {
   const provisioning = await completeInboxProvisioning(inbox.id, data)
 
   if (!provisioning.success) {
+    if (!data.smtpCredentials) {
+      await inboxRepository.remove(data.organizationId, inbox.id)
+      throw new Error(
+        provisioning.error ?? 'Automatic mailbox provisioning failed',
+      )
+    }
     logger.warn(
       { error: provisioning.error, email: data.email, inboxId: inbox.id },
       'Mailbox provisioning completed with errors',
     )
   }
 
-  return { inbox, provisioning }
+  return {
+    inbox:
+      (await inboxRepository.findById(data.organizationId, inbox.id)) ?? inbox,
+    provisioning,
+  }
 }
 
 export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
@@ -1331,6 +1472,11 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     try {
       const row = normalizeRow(rawRow)
       const rowEmail = pickField(row, ['email', 'emailAddress'])
+      const generatedLocalPart = buildLocalPartFromSchema(
+        pickField(row, ['firstName', 'first']),
+        pickField(row, ['lastName', 'last']),
+        data.localPartSchema as LocalPartSchema,
+      )
       const rowDomainRef =
         pickField(row, ['domainId', 'domain', 'domainName']) ??
         rowEmail?.split('@')[1] ??
@@ -1377,12 +1523,15 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
       const email =
         rowEmail?.toLowerCase() ??
         buildEmail(
-          pickField(row, ['localPart', 'mailbox', 'alias']),
+          pickField(row, ['localPart', 'mailbox', 'alias']) ??
+            generatedLocalPart,
           domain.name,
         )
 
       if (!email) {
-        throw new Error('Row must include email or localPart')
+        throw new Error(
+          'Row must include email, localPart, or firstName/lastName for the selected naming schema',
+        )
       }
 
       const [localPart, emailDomain] = email.split('@')
@@ -1415,24 +1564,23 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         throw new Error('Inbox already exists')
       }
 
-      const smtpConfig = parseObject<Record<string, unknown>>(server.smtpConfig)
       const smtpUsername =
-        pickField(row, ['smtpUsername', 'username']) ??
-        String(smtpConfig?.username ?? smtpConfig?.user ?? '').trim()
+        pickField(row, ['smtpUsername', 'username']) ?? email
       const smtpPassword =
-        pickField(row, ['smtpPassword', 'password']) ??
-        String(smtpConfig?.password ?? smtpConfig?.pass ?? '').trim()
+        pickField(row, ['smtpPassword', 'password']) ?? undefined
 
-      if (!smtpUsername || !smtpPassword) {
-        throw new Error(
-          `Missing SMTP credentials for ${email}. Supply them in the CSV or server record.`,
-        )
-      }
+      const displayName = buildDisplayName(row, localPart)
+      const smtpCredentials = smtpPassword
+        ? {
+            username: smtpUsername,
+            password: smtpPassword,
+          }
+        : undefined
 
-      const displayName =
-        pickField(row, ['displayName', 'name', 'fullName']) ?? localPart
+      const shouldWaitForProvisioning =
+        data.waitForProvisioning || !smtpCredentials
 
-      if (data.waitForProvisioning) {
+      if (shouldWaitForProvisioning) {
         const { inbox, provisioning } = await createInboxWithProvisioning({
           organizationId: data.organizationId,
           serverId: server.id,
@@ -1440,10 +1588,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
           ...(client ? { clientId: client.id } : {}),
           email,
           displayName,
-          smtpCredentials: {
-            username: smtpUsername,
-            password: smtpPassword,
-          },
+          ...(smtpCredentials ? { smtpCredentials } : {}),
           sendingLimits: {
             dailyLimit: parsePositiveInt(
               pickField(row, ['dailyLimit']),
@@ -1484,10 +1629,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         ...(client ? { clientId: client.id } : {}),
         email,
         displayName,
-        smtpCredentials: {
-          username: smtpUsername,
-          password: smtpPassword,
-        },
+        ...(smtpCredentials ? { smtpCredentials } : {}),
         sendingLimits: {
           dailyLimit: parsePositiveInt(
             pickField(row, ['dailyLimit']),

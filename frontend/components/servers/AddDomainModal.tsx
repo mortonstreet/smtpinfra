@@ -49,7 +49,7 @@ export default function AddDomainModal({
         clientId: selectedClientId || undefined,
         name: domainName.trim().toLowerCase(),
       });
-      toast.success("Domain added successfully");
+      toast.success("Domain added and DNS/mailserver provisioning started");
       handleClose();
     } catch (error: unknown) {
       if (error instanceof Error && error.message.includes("409")) {

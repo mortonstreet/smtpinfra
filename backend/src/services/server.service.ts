@@ -5,6 +5,8 @@ import * as clientRepository from '@/repositories/client.repository'
 import {
   provisionMailbox,
   deprovisionMailbox,
+  resolveMailboxProvisioningCommands,
+  describeMailboxCommandLookup,
 } from '@/services/provision.service'
 import {
   provisionDomain as provisionDomainDns,
@@ -55,6 +57,8 @@ type ParsedSshConfig = {
   port?: number
   pdnsApiKey?: string
   nameservers?: Array<{ host: string; ip?: string }>
+  mailboxAddCommand?: string
+  mailboxRemoveCommand?: string
 }
 
 export interface ServerProvisioningTestStep {
@@ -674,6 +678,8 @@ export const testServerProvisioning = async (
     })
   }
 
+  const mailboxCommands = await resolveMailboxProvisioningCommands(target, sshConfig)
+
   const checks: Array<{
     step: ServerProvisioningTestStep['step']
     command: string
@@ -686,17 +692,52 @@ export const testServerProvisioning = async (
     },
     {
       step: 'mailbox_add_script',
-      command: 'test -x /usr/local/bin/dovecot-add-mailbox',
-      detail: '/usr/local/bin/dovecot-add-mailbox is executable',
+      command: mailboxCommands.addCommand
+        ? `test -x ${mailboxCommands.addCommand}`
+        : '',
+      detail: mailboxCommands.addCommand
+        ? `${mailboxCommands.addCommand} is executable`
+        : '',
     },
     {
       step: 'mailbox_remove_script',
-      command: 'test -x /usr/local/bin/dovecot-remove-mailbox',
-      detail: '/usr/local/bin/dovecot-remove-mailbox is executable',
+      command: mailboxCommands.removeCommand
+        ? `test -x ${mailboxCommands.removeCommand}`
+        : '',
+      detail: mailboxCommands.removeCommand
+        ? `${mailboxCommands.removeCommand} is executable`
+        : '',
     },
   ]
 
   for (const check of checks) {
+    if (check.step === 'mailbox_add_script' && !mailboxCommands.addCommand) {
+      steps.push({
+        step: check.step,
+        success: false,
+        error: `Could not locate mailbox add script. Checked: ${describeMailboxCommandLookup(
+          sshConfig,
+          'add',
+        )}`,
+      })
+      continue
+    }
+
+    if (
+      check.step === 'mailbox_remove_script' &&
+      !mailboxCommands.removeCommand
+    ) {
+      steps.push({
+        step: check.step,
+        success: false,
+        error: `Could not locate mailbox remove script. Checked: ${describeMailboxCommandLookup(
+          sshConfig,
+          'remove',
+        )}`,
+      })
+      continue
+    }
+
     try {
       const result = await execSsh(target, check.command)
       steps.push({

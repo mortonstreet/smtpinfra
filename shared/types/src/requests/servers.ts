@@ -20,6 +20,8 @@ export const SshConfigSchema = z.object({
   host: z.string().optional(), // defaults to server.hostname if not set
   port: z.number().int().min(1).max(65535).default(22),
   pdnsApiKey: z.string().optional(),
+  mailboxAddCommand: z.string().min(1).optional(),
+  mailboxRemoveCommand: z.string().min(1).optional(),
   nameservers: z.array(NameserverSchema).max(6).optional(),
 })
 

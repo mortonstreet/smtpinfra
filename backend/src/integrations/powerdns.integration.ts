@@ -95,18 +95,7 @@ async function pdnsCurl(
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
-/**
- * Resolve the PowerDNS API key, preferring an explicit fallback.
- * If no fallback is provided, read the plaintext value from pdns.conf.
- */
-export async function getApiKey(
-  target: SshTarget,
-  fallbackKey?: string,
-): Promise<string> {
-  if (fallbackKey?.trim()) {
-    return fallbackKey.trim()
-  }
-
+async function readApiKeyFromConfig(target: SshTarget): Promise<string> {
   const result = await execSsh(
     target,
     "sudo grep -E '^api-key=' /etc/powerdns/pdns.conf 2>/dev/null | head -1 | cut -d= -f2 | tr -d ' \\n'",
@@ -125,6 +114,41 @@ export async function getApiKey(
   throw new Error(
     'Could not read PowerDNS API key from /etc/powerdns/pdns.conf and no PDNS_API_KEY fallback was provided',
   )
+}
+
+/**
+ * Resolve the PowerDNS API key, preferring an explicit fallback.
+ * If no fallback is provided, read the plaintext value from pdns.conf.
+ */
+export async function getApiKey(
+  target: SshTarget,
+  fallbackKey?: string,
+): Promise<string> {
+  if (fallbackKey?.trim()) {
+    const configuredKey = fallbackKey.trim()
+
+    try {
+      const validation = await pdnsCurl(target, configuredKey, 'GET', '')
+      if (validation.status !== 401 && validation.status !== 403) {
+        return configuredKey
+      }
+
+      logger.warn(
+        { host: target.host, status: validation.status },
+        'Configured PowerDNS API key was unauthorized, trying pdns.conf key',
+      )
+    } catch (error) {
+      logger.warn(
+        { host: target.host, error },
+        'Could not validate configured PowerDNS API key; using configured key',
+      )
+      return configuredKey
+    }
+
+    return readApiKeyFromConfig(target)
+  }
+
+  return readApiKeyFromConfig(target)
 }
 
 async function setZoneMetadata(

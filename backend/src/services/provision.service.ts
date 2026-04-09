@@ -1,10 +1,110 @@
 import { db } from '@/lib/db'
 import { execSsh } from '@/integrations/ssh.integration'
 import logger from '@/lib/logger'
+import type { SshTarget } from '@/integrations/ssh.integration'
 
 interface ServerSshConfig {
   host?: string
   port?: number
+  mailboxAddCommand?: string
+  mailboxRemoveCommand?: string
+}
+
+type ResolvedMailboxCommands = {
+  addCommand: string | null
+  removeCommand: string | null
+}
+
+const DEFAULT_MAILBOX_ADD_COMMAND_CANDIDATES = [
+  '/usr/local/bin/dovecot-add-mailbox',
+  '/usr/bin/dovecot-add-mailbox',
+  'dovecot-add-mailbox',
+]
+
+const DEFAULT_MAILBOX_REMOVE_COMMAND_CANDIDATES = [
+  '/usr/local/bin/dovecot-remove-mailbox',
+  '/usr/bin/dovecot-remove-mailbox',
+  'dovecot-remove-mailbox',
+]
+
+const shellQuote = (value: string) => `'${value.replace(/'/g, `'\\''`)}'`
+
+const uniqueValues = (values: Array<string | undefined>) => [
+  ...new Set(values.filter((value): value is string => Boolean(value?.trim()))),
+]
+
+const getMailboxCommandCandidates = (
+  sshConfig: ServerSshConfig | null,
+  action: 'add' | 'remove',
+) =>
+  uniqueValues([
+    action === 'add'
+      ? sshConfig?.mailboxAddCommand
+      : sshConfig?.mailboxRemoveCommand,
+    ...(action === 'add'
+      ? DEFAULT_MAILBOX_ADD_COMMAND_CANDIDATES
+      : DEFAULT_MAILBOX_REMOVE_COMMAND_CANDIDATES),
+  ])
+
+async function resolveRemoteCommand(
+  target: SshTarget,
+  candidates: string[],
+): Promise<string | null> {
+  if (candidates.length === 0) {
+    return null
+  }
+
+  const candidateList = candidates.map(shellQuote).join(' ')
+  const script = `
+for candidate in ${candidateList}; do
+  case "$candidate" in
+    /*)
+      if [ -x "$candidate" ]; then
+        printf '%s' "$candidate"
+        exit 0
+      fi
+      ;;
+    *)
+      resolved="$(command -v "$candidate" 2>/dev/null || true)"
+      if [ -n "$resolved" ]; then
+        printf '%s' "$resolved"
+        exit 0
+      fi
+      ;;
+  esac
+done
+exit 1
+`.trim()
+
+  const result = await execSsh(target, script)
+  if (result.code !== 0 || !result.stdout.trim()) {
+    return null
+  }
+
+  return result.stdout.trim()
+}
+
+export async function resolveMailboxProvisioningCommands(
+  target: SshTarget,
+  sshConfig: ServerSshConfig | null,
+): Promise<ResolvedMailboxCommands> {
+  const addCommand = await resolveRemoteCommand(
+    target,
+    getMailboxCommandCandidates(sshConfig, 'add'),
+  )
+  const removeCommand = await resolveRemoteCommand(
+    target,
+    getMailboxCommandCandidates(sshConfig, 'remove'),
+  )
+
+  return { addCommand, removeCommand }
+}
+
+export function describeMailboxCommandLookup(
+  sshConfig: ServerSshConfig | null,
+  action: 'add' | 'remove',
+) {
+  return getMailboxCommandCandidates(sshConfig, action).join(', ')
 }
 
 /**
@@ -13,7 +113,7 @@ interface ServerSshConfig {
  */
 async function getSshTarget(
   serverId: string,
-): Promise<{ host: string; port: number } | null> {
+): Promise<{ host: string; port: number; sshConfig: ServerSshConfig | null } | null> {
   const server = await db
     .selectFrom('server')
     .where('id', '=', serverId)
@@ -26,6 +126,7 @@ async function getSshTarget(
   return {
     host: sshConfig?.host ?? server.hostname,
     port: sshConfig?.port ?? 22,
+    sshConfig,
   }
 }
 
@@ -61,9 +162,22 @@ export async function provisionMailbox(
     'Provisioning IMAP mailbox',
   )
 
+  const commands = await resolveMailboxProvisioningCommands(target, target.sshConfig)
+  if (!commands.addCommand) {
+    logger.error(
+      {
+        serverId,
+        email,
+        candidates: describeMailboxCommandLookup(target.sshConfig, 'add'),
+      },
+      'Mailbox provisioning script could not be located',
+    )
+    return null
+  }
+
   const result = await execSsh(
     target,
-    `sudo /usr/local/bin/dovecot-add-mailbox ${email}`,
+    `sudo ${shellQuote(commands.addCommand)} ${shellQuote(email)}`,
   )
 
   if (result.code !== 0) {
@@ -107,9 +221,22 @@ export async function deprovisionMailbox(
     'Deprovisioning IMAP mailbox',
   )
 
+  const commands = await resolveMailboxProvisioningCommands(target, target.sshConfig)
+  if (!commands.removeCommand) {
+    logger.error(
+      {
+        serverId,
+        email,
+        candidates: describeMailboxCommandLookup(target.sshConfig, 'remove'),
+      },
+      'Mailbox deprovisioning script could not be located',
+    )
+    return
+  }
+
   const result = await execSsh(
     target,
-    `sudo /usr/local/bin/dovecot-remove-mailbox ${email}`,
+    `sudo ${shellQuote(commands.removeCommand)} ${shellQuote(email)}`,
   )
 
   if (result.code !== 0) {

@@ -27,6 +27,9 @@ interface ImapConfig {
 interface SshConfig {
   host?: string
   port: number
+  pdnsApiKey?: string
+  mailboxAddCommand?: string
+  mailboxRemoveCommand?: string
   nameservers?: Array<{
     host: string
     ip?: string

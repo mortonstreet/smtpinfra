@@ -64,6 +64,8 @@ function parseServerSshConfig(sshConfig: unknown): {
   host?: string
   port?: number
   pdnsApiKey?: string
+  mailboxAddCommand?: string
+  mailboxRemoveCommand?: string
   nameservers?: Array<{ host: string; ip?: string }>
 } | null {
   if (!sshConfig) return null
@@ -72,6 +74,8 @@ function parseServerSshConfig(sshConfig: unknown): {
     host?: string
     port?: number
     pdnsApiKey?: string
+    mailboxAddCommand?: string
+    mailboxRemoveCommand?: string
     nameservers?: Array<{ host: string; ip?: string }>
   }
 }
@@ -264,10 +268,16 @@ export default function ServerDetailPage() {
   const [sshForm, setSshForm] = useState<{
     host: string
     port: number
+    pdnsApiKey: string
+    mailboxAddCommand: string
+    mailboxRemoveCommand: string
     nameservers: EditableNameserver[]
   }>({
     host: '',
     port: 22,
+    pdnsApiKey: '',
+    mailboxAddCommand: '',
+    mailboxRemoveCommand: '',
     nameservers: [
       { host: '', ip: '' },
       { host: '', ip: '' },
@@ -1042,6 +1052,10 @@ export default function ServerDetailPage() {
                         setSshForm({
                           host: cfg?.host ?? '',
                           port: cfg?.port ?? 22,
+                          pdnsApiKey: cfg?.pdnsApiKey ?? '',
+                          mailboxAddCommand: cfg?.mailboxAddCommand ?? '',
+                          mailboxRemoveCommand:
+                            cfg?.mailboxRemoveCommand ?? '',
                           nameservers:
                             cfg?.nameservers && cfg.nameservers.length > 0
                               ? cfg.nameservers.map((nameserver) => ({
@@ -1097,6 +1111,65 @@ export default function ServerDetailPage() {
                           }
                           className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
                         />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3">
+                      <div>
+                        <label className="block text-xs text-muted-foreground mb-1">
+                          PowerDNS API key (optional)
+                        </label>
+                        <input
+                          type="password"
+                          placeholder="Falls back to backend env or pdns.conf"
+                          value={sshForm.pdnsApiKey}
+                          onChange={(e) =>
+                            setSshForm((p) => ({
+                              ...p,
+                              pdnsApiKey: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3">
+                      <div>
+                        <label className="block text-xs text-muted-foreground mb-1">
+                          Mailbox add command (optional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="/usr/local/bin/dovecot-add-mailbox"
+                          value={sshForm.mailboxAddCommand}
+                          onChange={(e) =>
+                            setSshForm((p) => ({
+                              ...p,
+                              mailboxAddCommand: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs text-muted-foreground mb-1">
+                          Mailbox remove command (optional)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="/usr/local/bin/dovecot-remove-mailbox"
+                          value={sshForm.mailboxRemoveCommand}
+                          onChange={(e) =>
+                            setSshForm((p) => ({
+                              ...p,
+                              mailboxRemoveCommand: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                        />
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          Use this if your provisioning scripts live outside the
+                          default PATH or under a custom wrapper.
+                        </p>
                       </div>
                     </div>
                     <div className="space-y-2">
@@ -1194,20 +1267,32 @@ export default function ServerDetailPage() {
                         disabled={updateServer.isPending}
                         onClick={async () => {
                           try {
-                            const currentConfig = parseServerSshConfig(
-                              server.sshConfig,
-                            )
                             await updateServer.mutateAsync({
                               serverId,
                               data: {
                                 sshConfig: {
-                                  ...(currentConfig?.pdnsApiKey
-                                    ? { pdnsApiKey: currentConfig.pdnsApiKey }
-                                    : {}),
                                   ...(sshForm.host
                                     ? { host: sshForm.host }
                                     : {}),
                                   port: sshForm.port,
+                                  ...(sshForm.pdnsApiKey.trim()
+                                    ? {
+                                        pdnsApiKey:
+                                          sshForm.pdnsApiKey.trim(),
+                                      }
+                                    : {}),
+                                  ...(sshForm.mailboxAddCommand.trim()
+                                    ? {
+                                        mailboxAddCommand:
+                                          sshForm.mailboxAddCommand.trim(),
+                                      }
+                                    : {}),
+                                  ...(sshForm.mailboxRemoveCommand.trim()
+                                    ? {
+                                        mailboxRemoveCommand:
+                                          sshForm.mailboxRemoveCommand.trim(),
+                                      }
+                                    : {}),
                                   nameservers: sshForm.nameservers
                                     .filter((nameserver) =>
                                       nameserver.host.trim(),
@@ -1266,6 +1351,32 @@ export default function ServerDetailPage() {
                         <span className="text-muted-foreground">Port:</span>
                         <span className="ml-2 font-mono text-foreground">
                           {sshConfig?.port ?? 22}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          PowerDNS key:
+                        </span>
+                        <span className="ml-2 text-foreground">
+                          {sshConfig?.pdnsApiKey ? 'Custom override set' : 'Using defaults'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          Mailbox add:
+                        </span>
+                        <span className="ml-2 font-mono text-foreground break-all">
+                          {sshConfig?.mailboxAddCommand ??
+                            'Auto-detect default command'}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">
+                          Mailbox remove:
+                        </span>
+                        <span className="ml-2 font-mono text-foreground break-all">
+                          {sshConfig?.mailboxRemoveCommand ??
+                            'Auto-detect default command'}
                         </span>
                       </div>
                     </div>

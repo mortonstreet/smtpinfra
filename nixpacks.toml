@@ -11,5 +11,4 @@ cmds = [
 ]
 
 [start]
-cmd = "NODE_ENV=production pnpm --filter @shared/db db:generate && pnpm --filter @shared/db db:deploy && NODE_ENV=production node backend/dist/server.mjs"
-
+cmd = "NODE_ENV=production node backend/scripts/start-production.mjs"

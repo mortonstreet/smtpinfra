@@ -472,7 +472,17 @@ export const testServerConnection = async (
         ? JSON.parse(server.smtpConfig)
         : server.smtpConfig
 
-    if (!smtpConfig || !smtpConfig.host) {
+    const configuredHost =
+      typeof smtpConfig?.host === 'string' ? smtpConfig.host.trim() : ''
+    const candidateHosts = [
+      configuredHost,
+      server.hostname?.trim(),
+      server.ipAddress?.trim(),
+    ].filter((value, index, values): value is string => {
+      return Boolean(value) && values.indexOf(value) === index
+    })
+
+    if (!smtpConfig || candidateHosts.length === 0) {
       const errorMessage = 'SMTP configuration is missing'
 
       await serverRepository.updateStatus(
@@ -504,34 +514,73 @@ export const testServerConnection = async (
     const authPass =
       (smtpConfig.password as string | undefined) ??
       (smtpConfig.pass as string | undefined)
+    const attempts: Array<{ host: string; error?: string }> = []
+    let connectedHost: string | null = null
+
+    for (const host of candidateHosts) {
+      try {
+        const transporter = nodemailer.createTransport({
+          host,
+          port,
+          secure,
+          ...(authUser && authPass
+            ? {
+                auth: {
+                  user: authUser,
+                  pass: authPass,
+                },
+              }
+            : {}),
+          tls: {
+            rejectUnauthorized: false, // Allow self-signed certs
+          },
+          connectionTimeout: 10000, // 10 second timeout
+          greetingTimeout: 10000,
+        })
+
+        await transporter.verify()
+        connectedHost = host
+        attempts.push({ host })
+        break
+      } catch (error) {
+        attempts.push({
+          host,
+          error: error instanceof Error ? error.message : 'Unknown error',
+        })
+      }
+    }
+
+    if (!connectedHost) {
+      const firstError = attempts.find((attempt) => attempt.error)?.error
+      const attemptSummary = attempts
+        .map((attempt) =>
+          attempt.error ? `${attempt.host}: ${attempt.error}` : attempt.host,
+        )
+        .join(' | ')
+      throw new Error(
+        `${firstError || 'SMTP verification failed'}${attemptSummary ? ` (tested: ${attemptSummary})` : ''}`,
+      )
+    }
+
+    if (connectedHost !== configuredHost) {
+      await serverRepository.update(organizationId, serverId, {
+        smtpConfig: {
+          ...smtpConfig,
+          host: connectedHost,
+        },
+      })
+    }
+
     smtpMetadata = {
-      host: smtpConfig.host,
+      configuredHost: configuredHost || null,
+      host: connectedHost,
+      attemptedHosts: candidateHosts,
       port,
       secure,
       tls: smtpConfig.tls ?? null,
       authConfigured: Boolean(authUser && authPass),
+      autoHealedHost: connectedHost !== configuredHost,
     }
-    const transporter = nodemailer.createTransport({
-      host: smtpConfig.host,
-      port,
-      secure,
-      ...(authUser && authPass
-        ? {
-            auth: {
-              user: authUser,
-              pass: authPass,
-            },
-          }
-        : {}),
-      tls: {
-        rejectUnauthorized: false, // Allow self-signed certs
-      },
-      connectionTimeout: 10000, // 10 second timeout
-      greetingTimeout: 10000,
-    })
-
-    // Verify connection
-    await transporter.verify()
 
     const responseTime = Date.now() - startTime
 

@@ -84,11 +84,11 @@ export default function BulkImportDomainsModal({
       onClose={handleClose}
       title="Bulk Import Domains"
       subtitle="Paste CSV data or upload a file to create and provision domains in one run."
-      className="max-w-3xl"
+      className="max-w-xl"
     >
-      <div className="space-y-5">
+      <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
         {!serverId && (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">Default server</label>
             <select
               value={selectedServerId}
@@ -103,12 +103,12 @@ export default function BulkImportDomainsModal({
               ))}
             </select>
             <p className="text-xs text-muted-foreground">
-              Each row can override this with a `server` or `serverId` column.
+              Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">server</code> or <code className="rounded bg-muted px-1 py-0.5">serverId</code> column.
             </p>
           </div>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <label className="text-sm font-medium text-foreground">Default client (optional)</label>
           <select
             value={selectedClientId}
@@ -123,14 +123,14 @@ export default function BulkImportDomainsModal({
             ))}
           </select>
           <p className="text-xs text-muted-foreground">
-            Each row can override this with a `client`, `clientSlug`, or `clientId` column.
+            Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">client</code>, <code className="rounded bg-muted px-1 py-0.5">clientSlug</code>, or <code className="rounded bg-muted px-1 py-0.5">clientId</code> column.
           </p>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-sm font-medium text-foreground">CSV content</label>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted/50">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted/50">
               <Upload className="h-4 w-4" />
               Upload CSV
               <input type="file" accept=".csv" className="hidden" onChange={handleFileChange} />
@@ -143,14 +143,16 @@ export default function BulkImportDomainsModal({
               setCsvContent(event.target.value);
               setResult(null);
             }}
-            rows={10}
+            rows={5}
             placeholder={"domain\nalpha.example.com\nbeta.example.com"}
             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
           />
 
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
             <p className="font-medium text-foreground">Supported columns</p>
-            <p>`domain` or `name`, plus optional `server`, `serverId`, `client`, `clientSlug`, or `clientId`.</p>
+            <p className="mt-0.5">
+              <code className="rounded bg-muted px-1 py-0.5">domain</code> or <code className="rounded bg-muted px-1 py-0.5">name</code>, plus optional <code className="rounded bg-muted px-1 py-0.5">server</code>, <code className="rounded bg-muted px-1 py-0.5">serverId</code>, <code className="rounded bg-muted px-1 py-0.5">client</code>, <code className="rounded bg-muted px-1 py-0.5">clientSlug</code>, or <code className="rounded bg-muted px-1 py-0.5">clientId</code>.
+            </p>
           </div>
         </div>
 
@@ -164,7 +166,7 @@ export default function BulkImportDomainsModal({
             />
             <span>
               <span className="font-medium text-foreground">Skip existing domains</span>
-              <span className="mt-1 block text-muted-foreground">
+              <span className="mt-0.5 block text-xs text-muted-foreground">
                 Existing domains are reported as skipped instead of failing the import.
               </span>
             </span>
@@ -179,7 +181,7 @@ export default function BulkImportDomainsModal({
             />
             <span>
               <span className="font-medium text-foreground">Wait for DNS provisioning</span>
-              <span className="mt-1 block text-muted-foreground">
+              <span className="mt-0.5 block text-xs text-muted-foreground">
                 Keep the request open until PowerDNS and DKIM setup finish.
               </span>
             </span>

@@ -233,10 +233,7 @@ export const sendMagicLinkOTP = async (to: string, otp: string) => {
     `,
       tags: [{ name: 'flow', value: 'login_otp' }],
     })
-    logger.info(
-      { to, emailId: result?.id },
-      'Magic link OTP email sent',
-    )
+    logger.info({ to, emailId: result?.id }, 'Magic link OTP email sent')
   } catch (error) {
     logger.error(
       { to, error: error instanceof Error ? error.message : error },

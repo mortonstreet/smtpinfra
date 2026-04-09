@@ -100,11 +100,11 @@ export default function BulkImportInboxesModal({
       onClose={handleClose}
       title="Bulk Import Inboxes"
       subtitle="Upload names or mailbox rows and provision SMTP, IMAP, and mailbox credentials directly from the dashboard."
-      className="max-w-3xl"
+      className="max-w-xl"
     >
-      <div className="space-y-5">
+      <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
         {!serverId && (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">Default server</label>
             <select
               value={selectedServerId}
@@ -121,11 +121,14 @@ export default function BulkImportInboxesModal({
                 </option>
               ))}
             </select>
+            <p className="text-xs text-muted-foreground">
+              Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">server</code> or <code className="rounded bg-muted px-1 py-0.5">serverId</code> column.
+            </p>
           </div>
         )}
 
         {!domainId && (
-          <div className="space-y-2">
+          <div className="space-y-1.5">
             <label className="text-sm font-medium text-foreground">Default domain</label>
             <select
               value={selectedDomainId}
@@ -140,12 +143,12 @@ export default function BulkImportInboxesModal({
               ))}
             </select>
             <p className="text-xs text-muted-foreground">
-              Rows can override these defaults with `domain`, `domainId`, `server`, or `serverId`.
+              Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">domain</code> or <code className="rounded bg-muted px-1 py-0.5">domainId</code> column.
             </p>
           </div>
         )}
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <label className="text-sm font-medium text-foreground">Default client (optional)</label>
           <select
             value={selectedClientId}
@@ -159,31 +162,34 @@ export default function BulkImportInboxesModal({
               </option>
             ))}
           </select>
+          <p className="text-xs text-muted-foreground">
+            Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">client</code>, <code className="rounded bg-muted px-1 py-0.5">clientSlug</code>, or <code className="rounded bg-muted px-1 py-0.5">clientId</code> column.
+          </p>
         </div>
 
-        <div className="space-y-2">
+        <div className="space-y-1.5">
           <label className="text-sm font-medium text-foreground">Address schema</label>
           <select
             value={localPartSchema}
             onChange={(event) => setLocalPartSchema(event.target.value as typeof localPartSchema)}
             className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
           >
-            <option value="first.last">`first.last` → john.doe</option>
-            <option value="firstlast">`firstlast` → johndoe</option>
-            <option value="first">`first` → john</option>
-            <option value="firstl">`firstl` → johnd</option>
-            <option value="f.last">`f.last` → j.doe</option>
-            <option value="first_last">`first_last` → john_doe</option>
+            <option value="first.last">first.last → john.doe</option>
+            <option value="firstlast">firstlast → johndoe</option>
+            <option value="first">first → john</option>
+            <option value="firstl">firstl → johnd</option>
+            <option value="f.last">f.last → j.doe</option>
+            <option value="first_last">first_last → john_doe</option>
           </select>
           <p className="text-xs text-muted-foreground">
-            Used when a row includes `firstName` and `lastName` instead of a full email or local part.
+            Used when a row has <code className="rounded bg-muted px-1 py-0.5">firstName</code> and <code className="rounded bg-muted px-1 py-0.5">lastName</code> instead of a full email.
           </p>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-sm font-medium text-foreground">CSV content</label>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:bg-muted/50">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted/50">
               <Upload className="h-4 w-4" />
               Upload CSV
               <input type="file" accept=".csv" className="hidden" onChange={handleFileChange} />
@@ -196,17 +202,15 @@ export default function BulkImportInboxesModal({
               setCsvContent(event.target.value);
               setResult(null);
             }}
-            rows={11}
+            rows={5}
             placeholder={"firstName,lastName,domain\nAlice,Nguyen,example.com\nMarcus,Lee,example.com"}
             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
           />
 
-          <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+          <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
             <p className="font-medium text-foreground">Supported columns</p>
-            <p>
-              `email`, `localPart`, or `firstName` + `lastName`, plus optional `displayName`, `domain`, `domainId`,
-              `server`, `serverId`, `client`, `clientSlug`, `clientId`, `smtpPassword`, `dailyLimit`, `hourlyLimit`,
-              `minDelay`, `maxDelay`.
+            <p className="mt-0.5 leading-relaxed">
+              <code className="rounded bg-muted px-1 py-0.5">email</code>, <code className="rounded bg-muted px-1 py-0.5">localPart</code>, or <code className="rounded bg-muted px-1 py-0.5">firstName</code> + <code className="rounded bg-muted px-1 py-0.5">lastName</code>, plus optional <code className="rounded bg-muted px-1 py-0.5">displayName</code>, <code className="rounded bg-muted px-1 py-0.5">domain</code>, <code className="rounded bg-muted px-1 py-0.5">serverId</code>, <code className="rounded bg-muted px-1 py-0.5">clientId</code>, <code className="rounded bg-muted px-1 py-0.5">smtpPassword</code>, <code className="rounded bg-muted px-1 py-0.5">dailyLimit</code>, <code className="rounded bg-muted px-1 py-0.5">hourlyLimit</code>.
             </p>
           </div>
         </div>
@@ -221,7 +225,7 @@ export default function BulkImportInboxesModal({
             />
             <span>
               <span className="font-medium text-foreground">Skip existing inboxes</span>
-              <span className="mt-1 block text-muted-foreground">
+              <span className="mt-0.5 block text-xs text-muted-foreground">
                 Existing mailboxes are reported as skipped instead of failing the batch.
               </span>
             </span>
@@ -236,8 +240,8 @@ export default function BulkImportInboxesModal({
             />
             <span>
               <span className="font-medium text-foreground">Wait for mailbox provisioning</span>
-              <span className="mt-1 block text-muted-foreground">
-                Keep the import open until the mailbox exists on the server and generated SMTP/IMAP credentials are saved for each row.
+              <span className="mt-0.5 block text-xs text-muted-foreground">
+                Keep the import open until SMTP/IMAP credentials are provisioned for each row.
               </span>
             </span>
           </label>

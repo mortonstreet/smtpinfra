@@ -194,10 +194,7 @@ function buildLocalPartFromSchema(
   }
 }
 
-function buildDisplayName(
-  row: CsvRow,
-  localPart: string,
-): string {
+function buildDisplayName(row: CsvRow, localPart: string): string {
   const explicit = pickField(row, ['displayName', 'name', 'fullName'])
   if (explicit) return explicit
 
@@ -1188,11 +1185,10 @@ async function createInboxRecord(data: CreateInboxRequest) {
     clientId,
     email: data.email,
     displayName: data.displayName,
-    smtpCredentials:
-      data.smtpCredentials ?? {
-        username: data.email,
-        password: PROVISIONING_PLACEHOLDER_PASSWORD,
-      },
+    smtpCredentials: data.smtpCredentials ?? {
+      username: data.email,
+      password: PROVISIONING_PLACEHOLDER_PASSWORD,
+    },
     imapCredentials: data.imapCredentials ?? null,
     status: 'active',
     sendingLimits: data.sendingLimits || DEFAULT_INBOX_LIMITS,
@@ -1231,7 +1227,10 @@ export async function completeInboxProvisioning(
       return { success: false, error: 'Server not found' }
     }
 
-    const provisionedPassword = await provisionMailbox(data.serverId, data.email)
+    const provisionedPassword = await provisionMailbox(
+      data.serverId,
+      data.email,
+    )
 
     const smtpConfig = server?.smtpConfig
       ? ((typeof server.smtpConfig === 'string'
@@ -1342,7 +1341,9 @@ export const createInbox = async (data: CreateInboxRequest) => {
       )
     }
 
-    return (await inboxRepository.findById(data.organizationId, inbox.id)) ?? inbox
+    return (
+      (await inboxRepository.findById(data.organizationId, inbox.id)) ?? inbox
+    )
   }
 
   void completeInboxProvisioning(inbox.id, data).then((result) => {
@@ -1564,8 +1565,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         throw new Error('Inbox already exists')
       }
 
-      const smtpUsername =
-        pickField(row, ['smtpUsername', 'username']) ?? email
+      const smtpUsername = pickField(row, ['smtpUsername', 'username']) ?? email
       const smtpPassword =
         pickField(row, ['smtpPassword', 'password']) ?? undefined
 

@@ -19,6 +19,28 @@ import {
   GetBounceLogsRequest,
 } from '@shared/types/src'
 
+type DbErrorWithCode = Error & {
+  code?: string
+}
+
+const LOG_SCHEMA_FALLBACK_CODES = new Set(['42P01', '42703', '42704'])
+
+const isMissingServerConnectionLogSchemaError = (error: unknown): boolean => {
+  if (!(error instanceof Error)) return false
+
+  const { code, message } = error as DbErrorWithCode
+  if (!LOG_SCHEMA_FALLBACK_CODES.has(code ?? '')) return false
+
+  const normalizedMessage = message.toLowerCase()
+
+  return (
+    normalizedMessage.includes('server_connection_log') ||
+    normalizedMessage.includes('connectiontype') ||
+    normalizedMessage.includes('responsetime') ||
+    normalizedMessage.includes('errormessage')
+  )
+}
+
 // =====================================================
 // General Logs
 // =====================================================
@@ -218,60 +240,82 @@ export const findServerConnectionLogs = async (
   organizationId: string,
   options: GetServerConnectionLogsRequest,
 ) => {
-  let query = db
-    .selectFrom('server_connection_log')
-    .where('organizationId', '=', organizationId)
-    .orderBy('createdAt', 'desc')
+  try {
+    let query = db
+      .selectFrom('server_connection_log')
+      .where('organizationId', '=', organizationId)
+      .orderBy('createdAt', 'desc')
 
-  if (options.serverId) {
-    query = query.where('serverId', '=', options.serverId)
-  }
+    if (options.serverId) {
+      query = query.where('serverId', '=', options.serverId)
+    }
 
-  if (options.status) {
-    query = query.where('status', '=', options.status)
-  }
+    if (options.status) {
+      query = query.where('status', '=', options.status)
+    }
 
-  if (options.connectionType) {
-    query = query.where('connectionType', '=', options.connectionType)
-  }
+    if (options.connectionType) {
+      query = query.where('connectionType', '=', options.connectionType)
+    }
 
-  if (options.startDate) {
-    query = query.where('createdAt', '>=', new Date(options.startDate))
-  }
+    if (options.startDate) {
+      query = query.where('createdAt', '>=', new Date(options.startDate))
+    }
 
-  if (options.endDate) {
-    query = query.where('createdAt', '<=', new Date(options.endDate))
-  }
+    if (options.endDate) {
+      query = query.where('createdAt', '<=', new Date(options.endDate))
+    }
 
-  // Get total count
-  const countResult = await query
-    .select(sql<number>`count(*)::int`.as('count'))
-    .executeTakeFirst()
+    // Get total count
+    const countResult = await query
+      .select(sql<number>`count(*)::int`.as('count'))
+      .executeTakeFirst()
 
-  const total = countResult?.count ?? 0
+    const total = countResult?.count ?? 0
 
-  // Get paginated data
-  const data = await query
-    .selectAll()
-    .limit(options.limit)
-    .offset((options.page - 1) * options.limit)
-    .execute()
+    // Get paginated data
+    const data = await query
+      .selectAll()
+      .limit(options.limit)
+      .offset((options.page - 1) * options.limit)
+      .execute()
 
-  return {
-    data,
-    total,
-    page: options.page,
-    limit: options.limit,
-    totalPages: Math.ceil(total / options.limit),
+    return {
+      data,
+      total,
+      page: options.page,
+      limit: options.limit,
+      totalPages: Math.ceil(total / options.limit),
+    }
+  } catch (error) {
+    if (isMissingServerConnectionLogSchemaError(error)) {
+      return {
+        data: [],
+        total: 0,
+        page: options.page,
+        limit: options.limit,
+        totalPages: 0,
+      }
+    }
+
+    throw error
   }
 }
 
 export const findServerConnectionLogById = async (id: string) => {
-  return db
-    .selectFrom('server_connection_log')
-    .where('id', '=', id)
-    .selectAll()
-    .executeTakeFirst()
+  try {
+    return await db
+      .selectFrom('server_connection_log')
+      .where('id', '=', id)
+      .selectAll()
+      .executeTakeFirst()
+  } catch (error) {
+    if (isMissingServerConnectionLogSchemaError(error)) {
+      return undefined
+    }
+
+    throw error
+  }
 }
 
 export const createServerConnectionLog = async (

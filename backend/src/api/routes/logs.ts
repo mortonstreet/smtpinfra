@@ -34,7 +34,7 @@ const router = Router()
 // Add organizationId to all schemas
 const withOrganizationId = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
   schema.extend({
-    organizationId: z.string().uuid(),
+    organizationId: z.string(),
   })
 
 // =====================================================
@@ -54,7 +54,7 @@ router.get(
 router.get(
   '/stats',
   withBetterAuth,
-  validateAndMerge(z.object({ organizationId: z.string().uuid() })),
+  validateAndMerge(z.object({ organizationId: z.string() })),
   validateMemberOfOrganization,
   authenticatedRoute(getLogStats),
 )

@@ -56,9 +56,9 @@ const resolveExistingPath = (...candidates) => {
   return null
 }
 
-const prismaExecutable = resolveExistingPath(
-  'node_modules/.bin/prisma',
-  'backend/node_modules/.bin/prisma',
+const prismaCliEntry = resolveExistingPath(
+  'node_modules/prisma/build/index.js',
+  'backend/node_modules/prisma/build/index.js',
 )
 
 const prismaSchemaPath = resolveExistingPath(
@@ -76,8 +76,8 @@ if (!resolvedDatabaseUrl) {
   process.exit(1)
 }
 
-if (!prismaExecutable) {
-  console.error('[start-production] Could not locate Prisma CLI in node_modules.')
+if (!prismaCliEntry) {
+  console.error('[start-production] Could not locate Prisma CLI entrypoint in node_modules.')
   process.exit(1)
 }
 
@@ -102,6 +102,8 @@ if (env.DATABASE_URL && env.DATABASE_URL !== resolvedDatabaseUrl) {
 env.DATABASE_URL = resolvedDatabaseUrl
 
 const runStep = (command, args) => {
+  console.log(`[start-production] Running: ${command} ${args.join(' ')}`)
+
   const result = spawnSync(command, args, {
     env,
     stdio: 'inherit',
@@ -112,8 +114,9 @@ const runStep = (command, args) => {
   }
 }
 
-runStep(prismaExecutable, ['migrate', 'deploy', '--schema', prismaSchemaPath])
+runStep('node', [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath])
 
+console.log(`[start-production] Starting backend: ${serverEntry}`)
 const server = spawn('node', [serverEntry], {
   env,
   stdio: 'inherit',

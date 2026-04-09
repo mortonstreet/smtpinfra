@@ -16,47 +16,89 @@ logger.info('Starting Worker services...')
 
 export const startWorker = async () => {
   logger.info('Initializing Worker services...')
-  const reputationWorker = new ReputationWorker()
-  const imapSyncWorker = new ImapSyncWorker()
+  let reputationWorker: ReputationWorker | null = null
+  let imapSyncWorker: ImapSyncWorker | null = null
+
+  try {
+    reputationWorker = new ReputationWorker()
+    logger.info('Initialized reputation worker')
+  } catch (error) {
+    logger.error({ error }, 'Failed to initialize reputation worker')
+  }
+
+  try {
+    imapSyncWorker = new ImapSyncWorker()
+    logger.info('Initialized IMAP sync worker')
+  } catch (error) {
+    logger.error({ error }, 'Failed to initialize IMAP sync worker')
+  }
 
   // Schedule reputation queue jobs
-  try {
-    // Remove existing scheduled jobs to ensure clean state
-    await removeScheduledReputationJobs()
+  if (reputationWorker) {
+    try {
+      // Remove existing scheduled jobs to ensure clean state
+      await removeScheduledReputationJobs()
 
-    // Schedule recurring blacklist check (every 6 hours)
-    await scheduleRecurringBlacklistCheck()
-    logger.info('Scheduled recurring blacklist check (every 6 hours)')
+      // Schedule recurring blacklist check (every 6 hours)
+      await scheduleRecurringBlacklistCheck()
+      logger.info('Scheduled recurring blacklist check (every 6 hours)')
 
-    // Schedule recurring score calculation (every hour)
-    await scheduleRecurringScoreCalculation()
-    logger.info('Scheduled recurring reputation score calculation (every hour)')
+      // Schedule recurring score calculation (every hour)
+      await scheduleRecurringScoreCalculation()
+      logger.info(
+        'Scheduled recurring reputation score calculation (every hour)',
+      )
 
-    // Schedule recurring Smartlead warmup stats sync (every 15 minutes)
-    await scheduleRecurringWarmupStatsSync()
-    logger.info(
-      'Scheduled recurring Smartlead warmup stats sync (every 15 minutes)',
+      // Schedule recurring Smartlead warmup stats sync (every 15 minutes)
+      await scheduleRecurringWarmupStatsSync()
+      logger.info(
+        'Scheduled recurring Smartlead warmup stats sync (every 15 minutes)',
+      )
+    } catch (error) {
+      logger.error('Failed to schedule reputation jobs:', error)
+    }
+  } else {
+    logger.warn(
+      'Skipping reputation job scheduling because the worker failed to initialize',
     )
-  } catch (error) {
-    logger.error('Failed to schedule reputation jobs:', error)
   }
 
   // Schedule IMAP sync jobs
-  try {
-    // Remove existing scheduled jobs to ensure clean state
-    await removeScheduledImapSyncJobs()
+  if (imapSyncWorker) {
+    try {
+      // Remove existing scheduled jobs to ensure clean state
+      await removeScheduledImapSyncJobs()
 
-    // Schedule recurring IMAP sync (every 5 minutes)
-    await scheduleRecurringImapSync()
-    logger.info('Scheduled recurring IMAP sync (every 5 minutes)')
-  } catch (error) {
-    logger.error('Failed to schedule IMAP sync jobs:', error)
+      // Schedule recurring IMAP sync (every 5 minutes)
+      await scheduleRecurringImapSync()
+      logger.info('Scheduled recurring IMAP sync (every 5 minutes)')
+    } catch (error) {
+      logger.error('Failed to schedule IMAP sync jobs:', error)
+    }
+  } else {
+    logger.warn(
+      'Skipping IMAP sync scheduling because the worker failed to initialize',
+    )
+  }
+
+  if (!reputationWorker && !imapSyncWorker) {
+    logger.warn(
+      'No background workers could be initialized; API will continue without them',
+    )
+    return
   }
 
   const shutdown = async () => {
     logger.info('Shutting down Worker services...')
-    await reputationWorker.close()
-    await imapSyncWorker.close()
+
+    if (reputationWorker) {
+      await reputationWorker.close()
+    }
+
+    if (imapSyncWorker) {
+      await imapSyncWorker.close()
+    }
+
     logger.info('Worker services stopped.')
     process.exit(0)
   }

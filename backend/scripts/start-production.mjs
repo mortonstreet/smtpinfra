@@ -1,12 +1,16 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 
 const env = { ...process.env }
 
-const hasRuntimeDbConfig = ['DB_HOST', 'DB_PORT', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'].every(
-  (key) => Boolean(env[key]),
-)
+const hasRuntimeDbConfig = [
+  'DB_HOST',
+  'DB_PORT',
+  'DB_USER',
+  'DB_PASSWORD',
+  'DB_NAME',
+].every((key) => Boolean(env[key]))
 
 const redactDatabaseUrl = (value) => {
   try {
@@ -72,22 +76,16 @@ const serverEntry = resolveExistingPath(
 )
 
 if (!resolvedDatabaseUrl) {
-  console.error('[start-production] Missing DATABASE_URL and DB_* runtime database config.')
-  process.exit(1)
-}
-
-if (!prismaCliEntry) {
-  console.error('[start-production] Could not locate Prisma CLI entrypoint in node_modules.')
-  process.exit(1)
-}
-
-if (!prismaSchemaPath) {
-  console.error('[start-production] Could not locate Prisma schema for runtime migrations.')
+  console.error(
+    '[start-production] Missing DATABASE_URL and DB_* runtime database config.',
+  )
   process.exit(1)
 }
 
 if (!serverEntry) {
-  console.error('[start-production] Could not locate the built backend entrypoint.')
+  console.error(
+    '[start-production] Could not locate the built backend entrypoint.',
+  )
   process.exit(1)
 }
 
@@ -101,20 +99,46 @@ if (env.DATABASE_URL && env.DATABASE_URL !== resolvedDatabaseUrl) {
 
 env.DATABASE_URL = resolvedDatabaseUrl
 
-const runStep = (command, args) => {
-  console.log(`[start-production] Running: ${command} ${args.join(' ')}`)
+const killChild = (child, signal = 'SIGTERM') => {
+  if (!child || child.killed) {
+    return
+  }
 
-  const result = spawnSync(command, args, {
+  try {
+    child.kill(signal)
+  } catch {}
+}
+
+const startBackgroundStep = (command, args, name) => {
+  console.log(
+    `[start-production] Starting ${name}: ${command} ${args.join(' ')}`,
+  )
+
+  const child = spawn(command, args, {
     env,
     stdio: 'inherit',
   })
 
-  if (result.status !== 0) {
-    process.exit(result.status ?? 1)
-  }
-}
+  child.on('error', (error) => {
+    console.warn(`[start-production] ${name} failed to start: ${error.message}`)
+  })
 
-runStep('node', [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath])
+  child.on('exit', (code, signal) => {
+    if (signal) {
+      console.warn(`[start-production] ${name} exited from signal ${signal}`)
+      return
+    }
+
+    if (code === 0) {
+      console.log(`[start-production] ${name} completed successfully`)
+      return
+    }
+
+    console.warn(`[start-production] ${name} exited with code ${code ?? 1}`)
+  })
+
+  return child
+}
 
 console.log(`[start-production] Starting backend: ${serverEntry}`)
 const server = spawn('node', [serverEntry], {
@@ -122,12 +146,42 @@ const server = spawn('node', [serverEntry], {
   stdio: 'inherit',
 })
 
+server.on('error', (error) => {
+  console.error(
+    `[start-production] Backend process failed to start: ${error.message}`,
+  )
+  process.exit(1)
+})
+
+let migrationProcess = null
+
+if (prismaCliEntry && prismaSchemaPath) {
+  migrationProcess = startBackgroundStep(
+    'node',
+    [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],
+    'runtime migrations',
+  )
+} else {
+  const missing = [
+    !prismaCliEntry ? 'Prisma CLI entrypoint' : null,
+    !prismaSchemaPath ? 'Prisma schema' : null,
+  ]
+    .filter(Boolean)
+    .join(' and ')
+
+  console.warn(
+    `[start-production] Skipping runtime migrations because ${missing} could not be located.`,
+  )
+}
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
+    killChild(migrationProcess, signal)
     server.kill(signal)
   })
 }
 
 server.on('exit', (code) => {
+  killChild(migrationProcess)
   process.exit(code ?? 0)
 })

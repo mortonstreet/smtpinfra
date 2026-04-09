@@ -23,8 +23,10 @@ app.listen(config.port, () => {
 })
 
 startWorker().catch((error: Error) => {
-  logger.error({ error }, 'Error starting Worker service')
-  process.exit(1)
+  logger.error(
+    { error },
+    'Error starting Worker service; continuing without background workers',
+  )
 })
 
 export default app

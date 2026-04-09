@@ -48,6 +48,8 @@ WORKDIR /app
 COPY --from=builder /app/prod/package.json ./package.json
 COPY --from=builder /app/prod/node_modules ./node_modules
 COPY --from=builder /app/backend/dist ./dist
+COPY backend/scripts/start-production.mjs ./scripts/start-production.mjs
+COPY shared/db/prisma ./prisma
 
 # Set environment
 ENV NODE_ENV=production
@@ -55,4 +57,4 @@ ENV PORT=8000
 
 EXPOSE 8000
 
-CMD ["node", "dist/server.mjs"]
+CMD ["node", "scripts/start-production.mjs"]

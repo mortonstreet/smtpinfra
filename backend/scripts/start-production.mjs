@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { spawn, spawnSync } from 'node:child_process'
 
 const env = { ...process.env }
@@ -43,8 +45,49 @@ const resolveDatabaseUrl = () => {
 
 const resolvedDatabaseUrl = resolveDatabaseUrl()
 
+const resolveExistingPath = (...candidates) => {
+  for (const candidate of candidates) {
+    const absolutePath = resolve(candidate)
+    if (existsSync(absolutePath)) {
+      return absolutePath
+    }
+  }
+
+  return null
+}
+
+const prismaExecutable = resolveExistingPath(
+  'node_modules/.bin/prisma',
+  'backend/node_modules/.bin/prisma',
+)
+
+const prismaSchemaPath = resolveExistingPath(
+  'prisma/schema.prisma',
+  'shared/db/prisma/schema.prisma',
+)
+
+const serverEntry = resolveExistingPath(
+  'dist/server.mjs',
+  'backend/dist/server.mjs',
+)
+
 if (!resolvedDatabaseUrl) {
   console.error('[start-production] Missing DATABASE_URL and DB_* runtime database config.')
+  process.exit(1)
+}
+
+if (!prismaExecutable) {
+  console.error('[start-production] Could not locate Prisma CLI in node_modules.')
+  process.exit(1)
+}
+
+if (!prismaSchemaPath) {
+  console.error('[start-production] Could not locate Prisma schema for runtime migrations.')
+  process.exit(1)
+}
+
+if (!serverEntry) {
+  console.error('[start-production] Could not locate the built backend entrypoint.')
   process.exit(1)
 }
 
@@ -69,10 +112,9 @@ const runStep = (command, args) => {
   }
 }
 
-runStep('pnpm', ['--filter', '@shared/db', 'db:generate'])
-runStep('pnpm', ['--filter', '@shared/db', 'db:deploy'])
+runStep(prismaExecutable, ['migrate', 'deploy', '--schema', prismaSchemaPath])
 
-const server = spawn('node', ['backend/dist/server.mjs'], {
+const server = spawn('node', [serverEntry], {
   env,
   stdio: 'inherit',
 })

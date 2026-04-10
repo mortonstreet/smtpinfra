@@ -111,9 +111,7 @@ export function describeMailboxCommandLookup(
  * Get the SSH connection target for a server.
  * Falls back to server.hostname if sshConfig.host is not set.
  */
-async function getSshTarget(
-  serverId: string,
-): Promise<{
+async function getSshTarget(serverId: string): Promise<{
   host: string
   port: number
   sshConfig: ServerSshConfig | null

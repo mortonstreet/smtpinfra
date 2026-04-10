@@ -153,6 +153,13 @@ async function processIpBlacklistCheck(
     checkedAt: new Date(),
   })
 
+  const isBlacklisted = blacklistStatus.some((status) => status.listed)
+  await reputationRepository.updateIpAddressStatus(
+    ipAddressId,
+    isBlacklisted ? 'blacklisted' : 'active',
+    score,
+  )
+
   // Check if we need to create an alert
   const severity = blacklistService.getBlacklistSeverity(blacklistStatus)
   if (severity !== 'none') {

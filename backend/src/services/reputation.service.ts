@@ -21,25 +21,59 @@ import {
 // IP Reputation Service
 // ==========================================
 
+const parseBlacklistStatus = (value: unknown): BlacklistStatus[] => {
+  if (Array.isArray(value)) {
+    return value as BlacklistStatus[]
+  }
+
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return Array.isArray(parsed) ? (parsed as BlacklistStatus[]) : []
+    } catch {
+      return []
+    }
+  }
+
+  return []
+}
+
+const getIpStatus = (
+  storedStatus: string,
+  blacklistStatus: BlacklistStatus[],
+): string => {
+  if (blacklistStatus.length === 0) {
+    return storedStatus
+  }
+
+  return blacklistStatus.some((status) => status.listed)
+    ? 'blacklisted'
+    : 'active'
+}
+
 export const getIpReputations = async (
   organizationId: string,
 ): Promise<IpReputationWithDetails[]> => {
   const results =
     await reputationRepository.findIpReputationsByOrganization(organizationId)
 
-  return results.map((row) => ({
-    id: row.reputationId || '',
-    ipAddressId: row.ipAddressId,
-    address: row.address,
-    serverId: row.serverId,
-    serverName: row.serverName,
-    score: row.score ?? 100,
-    status: row.status,
-    blacklistStatus: (row.blacklistStatus as BlacklistStatus[]) || [],
-    metrics: (row.metrics as IpMetrics) || scoreService.getDefaultIpMetrics(),
-    checkedAt: row.checkedAt || new Date(),
-    createdAt: row.createdAt || new Date(),
-  }))
+  return results.map((row) => {
+    const blacklistStatus = parseBlacklistStatus(row.blacklistStatus)
+
+    return {
+      id: row.reputationId || '',
+      ipAddressId: row.ipAddressId,
+      address: row.address,
+      serverId: row.serverId,
+      serverName: row.serverName,
+      score: row.score ?? row.reputationScore ?? 100,
+      status: getIpStatus(row.status, blacklistStatus),
+      blacklistStatus,
+      metrics: (row.metrics as IpMetrics) || scoreService.getDefaultIpMetrics(),
+      checkedAt: row.checkedAt || new Date(),
+      createdAt: row.createdAt || new Date(),
+    }
+  })
 }
 
 export const getIpReputation = async (
@@ -53,15 +87,17 @@ export const getIpReputation = async (
 
   if (!result) return null
 
+  const blacklistStatus = parseBlacklistStatus(result.blacklistStatus)
+
   return {
     id: result.reputationId || '',
     ipAddressId: result.ipAddressId,
     address: result.address,
     serverId: result.serverId,
     serverName: result.serverName,
-    score: result.score ?? 100,
-    status: result.status,
-    blacklistStatus: (result.blacklistStatus as BlacklistStatus[]) || [],
+    score: result.score ?? result.reputationScore ?? 100,
+    status: getIpStatus(result.status, blacklistStatus),
+    blacklistStatus,
     metrics:
       (result.metrics as IpMetrics) || scoreService.getDefaultIpMetrics(),
     checkedAt: result.checkedAt || new Date(),

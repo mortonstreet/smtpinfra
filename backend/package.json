@@ -12,7 +12,8 @@
     "start": "node dist/server.mjs",
     "cli:script": "node_modules/.bin/tsx cli/script.ts",
     "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts",
-    "cli:import-inboxes": "node_modules/.bin/tsx cli/import-inboxes.ts"
+    "cli:import-inboxes": "node_modules/.bin/tsx cli/import-inboxes.ts",
+    "cli:sync-ip-statuses": "node_modules/.bin/tsx cli/sync-ip-statuses.ts"
   },
   "keywords": [],
   "author": "",

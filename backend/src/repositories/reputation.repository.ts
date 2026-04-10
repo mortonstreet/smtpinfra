@@ -29,6 +29,7 @@ export const findIpReputationsByOrganization = async (
       'ip_address.id as ipAddressId',
       'ip_address.address',
       'ip_address.status',
+      'ip_address.reputationScore',
       'ip_address.serverId',
       'server.name as serverName',
       'ip_reputation.id as reputationId',
@@ -66,6 +67,7 @@ export const findIpReputationById = async (
       'ip_address.id as ipAddressId',
       'ip_address.address',
       'ip_address.status',
+      'ip_address.reputationScore',
       'ip_address.serverId',
       'server.name as serverName',
       'ip_reputation.id as reputationId',
@@ -586,12 +588,33 @@ export const getOverviewStats = async (organizationId: string) => {
   const [ipStats, domainStats, warmupStats, alertCount] = await Promise.all([
     db
       .selectFrom('ip_address')
+      .leftJoin('ip_reputation', (join) =>
+        join.onRef('ip_reputation.ipAddressId', '=', 'ip_address.id').on(
+          'ip_reputation.id',
+          '=',
+          sql`(
+            SELECT ir.id FROM ip_reputation ir
+            WHERE ir."ipAddressId" = ip_address.id
+            ORDER BY ir."checkedAt" DESC
+            LIMIT 1
+          )`,
+        ),
+      )
       .where('organizationId', '=', organizationId)
       .select([
         sql<number>`COUNT(*)`.as('total'),
-        sql<number>`COUNT(*) FILTER (WHERE status NOT IN ('blacklisted'))`.as(
-          'clean',
-        ),
+        sql<number>`COUNT(*) FILTER (
+          WHERE CASE
+            WHEN ip_reputation.id IS NOT NULL THEN NOT EXISTS (
+              SELECT 1
+              FROM jsonb_array_elements(
+                COALESCE(ip_reputation."blacklistStatus"::jsonb, '[]'::jsonb)
+              ) AS blacklist_entry
+              WHERE blacklist_entry->>'listed' = 'true'
+            )
+            ELSE ip_address.status NOT IN ('blacklisted')
+          END
+        )`.as('clean'),
       ])
       .executeTakeFirst(),
     db

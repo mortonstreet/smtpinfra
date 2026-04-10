@@ -400,7 +400,9 @@ export const getMailboxesWithStats = async (
           .on('inbox_issue.resolvedAt', 'is', null),
       )
       .where('inbox.organizationId', '=', organizationId)
-      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .$if(Boolean(clientId), (qb) =>
+        qb.where('inbox.clientId', '=', clientId!),
+      )
       .select([
         'inbox.id',
         'inbox.organizationId',
@@ -622,7 +624,9 @@ export const getMailboxesOverviewStats = async (
       .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
       .where('organizationId', '=', organizationId)
       .where('resolvedAt', 'is', null)
-      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .$if(Boolean(clientId), (qb) =>
+        qb.where('inbox.clientId', '=', clientId!),
+      )
       .select((eb) => eb.fn.countAll().as('count'))
       .executeTakeFirst()
   } catch (error) {
@@ -646,7 +650,9 @@ export const getMailboxesOverviewStats = async (
       .selectFrom('inbox_daily_stats')
       .innerJoin('inbox', 'inbox_daily_stats.inboxId', 'inbox.id')
       .where('inbox.organizationId', '=', organizationId)
-      .$if(Boolean(clientId), (qb) => qb.where('inbox.clientId', '=', clientId!))
+      .$if(Boolean(clientId), (qb) =>
+        qb.where('inbox.clientId', '=', clientId!),
+      )
       .where('inbox_daily_stats.date', '>=', today)
       .select((eb) => eb.fn.sum('inbox_daily_stats.sentCount').as('totalSent'))
       .executeTakeFirst()

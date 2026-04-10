@@ -118,7 +118,11 @@ async function main() {
     ])
 
   if (options.organizationId) {
-    query = query.where('ip_address.organizationId', '=', options.organizationId)
+    query = query.where(
+      'ip_address.organizationId',
+      '=',
+      options.organizationId,
+    )
   }
 
   const rows = (await query.execute()) as IpStatusRow[]

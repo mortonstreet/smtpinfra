@@ -170,7 +170,10 @@ export const getDomainsWithInboxCount = async (
   let domains: DBDomain[]
 
   try {
-    domains = await buildQuery(true).selectAll().orderBy('createdAt', 'desc').execute()
+    domains = await buildQuery(true)
+      .selectAll()
+      .orderBy('createdAt', 'desc')
+      .execute()
   } catch (error) {
     if (clientId && isLegacyClientSchemaError(error)) {
       domains = await buildQuery(false)

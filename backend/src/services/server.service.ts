@@ -727,7 +727,10 @@ export const testServerProvisioning = async (
     })
   }
 
-  const mailboxCommands = await resolveMailboxProvisioningCommands(target, sshConfig)
+  const mailboxCommands = await resolveMailboxProvisioningCommands(
+    target,
+    sshConfig,
+  )
 
   const checks: Array<{
     step: ServerProvisioningTestStep['step']

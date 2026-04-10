@@ -113,7 +113,11 @@ export function describeMailboxCommandLookup(
  */
 async function getSshTarget(
   serverId: string,
-): Promise<{ host: string; port: number; sshConfig: ServerSshConfig | null } | null> {
+): Promise<{
+  host: string
+  port: number
+  sshConfig: ServerSshConfig | null
+} | null> {
   const server = await db
     .selectFrom('server')
     .where('id', '=', serverId)
@@ -162,7 +166,10 @@ export async function provisionMailbox(
     'Provisioning IMAP mailbox',
   )
 
-  const commands = await resolveMailboxProvisioningCommands(target, target.sshConfig)
+  const commands = await resolveMailboxProvisioningCommands(
+    target,
+    target.sshConfig,
+  )
   if (!commands.addCommand) {
     logger.error(
       {
@@ -221,7 +228,10 @@ export async function deprovisionMailbox(
     'Deprovisioning IMAP mailbox',
   )
 
-  const commands = await resolveMailboxProvisioningCommands(target, target.sshConfig)
+  const commands = await resolveMailboxProvisioningCommands(
+    target,
+    target.sshConfig,
+  )
   if (!commands.removeCommand) {
     logger.error(
       {

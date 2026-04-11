@@ -1,5 +1,6 @@
 import nodemailer, { Transporter } from 'nodemailer'
 import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
+import { config } from '@/config'
 import logger from '@/lib/logger'
 
 interface SmtpCredentials {
@@ -33,6 +34,8 @@ interface SendResult {
  * Creates a nodemailer transporter from inbox SMTP credentials
  */
 function createTransporter(credentials: SmtpCredentials): Transporter {
+  const timeout = config.smtp.connectionTimeout
+
   return nodemailer.createTransport({
     host: credentials.host,
     port: credentials.port,
@@ -44,6 +47,9 @@ function createTransporter(credentials: SmtpCredentials): Transporter {
     tls: {
       rejectUnauthorized: false, // Allow self-signed certs for development
     },
+    connectionTimeout: timeout,
+    greetingTimeout: timeout,
+    socketTimeout: timeout,
   })
 }
 

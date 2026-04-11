@@ -226,6 +226,7 @@ export default function MailboxesPage() {
       toast.success(`Email sent to ${data.to}`)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send email')
+      throw err
     }
   }
 

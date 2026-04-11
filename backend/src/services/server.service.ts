@@ -1125,6 +1125,8 @@ domain="\${email#*@}"
 if [ -f /etc/dovecot/users ]; then
   grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
   mv /etc/dovecot/users.tmp /etc/dovecot/users
+  chown root:dovecot /etc/dovecot/users
+  chmod 0640 /etc/dovecot/users
 fi
 if [ -f /etc/postfix/virtual/mailboxes ]; then
   grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true

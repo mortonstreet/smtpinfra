@@ -7,6 +7,7 @@ import {
   Account,
   Notification,
   Client,
+  ClientDnsNamespace,
   Integration,
   ApiKey,
   Log,
@@ -21,6 +22,10 @@ import {
   DomainHealth,
   WarmupStats,
   ProviderDeliverability,
+  DeliverabilitySignal,
+  InfrastructureProvider,
+  DnsTarget,
+  ProvisioningJob,
   ReputationAlert,
   List,
   Lead,
@@ -76,6 +81,22 @@ export type DBClient = Selectable<Client>;
 export type InsertDBClient = Insertable<Client>;
 export type UpdateDBClient = Updateable<Client>;
 
+export type DBClientDnsNamespace = Selectable<ClientDnsNamespace>;
+export type InsertDBClientDnsNamespace = Insertable<ClientDnsNamespace>;
+export type UpdateDBClientDnsNamespace = Updateable<ClientDnsNamespace>;
+
+export type DBInfrastructureProvider = Selectable<InfrastructureProvider>;
+export type InsertDBInfrastructureProvider = Insertable<InfrastructureProvider>;
+export type UpdateDBInfrastructureProvider = Updateable<InfrastructureProvider>;
+
+export type DBDnsTarget = Selectable<DnsTarget>;
+export type InsertDBDnsTarget = Insertable<DnsTarget>;
+export type UpdateDBDnsTarget = Updateable<DnsTarget>;
+
+export type DBProvisioningJob = Selectable<ProvisioningJob>;
+export type InsertDBProvisioningJob = Insertable<ProvisioningJob>;
+export type UpdateDBProvisioningJob = Updateable<ProvisioningJob>;
+
 // Integration types
 export type DBIntegration = Selectable<Integration>;
 export type InsertDBIntegration = Insertable<Integration>;
@@ -128,6 +149,9 @@ export type InsertDBWarmupStats = Insertable<WarmupStats>;
 
 export type DBProviderDeliverability = Selectable<ProviderDeliverability>;
 export type InsertDBProviderDeliverability = Insertable<ProviderDeliverability>;
+
+export type DBDeliverabilitySignal = Selectable<DeliverabilitySignal>;
+export type InsertDBDeliverabilitySignal = Insertable<DeliverabilitySignal>;
 
 export type DBReputationAlert = Selectable<ReputationAlert>;
 export type InsertDBReputationAlert = Insertable<ReputationAlert>;

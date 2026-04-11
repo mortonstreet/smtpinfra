@@ -63,8 +63,8 @@ export default function AddServerModal({
         sshConfig: {
           port: 22,
           nameservers: [
-            { host: 'ns1.smtpinfra.com', ip: formData.ipAddress },
-            { host: 'ns2.smtpinfra.com', ip: formData.ipAddress },
+            { host: 'ns1.smtpinfra.com' },
+            { host: 'ns2.smtpinfra.com' },
           ],
         },
       })

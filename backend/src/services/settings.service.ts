@@ -1,15 +1,14 @@
-import {
-  createHash,
-  randomBytes,
-  createCipheriv,
-  createDecipheriv,
-} from 'crypto'
+import { createHash, randomBytes } from 'crypto'
 import * as clientRepo from '@/repositories/client.repository'
 import * as integrationRepo from '@/repositories/integration.repository'
 import * as apiKeyRepo from '@/repositories/api-key.repository'
 import * as settingsRepo from '@/repositories/settings.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import { config } from '@/config'
+import {
+  decryptSecret as decrypt,
+  encryptSecret as encrypt,
+} from '@/lib/secrets'
 import {
   IntegrationProvider,
   WorkspaceSettings,
@@ -18,47 +17,6 @@ import {
   ApiKeyInfo,
   ApiKeyWithSecret,
 } from '@shared/types/src'
-
-// AES-256-GCM encryption helpers
-const ENCRYPTION_KEY =
-  process.env.ENCRYPTION_KEY || randomBytes(32).toString('hex')
-const ALGORITHM = 'aes-256-gcm'
-
-const encrypt = (text: string): string => {
-  const iv = randomBytes(16)
-  const key = Buffer.from(ENCRYPTION_KEY, 'hex')
-  const cipher = createCipheriv(ALGORITHM, key, iv)
-
-  let encrypted = cipher.update(text, 'utf8', 'hex')
-  encrypted += cipher.final('hex')
-
-  const authTag = cipher.getAuthTag()
-
-  // Format: iv:authTag:encrypted
-  return `${iv.toString('hex')}:${authTag.toString('hex')}:${encrypted}`
-}
-
-const decrypt = (encryptedText: string): string => {
-  const parts = encryptedText.split(':')
-
-  // Handle legacy base64-encoded values (for backward compatibility)
-  if (parts.length !== 3) {
-    return Buffer.from(encryptedText, 'base64').toString('utf8')
-  }
-
-  const [ivHex, authTagHex, encrypted] = parts
-  const iv = Buffer.from(ivHex, 'hex')
-  const authTag = Buffer.from(authTagHex, 'hex')
-  const key = Buffer.from(ENCRYPTION_KEY, 'hex')
-
-  const decipher = createDecipheriv(ALGORITHM, key, iv)
-  decipher.setAuthTag(authTag)
-
-  let decrypted = decipher.update(encrypted, 'hex', 'utf8')
-  decrypted += decipher.final('utf8')
-
-  return decrypted
-}
 
 const hashApiKey = (key: string): string => {
   return createHash('sha256').update(key).digest('hex')

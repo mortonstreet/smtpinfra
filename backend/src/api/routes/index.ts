@@ -15,6 +15,7 @@ import blocklistRoutes from './blocklist'
 import unsubscribesRoutes from './unsubscribes'
 import campaignsRoutes from './campaigns'
 import serversRoutes from './servers'
+import infrastructureRoutes from './infrastructure'
 
 const router = Router()
 
@@ -37,6 +38,7 @@ router.use('/leads', leadsRoutes)
 router.use('/blocklist', blocklistRoutes)
 router.use('/unsubscribes', unsubscribesRoutes)
 router.use('/campaigns', campaignsRoutes)
+router.use('/infrastructure', infrastructureRoutes)
 router.use('/infrastructure', serversRoutes)
 
 // Sentry test route - only available in development

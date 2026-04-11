@@ -40,6 +40,10 @@ const envSchema = z.object({
   SMARTLEAD_API_KEY: z.string().optional(),
   MCP_API_KEY: z.string().default(''),
   PDNS_API_KEY: z.string().optional(),
+  PDNS_NAMESERVERS: z.string().default('ns1.smtpinfra.com,ns2.smtpinfra.com'),
+  PDNS_TARGETS: z.string().optional(),
+  PLATFORM_DNS_ZONE: z.string().default('smtpinfra.com'),
+  PLATFORM_DNS_HOSTMASTER: z.string().default('hostmaster.smtpinfra.com'),
   // Pusher/Soketi
   PUSHER_ENABLED: z
     .string()
@@ -59,6 +63,37 @@ const envSchema = z.object({
 })
 
 const env = envSchema.parse(process.env)
+
+const powerDnsTargetSchema = z.object({
+  name: z.string().optional(),
+  host: z.string().min(1),
+  port: z.coerce.number().int().min(1).max(65535).optional(),
+  apiKey: z.string().optional(),
+  pdnsApiKey: z.string().optional(),
+})
+
+const parseCsvList = (value: string): string[] =>
+  value
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean)
+
+const parsePowerDnsTargets = (value?: string) => {
+  if (!value?.trim()) return []
+
+  const parsed = JSON.parse(value) as unknown
+  const rawTargets = Array.isArray(parsed) ? parsed : [parsed]
+
+  return z
+    .array(powerDnsTargetSchema)
+    .parse(rawTargets)
+    .map((target) => ({
+      name: target.name,
+      host: target.host,
+      port: target.port ?? 22,
+      pdnsApiKey: target.pdnsApiKey ?? target.apiKey,
+    }))
+}
 
 const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
   if (corsOrigin === '*') return [env.FRONTEND_URL]
@@ -113,6 +148,12 @@ export const config = {
   },
   powerdns: {
     apiKey: env.PDNS_API_KEY,
+    nameservers: parseCsvList(env.PDNS_NAMESERVERS),
+    targets: parsePowerDnsTargets(env.PDNS_TARGETS),
+  },
+  platformDns: {
+    zone: env.PLATFORM_DNS_ZONE,
+    hostmaster: env.PLATFORM_DNS_HOSTMASTER,
   },
   mcp: {
     apiKey: env.MCP_API_KEY,

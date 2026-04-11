@@ -96,6 +96,17 @@ export type Client = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type ClientDnsNamespace = {
+  id: string
+  organizationId: string
+  clientId: string
+  baseDomain: string
+  nameservers: unknown
+  status: Generated<string>
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type CreditTransaction = {
   id: string
   organizationId: string
@@ -141,6 +152,20 @@ export type DomainHealth = {
   authStatus: unknown
   metrics: Generated<unknown>
   checkedAt: Timestamp
+  createdAt: Generated<Timestamp>
+}
+export type DeliverabilitySignal = {
+  id: string
+  organizationId: string
+  clientId: string | null
+  serverId: string | null
+  domainId: string | null
+  inboxId: string | null
+  source: string
+  metric: string
+  value: number
+  dimensions: Generated<unknown>
+  occurredAt: Timestamp
   createdAt: Generated<Timestamp>
 }
 export type Email = {
@@ -273,6 +298,18 @@ export type InboxIssue = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type InfrastructureProvider = {
+  id: string
+  organizationId: string
+  provider: string
+  name: string
+  encryptedApiKey: string
+  config: Generated<unknown>
+  isActive: Generated<boolean>
+  lastVerifiedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Integration = {
   id: string
   organizationId: string
@@ -397,6 +434,23 @@ export type ProviderDeliverability = {
   deliveryRate: Generated<number>
   createdAt: Generated<Timestamp>
 }
+export type ProvisioningJob = {
+  id: string
+  organizationId: string
+  clientId: string | null
+  serverId: string | null
+  infrastructureProviderId: string | null
+  type: string
+  status: Generated<string>
+  currentStep: string | null
+  input: Generated<unknown>
+  result: Generated<unknown>
+  errorMessage: string | null
+  startedAt: Timestamp | null
+  completedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type ReplyDraft = {
   id: string
   organizationId: string
@@ -463,6 +517,21 @@ export type Server = {
   sshConfig: unknown | null
   lastCheckedAt: Timestamp | null
   errorMessage: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type DnsTarget = {
+  id: string
+  organizationId: string
+  name: string
+  host: string
+  port: Generated<number>
+  publicIp: string | null
+  encryptedApiKey: string | null
+  nameserverHost: string | null
+  isActive: Generated<boolean>
+  isDefault: Generated<boolean>
+  metadata: Generated<unknown>
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
@@ -590,8 +659,11 @@ export type DB = {
   campaign_inbox: CampaignInbox
   campaign_lead: CampaignLead
   client: Client
+  client_dns_namespace: ClientDnsNamespace
   credit_transaction: CreditTransaction
   csv_import: CsvImport
+  deliverability_signal: DeliverabilitySignal
+  dns_target: DnsTarget
   domain: Domain
   domain_health: DomainHealth
   email: Email
@@ -602,6 +674,7 @@ export type DB = {
   inbox: Inbox
   inbox_daily_stats: InboxDailyStats
   inbox_issue: InboxIssue
+  infrastructure_provider: InfrastructureProvider
   integration: Integration
   invitation: Invitation
   ip_address: IpAddress
@@ -614,6 +687,7 @@ export type DB = {
   notification: Notification
   organization: Organization
   provider_deliverability: ProviderDeliverability
+  provisioning_job: ProvisioningJob
   reply_draft: ReplyDraft
   reputation_alert: ReputationAlert
   sequence: Sequence

@@ -19,9 +19,12 @@ export const NameserverSchema = z.object({
 export const SshConfigSchema = z.object({
   host: z.string().optional(), // defaults to server.hostname if not set
   port: z.number().int().min(1).max(65535).default(22),
+  // Legacy per-mail-server PowerDNS override. Shared PDNS targets are configured
+  // from the backend environment.
   pdnsApiKey: z.string().optional(),
   mailboxAddCommand: z.string().min(1).optional(),
   mailboxRemoveCommand: z.string().min(1).optional(),
+  // Advertised nameserver hostnames written into domain zones.
   nameservers: z.array(NameserverSchema).max(6).optional(),
 })
 

@@ -51,6 +51,113 @@ const getIpStatus = (
     : 'active'
 }
 
+type DomainDnsAuthRecordStatus = {
+  verified?: boolean
+  record?: string
+  error?: string
+  selector?: string
+  policy?: string
+}
+
+type DomainDnsStatus = {
+  spf?: DomainDnsAuthRecordStatus
+  dkim?: DomainDnsAuthRecordStatus
+  dmarc?: DomainDnsAuthRecordStatus
+}
+
+function parseDnsStatus(value: unknown): DomainDnsStatus {
+  if (!value) return {}
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as DomainDnsStatus)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+  return typeof value === 'object' && !Array.isArray(value)
+    ? (value as DomainDnsStatus)
+    : {}
+}
+
+function authIssue(
+  status: DomainDnsAuthRecordStatus | undefined,
+  fallback: string,
+) {
+  return status?.verified ? [] : [status?.error ?? fallback]
+}
+
+function buildAuthenticationStatusFromDnsStatus(
+  value: unknown,
+): AuthenticationStatus {
+  const dnsStatus = parseDnsStatus(value)
+
+  return {
+    spf: {
+      valid: dnsStatus?.spf?.verified ?? false,
+      record: dnsStatus?.spf?.record,
+      issues: authIssue(dnsStatus?.spf, 'SPF record not found or invalid'),
+    },
+    dkim: {
+      valid: dnsStatus?.dkim?.verified ?? false,
+      record: dnsStatus?.dkim?.record,
+      selector: dnsStatus?.dkim?.selector,
+      issues: authIssue(dnsStatus?.dkim, 'DKIM record not found or invalid'),
+    },
+    dmarc: {
+      valid: dnsStatus?.dmarc?.verified ?? false,
+      record: dnsStatus?.dmarc?.record,
+      policy: dnsStatus?.dmarc?.policy,
+      issues: authIssue(dnsStatus?.dmarc, 'DMARC record not found or invalid'),
+    },
+  }
+}
+
+export const recordDomainHealthFromDnsStatus = async (
+  organizationId: string,
+  domainId: string,
+  dnsStatus: unknown,
+) => {
+  const domain = await reputationRepository.findDomainById(
+    organizationId,
+    domainId,
+  )
+  if (!domain) return null
+
+  const authStatus = buildAuthenticationStatusFromDnsStatus(dnsStatus)
+
+  await reputationRepository.createDomainHealth({
+    domainId,
+    authStatus,
+    metrics: {},
+    checkedAt: new Date(),
+  })
+
+  const authScore = scoreService.calculateDomainAuthScore(authStatus)
+  if (authScore < 100) {
+    const existing = await reputationRepository.findActiveAlertByResource(
+      organizationId,
+      'auth_failure',
+      domainId,
+    )
+    if (!existing) {
+      await reputationRepository.createAlert({
+        organizationId,
+        type: 'auth_failure',
+        severity: authScore === 0 ? 'critical' : 'warning',
+        resourceType: 'domain',
+        resourceId: domainId,
+        message: `Domain ${domain.name} has authentication issues (${authScore}% valid)`,
+        details: { authStatus },
+      })
+    }
+  }
+
+  return authStatus
+}
+
 export const getIpReputations = async (
   organizationId: string,
 ): Promise<IpReputationWithDetails[]> => {
@@ -295,42 +402,11 @@ export const triggerDnsCheck = async (
   const updatedDomain = await verifyDomainDns(organizationId, domainId)
   if (!updatedDomain) return null
 
-  const dnsStatus = updatedDomain.dnsStatus as {
-    spf?: { verified: boolean; record?: string; error?: string }
-    dkim?: { verified: boolean; record?: string; error?: string }
-    dmarc?: { verified: boolean; record?: string; error?: string }
-  }
-
-  const authStatus: AuthenticationStatus = {
-    spf: {
-      valid: dnsStatus?.spf?.verified ?? false,
-      record: dnsStatus?.spf?.record,
-      issues: dnsStatus?.spf?.verified
-        ? []
-        : [dnsStatus?.spf?.error ?? 'SPF record not found or invalid'],
-    },
-    dkim: {
-      valid: dnsStatus?.dkim?.verified ?? false,
-      record: dnsStatus?.dkim?.record,
-      issues: dnsStatus?.dkim?.verified
-        ? []
-        : [dnsStatus?.dkim?.error ?? 'DKIM record not found or invalid'],
-    },
-    dmarc: {
-      valid: dnsStatus?.dmarc?.verified ?? false,
-      record: dnsStatus?.dmarc?.record,
-      issues: dnsStatus?.dmarc?.verified
-        ? []
-        : [dnsStatus?.dmarc?.error ?? 'DMARC record not found or invalid'],
-    },
-  }
-
-  await reputationRepository.createDomainHealth({
+  await recordDomainHealthFromDnsStatus(
+    organizationId,
     domainId,
-    authStatus,
-    metrics: {},
-    checkedAt: new Date(),
-  })
+    updatedDomain.dnsStatus,
+  )
 
   return getDomainHealth(organizationId, domainId)
 }

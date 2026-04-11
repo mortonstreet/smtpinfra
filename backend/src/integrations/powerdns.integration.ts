@@ -359,6 +359,46 @@ export function aRecord(name: string, ip: string, ttl = 3600): PdnsRRSet {
   }
 }
 
+/** Build an NS record RRSet */
+export function nsRecord(
+  name: string,
+  nameservers: string[],
+  ttl = 3600,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'NS',
+    ttl,
+    changetype: 'REPLACE',
+    records: nameservers.map((nameserver) => ({
+      content: fqdn(nameserver),
+      disabled: false,
+    })),
+  }
+}
+
+/** Build an SOA record RRSet */
+export function soaRecord(
+  name: string,
+  primaryNameserver: string,
+  serial: number,
+  hostmaster = 'hostmaster.smtpinfra.com',
+  ttl = 3600,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'SOA',
+    ttl,
+    changetype: 'REPLACE',
+    records: [
+      {
+        content: `${fqdn(primaryNameserver)} ${fqdn(hostmaster)} ${serial} 10800 3600 604800 3600`,
+        disabled: false,
+      },
+    ],
+  }
+}
+
 /** Build an MX record RRSet */
 export function mxRecord(
   name: string,

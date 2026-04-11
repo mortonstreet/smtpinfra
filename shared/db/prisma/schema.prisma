@@ -131,6 +131,11 @@ model Organization {
   uniboxSavedViews     UniboxSavedView[]
   threadLabels         ThreadLabel[]
   inboxIssues          InboxIssue[]
+  infrastructureProviders InfrastructureProvider[]
+  dnsTargets           DnsTarget[]
+  clientDnsNamespaces  ClientDnsNamespace[]
+  provisioningJobs     ProvisioningJob[]
+  deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([slug])
   @@map("organization")
@@ -210,10 +215,76 @@ model Client {
   servers      Server[]
   domains      Domain[]
   inboxes      Inbox[]
+  dnsNamespace ClientDnsNamespace?
+  provisioningJobs ProvisioningJob[]
+  deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, slug])
   @@index([organizationId])
   @@map("client")
+}
+
+model InfrastructureProvider {
+  id               String    @id @default(cuid())
+  organizationId   String
+  provider         String    // hetzner, ...
+  name             String
+  encryptedApiKey  String
+  config           Json      @default("{}")
+  isActive         Boolean   @default(true)
+  lastVerifiedAt   DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  provisioningJobs ProvisioningJob[]
+
+  @@unique([organizationId, provider, name])
+  @@index([organizationId])
+  @@index([provider])
+  @@map("infrastructure_provider")
+}
+
+model DnsTarget {
+  id              String   @id @default(cuid())
+  organizationId  String
+  name            String
+  host            String
+  port            Int      @default(22)
+  publicIp        String?
+  encryptedApiKey String?
+  nameserverHost  String?
+  isActive        Boolean  @default(true)
+  isDefault       Boolean  @default(false)
+  metadata        Json     @default("{}")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+  @@index([isActive])
+  @@map("dns_target")
+}
+
+model ClientDnsNamespace {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String   @unique
+  baseDomain     String
+  nameservers    Json
+  status         String   @default("pending")
+  metadata       Json     @default("{}")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client         Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([clientId])
+  @@map("client_dns_namespace")
 }
 
 model Notification {
@@ -390,11 +461,42 @@ model Server {
   ipAddresses  IpAddress[]
   domains      Domain[]
   inboxes      Inbox[]
+  provisioningJobs ProvisioningJob[]
+  deliverabilitySignals DeliverabilitySignal[]
 
   @@index([organizationId])
   @@index([clientId])
   @@index([status])
   @@map("server")
+}
+
+model ProvisioningJob {
+  id                     String    @id @default(cuid())
+  organizationId          String
+  clientId                String?
+  serverId                String?
+  infrastructureProviderId String?
+  type                    String    // hetzner_mail_server, dns_namespace, ...
+  status                  String    @default("queued")
+  currentStep             String?
+  input                   Json      @default("{}")
+  result                  Json      @default("{}")
+  errorMessage            String?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  organization            Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client                  Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  server                  Server?       @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  infrastructureProvider  InfrastructureProvider? @relation(fields: [infrastructureProviderId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([clientId])
+  @@index([serverId])
+  @@index([status])
+  @@map("provisioning_job")
 }
 
 model IpAddress {
@@ -435,6 +537,7 @@ model Domain {
   client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
   inboxes       Inbox[]
   domainHealths DomainHealth[]
+  deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -471,6 +574,7 @@ model Inbox {
   emails          Email[]
   dailyStats      InboxDailyStats[]
   issues          InboxIssue[]
+  deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, email])
   @@index([organizationId])
@@ -553,6 +657,36 @@ model ProviderDeliverability {
   @@index([organizationId])
   @@index([date])
   @@map("provider_deliverability")
+}
+
+model DeliverabilitySignal {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String?
+  serverId       String?
+  domainId       String?
+  inboxId        String?
+  source         String   // smartlead, smtp, imap, dns, blacklist, manual
+  metric         String   // bounce_rate, reply_rate, spam_rate, inbox_rate, complaint_rate, ...
+  value          Float
+  dimensions     Json     @default("{}")
+  occurredAt     DateTime
+  createdAt      DateTime @default(now())
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client         Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  server         Server?      @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  domain         Domain?      @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  inbox          Inbox?       @relation(fields: [inboxId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+  @@index([clientId])
+  @@index([serverId])
+  @@index([domainId])
+  @@index([inboxId])
+  @@index([source, metric])
+  @@index([occurredAt])
+  @@map("deliverability_signal")
 }
 
 model ReputationAlert {

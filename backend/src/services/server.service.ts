@@ -117,6 +117,39 @@ type DomainRecord = NonNullable<
 >
 type ClientRecord = Awaited<ReturnType<typeof clientRepository.findAll>>[number]
 
+type DnsLookupError = Error & {
+  code?: string
+  hostname?: string
+  syscall?: string
+}
+
+type DnsAuthRecordStatus = {
+  verified: boolean
+  record?: string
+  error?: string
+  code?: string
+  query?: string
+  checkedAt: string
+  selector?: string
+}
+
+type DnsDelegationStatus = {
+  verified: boolean
+  nameservers?: string[]
+  error?: string
+  code?: string
+  checkedAt: string
+}
+
+type DomainDnsVerificationStatus = {
+  spf: DnsAuthRecordStatus
+  dkim: DnsAuthRecordStatus
+  dmarc: DnsAuthRecordStatus
+  delegation: DnsDelegationStatus
+  publicDnsVerified: boolean
+  publicDnsCheckedAt: string
+}
+
 interface ResolvedImapCredentials {
   host: string
   port: number
@@ -173,6 +206,23 @@ function parseObject<T>(value: unknown): T | null {
   return null
 }
 
+function parseRecordObject(value: unknown): Record<string, unknown> {
+  if (!value) return {}
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+  return typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
 function parseSshConfig(value: unknown): ParsedSshConfig | null {
   return parseObject<ParsedSshConfig>(value)
 }
@@ -180,7 +230,11 @@ function parseSshConfig(value: unknown): ParsedSshConfig | null {
 function summarizeNameservers(value: unknown) {
   const sshConfig = parseSshConfig(value)
   const nameservers = sshConfig?.nameservers ?? []
-  if (nameservers.length === 0) return 'Platform defaults'
+  if (nameservers.length === 0) {
+    return config.powerdns.nameservers.length > 0
+      ? config.powerdns.nameservers.join(', ')
+      : 'Platform defaults'
+  }
   return nameservers.map((nameserver) => nameserver.host).join(', ')
 }
 
@@ -1399,7 +1453,10 @@ export const testServerProvisioning = async (
     host: sshConfig?.host ?? server.hostname,
     port: sshConfig?.port ?? 22,
   }
-  const nameservers = sshConfig?.nameservers ?? []
+  const nameservers =
+    sshConfig?.nameservers && sshConfig.nameservers.length > 0
+      ? sshConfig.nameservers
+      : config.powerdns.nameservers.map((host) => ({ host }))
   const steps: ServerProvisioningTestStep[] = []
 
   const finalizeProvisioningResult = async (
@@ -1574,27 +1631,52 @@ export const testServerProvisioning = async (
     }
   }
 
-  try {
-    const apiKey = await powerdns.getApiKey(
-      target,
-      sshConfig?.pdnsApiKey ?? config.powerdns.apiKey,
-    )
-    const serverInfo = await powerdns.getLocalServer(target, apiKey)
-    steps.push({
-      step: 'powerdns',
-      success: true,
-      detail:
-        serverInfo?.version && serverInfo?.daemon_type
-          ? `${serverInfo.daemon_type} ${serverInfo.version}`
-          : 'PowerDNS API reachable',
-    })
-  } catch (error) {
-    steps.push({
-      step: 'powerdns',
-      success: false,
-      error:
-        error instanceof Error ? error.message : 'PowerDNS health check failed',
-    })
+  const powerDnsTargets =
+    config.powerdns.targets.length > 0
+      ? config.powerdns.targets.map((dnsTarget, index) => ({
+          name: dnsTarget.name || dnsTarget.host || `shared-dns-${index + 1}`,
+          target: {
+            host: dnsTarget.host,
+            port: dnsTarget.port,
+          },
+          pdnsApiKey: dnsTarget.pdnsApiKey,
+          shared: true,
+        }))
+      : [
+          {
+            name: `${target.host}:${target.port ?? 22}`,
+            target,
+            pdnsApiKey: sshConfig?.pdnsApiKey,
+            shared: false,
+          },
+        ]
+
+  for (const dnsTarget of powerDnsTargets) {
+    try {
+      const apiKey = await powerdns.getApiKey(
+        dnsTarget.target,
+        dnsTarget.pdnsApiKey ?? config.powerdns.apiKey,
+      )
+      const serverInfo = await powerdns.getLocalServer(dnsTarget.target, apiKey)
+      steps.push({
+        step: 'powerdns',
+        success: true,
+        detail:
+          serverInfo?.version && serverInfo?.daemon_type
+            ? `${dnsTarget.name}: ${serverInfo.daemon_type} ${serverInfo.version}`
+            : `${dnsTarget.name}: PowerDNS API reachable`,
+      })
+    } catch (error) {
+      steps.push({
+        step: 'powerdns',
+        success: false,
+        error: `${dnsTarget.name}: ${
+          error instanceof Error
+            ? error.message
+            : 'PowerDNS health check failed'
+        }`,
+      })
+    }
   }
 
   return finalizeProvisioningResult({
@@ -1679,13 +1761,15 @@ export const completeDomainProvisioning = async (
   domainId: string,
   data: Pick<
     CreateDomainRequest,
-    'organizationId' | 'serverId' | 'name' | 'dnsRecords'
+    'organizationId' | 'serverId' | 'clientId' | 'name' | 'dnsRecords'
   >,
 ): Promise<DomainProvisionResult> => {
   const result = await provisionDomainDns(
     data.organizationId,
     data.serverId,
     data.name,
+    undefined,
+    data.clientId,
   )
 
   const dnsRecords = {
@@ -1704,8 +1788,8 @@ export const completeDomainProvisioning = async (
     mx: result.dnsRecords.mx,
   }
 
-  const powerDnsStep = result.steps.find(
-    (step) => step.step === 'powerdns_zone',
+  const failedPowerDnsSteps = result.steps.filter(
+    (step) => step.step === 'powerdns_zone' && !step.success,
   )
   const dnsStatus: Record<string, unknown> = {
     provisioned: result.success,
@@ -1713,8 +1797,13 @@ export const completeDomainProvisioning = async (
     provisionSteps: result.steps,
   }
 
-  if (powerDnsStep && !powerDnsStep.success) {
-    dnsStatus.provisionError = powerDnsStep.error
+  if (failedPowerDnsSteps.length > 0) {
+    dnsStatus.provisionError = failedPowerDnsSteps
+      .map((step) =>
+        step.target ? `${step.target}: ${step.error}` : step.error,
+      )
+      .filter(Boolean)
+      .join('; ')
   }
 
   await domainRepository.update(data.organizationId, domainId, {
@@ -1736,7 +1825,7 @@ export const completeDomainProvisioning = async (
       organizationId: data.organizationId,
       level: 'info',
       category: 'server',
-      message: `DNS fully provisioned for "${data.name}" (PowerDNS + DKIM + OpenDKIM + Postfix)`,
+      message: `DNS fully provisioned for "${data.name}" (shared DNS + DKIM + OpenDKIM + Postfix)`,
       metadata: { domainId, dkimSelector: result.dkimSelector },
     })
   }
@@ -1763,6 +1852,30 @@ export const createDomainWithProvisioning = async (
   const domain = await createDomainRecord(data)
   const provisioning = await completeDomainProvisioning(domain.id, data)
   return { domain, provisioning }
+}
+
+export const reprovisionDomain = async (
+  organizationId: string,
+  domainId: string,
+) => {
+  const domain = await domainRepository.findById(organizationId, domainId)
+  if (!domain) {
+    throw new Error('Domain not found')
+  }
+
+  const provisioning = await completeDomainProvisioning(domain.id, {
+    organizationId,
+    serverId: domain.serverId,
+    clientId: domain.clientId ?? undefined,
+    name: domain.name,
+    dnsRecords: parseRecordObject(domain.dnsRecords),
+  })
+  const updatedDomain = await domainRepository.findById(
+    organizationId,
+    domainId,
+  )
+
+  return { domain: updatedDomain, provisioning }
 }
 
 export const updateDomain = async (
@@ -1860,7 +1973,7 @@ export const deleteDomain = async (
       metadata: { domainId },
     })
 
-    // Deprovision DNS on the mail server (PowerDNS zone, OpenDKIM, Postfix)
+    // Deprovision shared DNS zone and mail-server OpenDKIM/Postfix config.
     deprovisionDomainDns(organizationId, domain.serverId, domain.name).catch(
       (err) => {
         logger.warn(
@@ -1874,6 +1987,139 @@ export const deleteDomain = async (
   return deleted
 }
 
+const DNS_NOT_FOUND_CODES = new Set(['ENODATA', 'ENOTFOUND', 'ENODOMAIN'])
+
+function getDnsErrorCode(error: unknown): string | undefined {
+  return typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof (error as DnsLookupError).code === 'string'
+    ? (error as DnsLookupError).code
+    : undefined
+}
+
+function describeDnsLookupError(
+  recordType: string,
+  queryName: string,
+  error: unknown,
+): { message: string; code?: string } {
+  const code = getDnsErrorCode(error)
+
+  if (code && DNS_NOT_FOUND_CODES.has(code)) {
+    return {
+      code,
+      message: `No ${recordType} record found for ${queryName}`,
+    }
+  }
+
+  if (code === 'ESERVFAIL') {
+    return {
+      code,
+      message: `DNS lookup returned SERVFAIL for ${queryName}. Check nameserver delegation, DNSSEC, and authoritative nameserver health.`,
+    }
+  }
+
+  if (code === 'ETIMEOUT' || code === 'EAI_AGAIN') {
+    return {
+      code,
+      message: `DNS lookup timed out for ${queryName}. Try again after propagation or check authoritative nameserver reachability.`,
+    }
+  }
+
+  if (code === 'ECONNREFUSED') {
+    return {
+      code,
+      message: `DNS resolver refused the lookup for ${queryName}. Check resolver or authoritative nameserver availability.`,
+    }
+  }
+
+  return {
+    code,
+    message:
+      error instanceof Error
+        ? error.message
+        : `Failed to check ${recordType} record for ${queryName}`,
+  }
+}
+
+function joinTxtRecords(records: string[][]): string[] {
+  return records.map((record) => record.join(''))
+}
+
+async function resolveTxtStrings(
+  queryName: string,
+  recordType: string,
+): Promise<{ records: string[] } | { error: string; code?: string }> {
+  try {
+    return { records: joinTxtRecords(await dns.resolveTxt(queryName)) }
+  } catch (error) {
+    const described = describeDnsLookupError(recordType, queryName, error)
+    return { error: described.message, code: described.code }
+  }
+}
+
+async function resolveDelegation(
+  domainName: string,
+  checkedAt: string,
+): Promise<DnsDelegationStatus> {
+  try {
+    const nameservers = await dns.resolveNs(domainName)
+    return nameservers.length > 0
+      ? { verified: true, nameservers, checkedAt }
+      : {
+          verified: false,
+          error: `No NS records found for ${domainName}`,
+          checkedAt,
+        }
+  } catch (error) {
+    const described = describeDnsLookupError('NS', domainName, error)
+    return {
+      verified: false,
+      error: described.message,
+      code: described.code,
+      checkedAt,
+    }
+  }
+}
+
+function getStoredDkimSelector(dnsRecords: Record<string, unknown>) {
+  const dkimRecord = dnsRecords.dkim
+  if (!dkimRecord || typeof dkimRecord !== 'object') return undefined
+
+  const dkim = dkimRecord as { selector?: unknown; host?: unknown }
+  if (typeof dkim.selector === 'string' && dkim.selector.trim()) {
+    return dkim.selector.trim()
+  }
+
+  if (typeof dkim.host === 'string' && dkim.host.trim()) {
+    return dkim.host.split('._domainkey')[0]
+  }
+
+  return undefined
+}
+
+function baseDnsRecordStatus(
+  query: string,
+  checkedAt: string,
+  selector?: string,
+): DnsAuthRecordStatus {
+  return {
+    verified: false,
+    checkedAt,
+    query,
+    ...(selector ? { selector } : {}),
+  }
+}
+
+function setDnsRecordError(
+  status: DnsAuthRecordStatus,
+  error: string,
+  code?: string,
+) {
+  status.error = error
+  if (code) status.code = code
+}
+
 export const verifyDomainDns = async (
   organizationId: string,
   domainId: string,
@@ -1884,106 +2130,137 @@ export const verifyDomainDns = async (
   }
 
   const domainName = domain.name
-  const existingDnsStatus =
-    typeof domain.dnsStatus === 'string'
-      ? (JSON.parse(domain.dnsStatus) as Record<string, unknown>)
-      : ((domain.dnsStatus as Record<string, unknown> | null) ?? {})
-  const dnsStatus: {
-    spf: {
-      verified: boolean
-      record?: string
-      error?: string
-      checkedAt: string
-    }
-    dkim: {
-      verified: boolean
-      record?: string
-      error?: string
-      checkedAt: string
-    }
-    dmarc: {
-      verified: boolean
-      record?: string
-      error?: string
-      checkedAt: string
-    }
-  } = {
-    spf: { verified: false, checkedAt: new Date().toISOString() },
-    dkim: { verified: false, checkedAt: new Date().toISOString() },
-    dmarc: { verified: false, checkedAt: new Date().toISOString() },
+  const checkedAt = new Date().toISOString()
+  const existingDnsStatus = parseRecordObject(domain.dnsStatus)
+  const storedDnsRecords = parseRecordObject(domain.dnsRecords)
+  const storedSelector = getStoredDkimSelector(storedDnsRecords)
+
+  const dnsStatus: DomainDnsVerificationStatus = {
+    spf: baseDnsRecordStatus(domainName, checkedAt),
+    dkim: baseDnsRecordStatus(
+      storedSelector
+        ? `${storedSelector}._domainkey.${domainName}`
+        : `default._domainkey.${domainName}`,
+      checkedAt,
+      storedSelector,
+    ),
+    dmarc: baseDnsRecordStatus(`_dmarc.${domainName}`, checkedAt),
+    delegation: await resolveDelegation(domainName, checkedAt),
+    publicDnsVerified: false,
+    publicDnsCheckedAt: checkedAt,
   }
 
   // Check SPF record
-  try {
-    const txtRecords = await dns.resolveTxt(domainName)
-    const spfRecord = txtRecords.flat().find((r) => r.startsWith('v=spf1'))
-    if (spfRecord) {
+  const spfLookup = await resolveTxtStrings(domainName, 'SPF TXT')
+  if ('error' in spfLookup) {
+    setDnsRecordError(dnsStatus.spf, spfLookup.error, spfLookup.code)
+  } else {
+    const spfRecords = spfLookup.records.filter((record) =>
+      /^v=spf1\b/i.test(record),
+    )
+    if (spfRecords.length === 1) {
       dnsStatus.spf = {
         verified: true,
-        record: spfRecord,
-        checkedAt: new Date().toISOString(),
+        record: spfRecords[0],
+        query: domainName,
+        checkedAt,
       }
+    } else if (spfRecords.length > 1) {
+      setDnsRecordError(
+        dnsStatus.spf,
+        'Multiple SPF records found. Publish exactly one SPF TXT record.',
+      )
     } else {
       dnsStatus.spf.error = 'No SPF record found'
     }
-  } catch (error) {
-    dnsStatus.spf.error =
-      error instanceof Error ? error.message : 'Failed to check SPF'
   }
 
-  // Check DKIM record — read stored selector from dnsRecords rather than brute-forcing
-  const storedDnsRecords =
-    typeof domain.dnsRecords === 'string'
-      ? (JSON.parse(domain.dnsRecords) as Record<string, unknown>)
-      : (domain.dnsRecords as Record<string, unknown>)
-  // dnsRecords.dkim.host is stored as "<selector>._domainkey"
-  const dkimHost = (storedDnsRecords?.dkim as { host?: string } | undefined)
-    ?.host
-  const storedSelector = dkimHost?.split('._domainkey')[0]
+  // Check DKIM record using the provisioned selector first.
   const dkimSelectors = storedSelector
     ? [storedSelector]
     : ['default', 'google', 'selector1', 'selector2', 'k1', 'dkim', 'mail']
 
+  let firstDkimLookupError:
+    | { selector: string; error: string; code?: string; query: string }
+    | undefined
+
   for (const selector of dkimSelectors) {
-    try {
-      const dkimDomain = `${selector}._domainkey.${domainName}`
-      const txtRecords = await dns.resolveTxt(dkimDomain)
-      const dkimRecord = txtRecords.flat().find((r) => r.includes('v=DKIM1'))
-      if (dkimRecord) {
-        dnsStatus.dkim = {
-          verified: true,
-          record: `${selector}: ${dkimRecord.substring(0, 50)}...`,
-          checkedAt: new Date().toISOString(),
+    const dkimDomain = `${selector}._domainkey.${domainName}`
+    const dkimLookup = await resolveTxtStrings(dkimDomain, 'DKIM TXT')
+    if ('error' in dkimLookup) {
+      if (
+        dkimLookup.code &&
+        !DNS_NOT_FOUND_CODES.has(dkimLookup.code) &&
+        !firstDkimLookupError
+      ) {
+        firstDkimLookupError = {
+          selector,
+          error: dkimLookup.error,
+          code: dkimLookup.code,
+          query: dkimDomain,
         }
         break
       }
-    } catch {
-      // Try next selector
+      continue
+    }
+
+    const dkimRecord = dkimLookup.records.find((record) =>
+      /^v=DKIM1\b/i.test(record),
+    )
+    if (dkimRecord) {
+      dnsStatus.dkim = {
+        verified: true,
+        record: dkimRecord,
+        selector,
+        query: dkimDomain,
+        checkedAt,
+      }
+      break
     }
   }
+
   if (!dnsStatus.dkim.verified) {
-    dnsStatus.dkim.error = storedSelector
-      ? `No DKIM record found for selector "${storedSelector}"`
-      : 'No DKIM record found for common selectors'
+    if (firstDkimLookupError) {
+      dnsStatus.dkim.query = firstDkimLookupError.query
+      dnsStatus.dkim.selector = firstDkimLookupError.selector
+      setDnsRecordError(
+        dnsStatus.dkim,
+        firstDkimLookupError.error,
+        firstDkimLookupError.code,
+      )
+    } else {
+      dnsStatus.dkim.error = storedSelector
+        ? `No DKIM record found for selector "${storedSelector}"`
+        : 'No DKIM record found for common selectors'
+    }
   }
 
   // Check DMARC record
-  try {
-    const dmarcDomain = `_dmarc.${domainName}`
-    const txtRecords = await dns.resolveTxt(dmarcDomain)
-    const dmarcRecord = txtRecords.flat().find((r) => r.startsWith('v=DMARC1'))
+  const dmarcDomain = `_dmarc.${domainName}`
+  const dmarcLookup = await resolveTxtStrings(dmarcDomain, 'DMARC TXT')
+  if ('error' in dmarcLookup) {
+    setDnsRecordError(dnsStatus.dmarc, dmarcLookup.error, dmarcLookup.code)
+  } else {
+    const dmarcRecord = dmarcLookup.records.find((record) =>
+      /^v=DMARC1\b/i.test(record),
+    )
     if (dmarcRecord) {
-      dnsStatus.dmarc = {
-        verified: true,
-        record: dmarcRecord,
-        checkedAt: new Date().toISOString(),
+      if (/(^|;)\s*p\s*=/i.test(dmarcRecord)) {
+        dnsStatus.dmarc = {
+          verified: true,
+          record: dmarcRecord,
+          query: dmarcDomain,
+          checkedAt,
+        }
+      } else {
+        setDnsRecordError(
+          dnsStatus.dmarc,
+          'DMARC record is missing a p= policy',
+        )
       }
     } else {
       dnsStatus.dmarc.error = 'No DMARC record found'
     }
-  } catch (error) {
-    dnsStatus.dmarc.error =
-      error instanceof Error ? error.message : 'Failed to check DMARC'
   }
 
   // Determine overall verification status
@@ -1991,6 +2268,7 @@ export const verifyDomainDns = async (
     dnsStatus.spf.verified &&
     dnsStatus.dkim.verified &&
     dnsStatus.dmarc.verified
+  dnsStatus.publicDnsVerified = allVerified
   const verifiedAt = allVerified ? new Date() : null
 
   await createLog({

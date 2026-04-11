@@ -53,6 +53,7 @@ import {
   updateDomainController,
   deleteDomainController,
   verifyDomainDnsController,
+  reprovisionDomainDnsController,
   bulkDomainOperationController,
   bulkImportDomainsController,
   getInboxesController,
@@ -188,6 +189,14 @@ router.delete(
   validateAndMerge(DeleteDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deleteDomainController),
+)
+
+router.post(
+  '/:organizationId/domains/:domainId/provision',
+  withBetterAuth,
+  validateAndMerge(VerifyDomainDnsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reprovisionDomainDnsController),
 )
 
 router.post(

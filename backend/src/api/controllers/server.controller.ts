@@ -1,5 +1,6 @@
 import { AuthRequestHandler } from '@/types/handlers'
 import * as serverService from '@/services/server.service'
+import * as reputationService from '@/services/reputation.service'
 import {
   GetServersRequest,
   GetServerRequest,
@@ -247,7 +248,29 @@ export const verifyDomainDnsController: AuthRequestHandler<
       req.validated.organizationId,
       req.validated.domainId,
     )
+    await reputationService.recordDomainHealthFromDnsStatus(
+      req.validated.organizationId,
+      req.validated.domainId,
+      domain?.dnsStatus,
+    )
     return res.json({ domain })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Domain not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const reprovisionDomainDnsController: AuthRequestHandler<
+  VerifyDomainDnsRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.reprovisionDomain(
+      req.validated.organizationId,
+      req.validated.domainId,
+    )
+    return res.json(result)
   } catch (error) {
     if (error instanceof Error && error.message === 'Domain not found') {
       return res.status(404).json({ error: error.message })

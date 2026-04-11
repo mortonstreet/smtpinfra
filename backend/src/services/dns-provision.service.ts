@@ -2,6 +2,10 @@ import { db } from '@/lib/db'
 import { execSsh, SshTarget } from '@/integrations/ssh.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
 import { config } from '@/config'
+import {
+  getAdvertisedNameservers,
+  resolveDbPowerDnsTargets,
+} from '@/services/infrastructure.service'
 import logger from '@/lib/logger'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -11,6 +15,22 @@ interface ServerSshConfig {
   port?: number
   pdnsApiKey?: string
   nameservers?: Array<{ host: string; ip?: string }>
+}
+
+interface MailServerInfo {
+  target: SshTarget
+  serverIp: string
+  hostname: string
+  clientId?: string | null
+  pdnsApiKey?: string
+  nameservers?: string[]
+}
+
+interface PowerDnsProvisionTarget {
+  label: string
+  target: SshTarget
+  pdnsApiKey?: string
+  source: 'shared' | 'legacy'
 }
 
 export interface ProvisionResult {
@@ -32,25 +52,23 @@ interface StepResult {
   step: string
   success: boolean
   error?: string
+  detail?: string
+  target?: string
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
+const DEFAULT_NAMESERVERS = ['ns1.smtpinfra.com', 'ns2.smtpinfra.com']
+
 async function getSshTarget(
   organizationId: string,
   serverId: string,
-): Promise<{
-  target: SshTarget
-  serverIp: string
-  hostname: string
-  pdnsApiKey?: string
-  nameservers?: string[]
-} | null> {
+): Promise<MailServerInfo | null> {
   const server = await db
     .selectFrom('server')
     .where('organizationId', '=', organizationId)
     .where('id', '=', serverId)
-    .select(['hostname', 'ipAddress', 'sshConfig'])
+    .select(['hostname', 'ipAddress', 'clientId', 'sshConfig'])
     .executeTakeFirst()
 
   if (!server) return null
@@ -63,6 +81,7 @@ async function getSshTarget(
     },
     serverIp: server.ipAddress,
     hostname: server.hostname,
+    clientId: server.clientId,
     pdnsApiKey: sshConfig?.pdnsApiKey,
     nameservers: sshConfig?.nameservers?.map((nameserver) => nameserver.host),
   }
@@ -70,6 +89,137 @@ async function getSshTarget(
 
 function escapeSedPattern(value: string): string {
   return value.replace(/[\\#.^$*+?()[\]{}|/]/g, '\\$&')
+}
+
+async function resolveAdvertisedNameservers(
+  organizationId: string,
+  clientId?: string | null,
+  serverInfo?: MailServerInfo,
+): Promise<string[]> {
+  if (serverInfo?.nameservers && serverInfo.nameservers.length > 0) {
+    return serverInfo.nameservers
+  }
+
+  const dbNameservers = await getAdvertisedNameservers(organizationId, clientId)
+  if (dbNameservers.length > 0) {
+    return dbNameservers
+  }
+
+  if (config.powerdns.nameservers.length > 0) {
+    return config.powerdns.nameservers
+  }
+
+  return DEFAULT_NAMESERVERS
+}
+
+async function resolvePowerDnsTargets(
+  organizationId: string,
+  serverInfo: MailServerInfo,
+): Promise<PowerDnsProvisionTarget[]> {
+  const dbTargets = await resolveDbPowerDnsTargets(organizationId)
+  if (dbTargets.length > 0) {
+    return dbTargets.map((target) => ({
+      label: target.label,
+      target: target.target,
+      pdnsApiKey: target.pdnsApiKey,
+      source: 'shared',
+    }))
+  }
+
+  if (config.powerdns.targets.length > 0) {
+    return config.powerdns.targets.map((target, index) => ({
+      label: target.name || target.host || `shared-dns-${index + 1}`,
+      target: {
+        host: target.host,
+        port: target.port,
+      },
+      pdnsApiKey: target.pdnsApiKey,
+      source: 'shared',
+    }))
+  }
+
+  return [
+    {
+      label: `${serverInfo.target.host}:${serverInfo.target.port ?? 22}`,
+      target: serverInfo.target,
+      pdnsApiKey: serverInfo.pdnsApiKey,
+      source: 'legacy',
+    },
+  ]
+}
+
+async function publishZoneToPowerDnsTargets(
+  domainName: string,
+  rrsets: powerdns.PdnsRRSet[],
+  nameservers: string[],
+  targets: PowerDnsProvisionTarget[],
+): Promise<StepResult[]> {
+  const steps: StepResult[] = []
+
+  for (const dnsTarget of targets) {
+    try {
+      const apiKey = await powerdns.getApiKey(
+        dnsTarget.target,
+        dnsTarget.pdnsApiKey ?? config.powerdns.apiKey,
+      )
+      await powerdns.createZone(
+        dnsTarget.target,
+        apiKey,
+        domainName,
+        rrsets,
+        nameservers,
+      )
+      steps.push({
+        step: 'powerdns_zone',
+        success: true,
+        target: dnsTarget.label,
+        detail:
+          dnsTarget.source === 'shared'
+            ? 'Published to shared authoritative DNS'
+            : 'Published to assigned mail server PowerDNS',
+      })
+    } catch (err) {
+      steps.push({
+        step: 'powerdns_zone',
+        success: false,
+        target: dnsTarget.label,
+        error: err instanceof Error ? err.message : 'Unknown error',
+      })
+    }
+  }
+
+  return steps
+}
+
+async function deleteZoneFromPowerDnsTargets(
+  domainName: string,
+  targets: PowerDnsProvisionTarget[],
+): Promise<StepResult[]> {
+  const steps: StepResult[] = []
+
+  for (const dnsTarget of targets) {
+    try {
+      const apiKey = await powerdns.getApiKey(
+        dnsTarget.target,
+        dnsTarget.pdnsApiKey ?? config.powerdns.apiKey,
+      )
+      await powerdns.deleteZone(dnsTarget.target, apiKey, domainName)
+      steps.push({
+        step: 'powerdns_zone_delete',
+        success: true,
+        target: dnsTarget.label,
+      })
+    } catch (err) {
+      steps.push({
+        step: 'powerdns_zone_delete',
+        success: false,
+        target: dnsTarget.label,
+        error: err instanceof Error ? err.message : 'Unknown error',
+      })
+    }
+  }
+
+  return steps
 }
 
 // ── DKIM Key Generation ────────────────────────────────────────────────────
@@ -303,12 +453,12 @@ async function reloadServices(target: SshTarget): Promise<StepResult> {
 // ── Main Provisioning Pipeline ─────────────────────────────────────────────
 
 /**
- * Full domain DNS provisioning pipeline:
+ * Full domain provisioning pipeline:
  * 1. Generate DKIM key pair
- * 2. Create PowerDNS zone with A, MX, SPF, DKIM, DMARC records
- * 3. Configure OpenDKIM signing/key tables
- * 4. Add domain to Postfix virtual domains
- * 5. Reload Postfix + OpenDKIM
+ * 2. Publish A, MX, SPF, DKIM, DMARC records to shared PowerDNS targets
+ * 3. Configure OpenDKIM signing/key tables on the assigned mail server
+ * 4. Add domain to Postfix virtual domains on the assigned mail server
+ * 5. Reload Postfix + OpenDKIM on the assigned mail server
  *
  * Each step is independent and logged. Failures in one step don't block others.
  */
@@ -317,6 +467,7 @@ export async function provisionDomain(
   serverId: string,
   domainName: string,
   allServerIps?: string[],
+  clientId?: string | null,
 ): Promise<ProvisionResult> {
   const selector = 'default'
   const steps: StepResult[] = []
@@ -365,12 +516,26 @@ export async function provisionDomain(
     }
   }
 
-  const { target, serverIp, hostname, pdnsApiKey, nameservers } = serverInfo
+  const { target, serverIp, hostname } = serverInfo
   const ips = allServerIps || [serverIp]
+  const advertisedNameservers = await resolveAdvertisedNameservers(
+    organizationId,
+    clientId ?? serverInfo.clientId,
+    serverInfo,
+  )
+  const powerDnsTargets = await resolvePowerDnsTargets(
+    organizationId,
+    serverInfo,
+  )
 
   logger.info(
-    { serverId, domain: domainName, serverIp },
-    'Starting domain DNS provisioning',
+    {
+      serverId,
+      domain: domainName,
+      serverIp,
+      dnsTargets: powerDnsTargets.map((dnsTarget) => dnsTarget.label),
+    },
+    'Starting domain provisioning',
   )
 
   // Step 1: Generate DKIM keys
@@ -396,43 +561,35 @@ export async function provisionDomain(
     })
   }
 
-  // Step 2: Create PowerDNS zone
-  try {
-    const apiKey = await powerdns.getApiKey(
-      target,
-      pdnsApiKey ?? config.powerdns.apiKey,
-    )
-    const mailserverHostname = hostname || `smtp2.smtpinfra.com`
-
-    const rrsets = powerdns.buildEmailDomainRecords(
+  // Step 2: Publish DNS zone to shared authoritative PowerDNS targets.
+  const mailserverHostname = hostname || `smtp2.smtpinfra.com`
+  const zoneSerial = Math.floor(Date.now() / 1000)
+  const rrsets = powerdns.buildEmailDomainRecords(
+    domainName,
+    serverIp,
+    mailserverHostname,
+    dkimPublicKey || '',
+    selector,
+    ips,
+  )
+  rrsets.unshift(
+    powerdns.nsRecord(domainName, advertisedNameservers),
+    powerdns.soaRecord(
       domainName,
-      serverIp,
-      mailserverHostname,
-      dkimPublicKey || '',
-      selector,
-      ips,
-    )
-
-    // Only include DKIM record if we have a public key
-    const filteredRrsets = dkimPublicKey
-      ? rrsets
-      : rrsets.filter((rs) => !rs.name.includes('_domainkey'))
-
-    await powerdns.createZone(
-      target,
-      apiKey,
-      domainName,
-      filteredRrsets,
-      nameservers,
-    )
-    steps.push({ step: 'powerdns_zone', success: true })
-  } catch (err) {
-    steps.push({
-      step: 'powerdns_zone',
-      success: false,
-      error: err instanceof Error ? err.message : 'Unknown error',
-    })
-  }
+      advertisedNameservers[0] ?? DEFAULT_NAMESERVERS[0],
+      zoneSerial,
+    ),
+  )
+  const filteredRrsets = dkimPublicKey
+    ? rrsets
+    : rrsets.filter((rs) => !rs.name.includes('_domainkey'))
+  const powerDnsSteps = await publishZoneToPowerDnsTargets(
+    domainName,
+    filteredRrsets,
+    advertisedNameservers,
+    powerDnsTargets,
+  )
+  steps.push(...powerDnsSteps)
 
   // Step 3: Configure OpenDKIM
   if (dkimPublicKey) {
@@ -502,10 +659,7 @@ export async function provisionDomain(
     steps,
     dnsRecords: {
       a: { host: domainName, value: serverIp },
-      nameservers: (nameservers && nameservers.length > 0
-        ? nameservers
-        : ['ns1.smtpinfra.com', 'ns2.smtpinfra.com']
-      ).map((host) => ({ host })),
+      nameservers: advertisedNameservers.map((host) => ({ host })),
       spf: spfValue,
       dkim: dkimPublicKey
         ? {
@@ -522,10 +676,10 @@ export async function provisionDomain(
 
 /**
  * Full domain deprovisioning pipeline:
- * 1. Delete PowerDNS zone
- * 2. Remove OpenDKIM config + key files
- * 3. Remove from Postfix virtual domains
- * 4. Reload services
+ * 1. Delete PowerDNS zone from shared authoritative DNS targets
+ * 2. Remove OpenDKIM config + key files from the assigned mail server
+ * 3. Remove from Postfix virtual domains on the assigned mail server
+ * 4. Reload mail services on the assigned mail server
  */
 export async function deprovisionDomain(
   organizationId: string,
@@ -549,29 +703,26 @@ export async function deprovisionDomain(
     ]
   }
 
-  const { target, pdnsApiKey } = serverInfo
+  const { target } = serverInfo
   const selector = 'default'
+  const powerDnsTargets = await resolvePowerDnsTargets(
+    organizationId,
+    serverInfo,
+  )
 
   logger.info(
-    { serverId, domain: domainName },
+    {
+      serverId,
+      domain: domainName,
+      dnsTargets: powerDnsTargets.map((dnsTarget) => dnsTarget.label),
+    },
     'Starting domain deprovisioning',
   )
 
-  // Step 1: Delete PowerDNS zone
-  try {
-    const apiKey = await powerdns.getApiKey(
-      target,
-      pdnsApiKey ?? config.powerdns.apiKey,
-    )
-    await powerdns.deleteZone(target, apiKey, domainName)
-    steps.push({ step: 'powerdns_zone_delete', success: true })
-  } catch (err) {
-    steps.push({
-      step: 'powerdns_zone_delete',
-      success: false,
-      error: err instanceof Error ? err.message : 'Unknown error',
-    })
-  }
+  // Step 1: Delete PowerDNS zone from shared authoritative targets.
+  steps.push(
+    ...(await deleteZoneFromPowerDnsTargets(domainName, powerDnsTargets)),
+  )
 
   // Step 2: Remove OpenDKIM config
   try {

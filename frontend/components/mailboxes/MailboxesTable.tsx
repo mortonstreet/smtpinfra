@@ -98,7 +98,7 @@ function MailboxRow({
             onClick={() => setMenuOpen(false)}
           />
           <div
-            className="fixed z-50 w-44 rounded-lg border bg-white shadow-lg"
+            className="fixed z-50 w-44 rounded-lg border bg-card shadow-lg"
             style={{ top: menuPos.top, right: menuPos.right }}
           >
             <button
@@ -106,7 +106,7 @@ function MailboxRow({
                 onViewDns()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted/50"
             >
               <Globe className="h-4 w-4" />
               View DNS
@@ -116,7 +116,7 @@ function MailboxRow({
                 onTestConnection()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted/50"
             >
               <TestTube className="h-4 w-4" />
               Test Connection
@@ -126,7 +126,7 @@ function MailboxRow({
                 onSendEmail()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted/50"
             >
               <Send className="h-4 w-4" />
               Send Email
@@ -136,7 +136,7 @@ function MailboxRow({
                 onConfigure()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted/50"
             >
               <Settings className="h-4 w-4" />
               Configure Warmup
@@ -146,7 +146,7 @@ function MailboxRow({
                 onConfigureImap()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted/50"
             >
               <Inbox className="h-4 w-4" />
               Configure IMAP
@@ -156,7 +156,7 @@ function MailboxRow({
                 onDelete()
                 setMenuOpen(false)
               }}
-              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-red-600 hover:bg-red-50"
+              className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
             >
               <Trash2 className="h-4 w-4" />
               Delete
@@ -168,26 +168,26 @@ function MailboxRow({
     : null
 
   return (
-    <tr className="border-b border-gray-100 hover:bg-gray-50/50 transition-colors">
+    <tr className="border-b border-border hover:bg-muted/50 transition-colors">
       {/* Checkbox */}
       <td className="py-3 px-4">
         <input
           type="checkbox"
           checked={isSelected}
           onChange={(e) => onSelect(e.target.checked)}
-          className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-500"
+          className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
         />
       </td>
 
       {/* Email & Name */}
       <td className="py-3 px-4">
         <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100">
-            <Mail className="h-4 w-4 text-neutral-600" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-muted">
+            <Mail className="h-4 w-4 text-muted-foreground" />
           </div>
           <div>
-            <p className="font-medium text-gray-900">{mailbox.email}</p>
-            <p className="text-xs text-gray-500">
+            <p className="font-medium text-foreground">{mailbox.email}</p>
+            <p className="text-xs text-muted-foreground">
               {mailbox.displayName}
               {mailbox.clientName ? ` · ${mailbox.clientName}` : ''}
             </p>
@@ -200,11 +200,11 @@ function MailboxRow({
         <div className="space-y-0.5">
           <Link
             href={`/dashboard/servers/${mailbox.serverId}`}
-            className="text-sm text-gray-600 hover:text-neutral-900 hover:underline"
+            className="text-sm text-muted-foreground hover:text-foreground hover:underline"
           >
             {mailbox.serverName || 'Unknown'}
           </Link>
-          <p className="text-xs text-gray-400">
+          <p className="text-xs text-muted-foreground">
             {mailbox.domainName || 'No domain'}
           </p>
         </div>
@@ -235,9 +235,9 @@ function MailboxRow({
             showLabel={false}
           />
         ) : mailbox.warmupEnabled ? (
-          <span className="text-xs text-gray-400">Not warmed</span>
+          <span className="text-xs text-muted-foreground">Not warmed</span>
         ) : (
-          <span className="text-xs text-gray-400">N/A</span>
+          <span className="text-xs text-muted-foreground">N/A</span>
         )}
       </td>
 
@@ -256,9 +256,9 @@ function MailboxRow({
           <button
             ref={buttonRef}
             onClick={() => setMenuOpen(!menuOpen)}
-            className="rounded p-1 hover:bg-gray-100"
+            className="rounded p-1 hover:bg-muted"
           >
-            <MoreVertical className="h-4 w-4 text-gray-500" />
+            <MoreVertical className="h-4 w-4 text-muted-foreground" />
           </button>
           {menu}
         </div>
@@ -286,10 +286,10 @@ export function MailboxesTable({
     selectedIds.length > 0 && selectedIds.length < mailboxes.length
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-white">
+    <div className="overflow-hidden rounded-lg border bg-card">
       <table className="w-full">
         <thead>
-          <tr className="border-b bg-gray-50">
+          <tr className="border-b bg-muted/50">
             <th className="py-3 px-4 text-left">
               <input
                 type="checkbox"
@@ -298,25 +298,25 @@ export function MailboxesTable({
                   if (el) el.indeterminate = someSelected
                 }}
                 onChange={(e) => onSelectAll(e.target.checked)}
-                className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-500"
+                className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
               />
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Email Account
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Server
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Daily Limit
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Warmup
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Reputation
             </th>
-            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Status
             </th>
             <th className="py-3 px-4 w-10"></th>
@@ -364,8 +364,8 @@ export function BulkActionsBar({
   if (selectedCount === 0) return null
 
   return (
-    <div className="flex items-center justify-between rounded-lg border bg-neutral-50 px-4 py-3">
-      <span className="text-sm font-medium text-gray-700">
+    <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
+      <span className="text-sm font-medium text-foreground">
         {selectedCount} mailbox{selectedCount !== 1 ? 'es' : ''} selected
       </span>
       <div className="flex items-center gap-2">
@@ -383,7 +383,7 @@ export function BulkActionsBar({
           variant="outline"
           size="sm"
           onClick={onDelete}
-          className="text-red-600 hover:text-red-700"
+          className="text-destructive hover:text-destructive"
         >
           <Trash2 className="mr-1 h-3 w-3" />
           Delete

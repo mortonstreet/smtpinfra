@@ -22,7 +22,7 @@ export function CampaignSettingsEditor({
     <div className="space-y-6">
       {/* Sending Provider */}
       <div>
-        <h3 className="mb-3 text-sm font-medium text-gray-900">Sending Provider</h3>
+        <h3 className="mb-3 text-sm font-medium text-foreground">Sending Provider</h3>
         <div className="grid grid-cols-2 gap-3">
           <button
             type="button"
@@ -31,14 +31,14 @@ export function CampaignSettingsEditor({
             className={`flex flex-col items-start gap-1.5 rounded-lg border-2 p-4 text-left transition-colors ${
               provider === 'native'
                 ? 'border-neutral-900 bg-neutral-50'
-                : 'border-gray-200 hover:border-gray-300'
+                : 'border-border hover:border-border'
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >
             <div className="flex items-center gap-2">
-              <Server className={`h-4 w-4 ${provider === 'native' ? 'text-neutral-900' : 'text-gray-500'}`} />
-              <span className="text-sm font-medium text-gray-900">Native SMTP</span>
+              <Server className={`h-4 w-4 ${provider === 'native' ? 'text-primary' : 'text-muted-foreground'}`} />
+              <span className="text-sm font-medium text-foreground">Native SMTP</span>
             </div>
-            <p className="text-xs text-gray-500">Send directly via your provisioned inboxes</p>
+            <p className="text-xs text-muted-foreground">Send directly via your provisioned inboxes</p>
           </button>
           <button
             type="button"
@@ -47,14 +47,14 @@ export function CampaignSettingsEditor({
             className={`flex flex-col items-start gap-1.5 rounded-lg border-2 p-4 text-left transition-colors ${
               isSmartlead
                 ? 'border-purple-600 bg-purple-50'
-                : 'border-gray-200 hover:border-gray-300'
+                : 'border-border hover:border-border'
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >
             <div className="flex items-center gap-2">
-              <Sparkles className={`h-4 w-4 ${isSmartlead ? 'text-purple-600' : 'text-gray-500'}`} />
-              <span className="text-sm font-medium text-gray-900">Smartlead</span>
+              <Sparkles className={`h-4 w-4 ${isSmartlead ? 'text-purple-600' : 'text-muted-foreground'}`} />
+              <span className="text-sm font-medium text-foreground">Smartlead</span>
             </div>
-            <p className="text-xs text-gray-500">Push to Smartlead for managed sending</p>
+            <p className="text-xs text-muted-foreground">Push to Smartlead for managed sending</p>
           </button>
         </div>
         {isSmartlead && (
@@ -68,10 +68,10 @@ export function CampaignSettingsEditor({
       {/* Throttle Settings — only relevant for native sending */}
       {!isSmartlead && (
         <div>
-          <h3 className="mb-3 text-sm font-medium text-gray-900">Throttle Settings</h3>
+          <h3 className="mb-3 text-sm font-medium text-foreground">Throttle Settings</h3>
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-sm text-gray-700">Emails per inbox per hour</label>
+              <label className="mb-1 block text-sm text-foreground">Emails per inbox per hour</label>
               <Input
                 type="number"
                 min={1}
@@ -82,12 +82,12 @@ export function CampaignSettingsEditor({
                 }
                 disabled={disabled}
               />
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Maximum emails sent per inbox per hour
               </p>
             </div>
             <div>
-              <label className="mb-1 block text-sm text-gray-700">Daily limit per inbox</label>
+              <label className="mb-1 block text-sm text-foreground">Daily limit per inbox</label>
               <Input
                 type="number"
                 min={1}
@@ -98,7 +98,7 @@ export function CampaignSettingsEditor({
                 }
                 disabled={disabled}
               />
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-muted-foreground">
                 Maximum emails sent per inbox per day
               </p>
             </div>
@@ -109,9 +109,9 @@ export function CampaignSettingsEditor({
       {/* Daily limit for Smartlead */}
       {isSmartlead && (
         <div>
-          <h3 className="mb-3 text-sm font-medium text-gray-900">Sending Limits</h3>
+          <h3 className="mb-3 text-sm font-medium text-foreground">Sending Limits</h3>
           <div>
-            <label className="mb-1 block text-sm text-gray-700">Daily limit per inbox</label>
+            <label className="mb-1 block text-sm text-foreground">Daily limit per inbox</label>
             <Input
               type="number"
               min={1}
@@ -122,7 +122,7 @@ export function CampaignSettingsEditor({
               }
               disabled={disabled}
             />
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-muted-foreground">
               Max emails per inbox per day sent through Smartlead
             </p>
           </div>
@@ -131,7 +131,7 @@ export function CampaignSettingsEditor({
 
       {/* Tracking Options */}
       <div>
-        <h3 className="mb-3 text-sm font-medium text-gray-900">Tracking Options</h3>
+        <h3 className="mb-3 text-sm font-medium text-foreground">Tracking Options</h3>
         <div className="space-y-3">
           <label className="flex items-center gap-3">
             <input
@@ -139,11 +139,11 @@ export function CampaignSettingsEditor({
               checked={settings.trackOpens !== false}
               onChange={(e) => onChange({ ...settings, trackOpens: e.target.checked })}
               disabled={disabled}
-              className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
             />
             <div>
-              <span className="text-sm font-medium text-gray-700">Track Opens</span>
-              <p className="text-xs text-gray-500">
+              <span className="text-sm font-medium text-foreground">Track Opens</span>
+              <p className="text-xs text-muted-foreground">
                 Add tracking pixel to detect when emails are opened
               </p>
             </div>
@@ -154,11 +154,11 @@ export function CampaignSettingsEditor({
               checked={settings.trackClicks !== false}
               onChange={(e) => onChange({ ...settings, trackClicks: e.target.checked })}
               disabled={disabled}
-              className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
             />
             <div>
-              <span className="text-sm font-medium text-gray-700">Track Clicks</span>
-              <p className="text-xs text-gray-500">
+              <span className="text-sm font-medium text-foreground">Track Clicks</span>
+              <p className="text-xs text-muted-foreground">
                 Track when recipients click links in your emails
               </p>
             </div>
@@ -168,7 +168,7 @@ export function CampaignSettingsEditor({
 
       {/* Behavior Settings */}
       <div>
-        <h3 className="mb-3 text-sm font-medium text-gray-900">Behavior Settings</h3>
+        <h3 className="mb-3 text-sm font-medium text-foreground">Behavior Settings</h3>
         <div className="space-y-3">
           <label className="flex items-center gap-3">
             <input
@@ -176,11 +176,11 @@ export function CampaignSettingsEditor({
               checked={settings.stopOnReply !== false}
               onChange={(e) => onChange({ ...settings, stopOnReply: e.target.checked })}
               disabled={disabled}
-              className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
             />
             <div>
-              <span className="text-sm font-medium text-gray-700">Stop on Reply</span>
-              <p className="text-xs text-gray-500">
+              <span className="text-sm font-medium text-foreground">Stop on Reply</span>
+              <p className="text-xs text-muted-foreground">
                 Stop sending follow-ups when a lead replies
               </p>
             </div>
@@ -191,11 +191,11 @@ export function CampaignSettingsEditor({
               checked={settings.stopOnClick !== false}
               onChange={(e) => onChange({ ...settings, stopOnClick: e.target.checked })}
               disabled={disabled}
-              className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+              className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
             />
             <div>
-              <span className="text-sm font-medium text-gray-700">Stop on Click</span>
-              <p className="text-xs text-gray-500">
+              <span className="text-sm font-medium text-foreground">Stop on Click</span>
+              <p className="text-xs text-muted-foreground">
                 Stop sending follow-ups when a lead clicks a link
               </p>
             </div>
@@ -207,11 +207,11 @@ export function CampaignSettingsEditor({
                 checked={settings.useSmartDistribution !== false}
                 onChange={(e) => onChange({ ...settings, useSmartDistribution: e.target.checked })}
                 disabled={disabled}
-                className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+                className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
               />
               <div>
-                <span className="text-sm font-medium text-gray-700">Smart Distribution</span>
-                <p className="text-xs text-gray-500">
+                <span className="text-sm font-medium text-foreground">Smart Distribution</span>
+                <p className="text-xs text-muted-foreground">
                   Automatically distribute sends across inboxes based on performance
                 </p>
               </div>

@@ -14,11 +14,11 @@ export function ReputationScoreBadge({
   showLabel = false,
 }: ReputationScoreBadgeProps) {
   const getScoreColor = (score: number) => {
-    if (score >= 90) return "text-green-600 bg-green-50 border-green-200";
-    if (score >= 75) return "text-neutral-600 bg-neutral-50 border-neutral-200";
-    if (score >= 50) return "text-yellow-600 bg-yellow-50 border-yellow-200";
-    if (score >= 25) return "text-orange-600 bg-orange-50 border-orange-200";
-    return "text-red-600 bg-red-50 border-red-200";
+    if (score >= 90) return "text-green-700 bg-green-500/10 border-green-500/20";
+    if (score >= 75) return "text-muted-foreground bg-muted border-border";
+    if (score >= 50) return "text-amber-700 bg-amber-500/10 border-amber-500/20";
+    if (score >= 25) return "text-orange-700 bg-orange-500/10 border-orange-500/20";
+    return "text-destructive bg-destructive/10 border-destructive/20";
   };
 
   const getScoreLabel = (score: number) => {

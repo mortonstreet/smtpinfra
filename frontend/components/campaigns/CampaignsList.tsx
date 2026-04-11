@@ -41,8 +41,18 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
 
   if (isLoading) {
     return (
-      <div className="rounded-lg border bg-white p-8 text-center">
-        <div className="animate-pulse text-muted-foreground">Loading campaigns...</div>
+      <div className="rounded-xl border border-border bg-card overflow-hidden">
+        <div className="animate-pulse space-y-0">
+          <div className="border-b border-border bg-muted/50 px-4 py-3">
+            <div className="h-4 w-32 bg-muted rounded" />
+          </div>
+          {[1, 2, 3].map((i) => (
+            <div key={i} className="border-b border-border px-4 py-4">
+              <div className="h-5 w-48 bg-muted rounded mb-2" />
+              <div className="h-3 w-32 bg-muted rounded" />
+            </div>
+          ))}
+        </div>
       </div>
     );
   }
@@ -55,7 +65,7 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as CampaignStatus | '')}
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+            className="rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
           >
             <option value="">All Status</option>
             <option value="draft">Draft</option>
@@ -74,37 +84,37 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
       </div>
 
       {/* Campaigns Table */}
-      <div className="overflow-hidden rounded-lg border bg-white">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <table className="min-w-full divide-y divide-border">
+          <thead className="bg-muted/50">
             <tr>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Campaign
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Status
               </th>
-              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Progress
               </th>
-              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Sent
               </th>
-              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Opened
               </th>
-              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Replied
               </th>
-              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Bounced
               </th>
-              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+              <th className="px-4 py-3 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Actions
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-200 bg-white">
+          <tbody className="divide-y divide-border bg-card">
             {data?.data && data.data.length > 0 ? (
               data.data.map((campaign: CampaignWithRelations) => {
                 const stats = typeof campaign.stats === 'string'
@@ -118,16 +128,16 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
                 const bounceRate = stats.sent > 0 ? ((stats.bounced || 0) / stats.sent) * 100 : 0;
 
                 return (
-                  <tr key={campaign.id} className="hover:bg-gray-50">
+                  <tr key={campaign.id} className="hover:bg-muted/50">
                     <td className="px-4 py-4">
                       <Link
                         href={`/dashboard/campaigns/${campaign.id}`}
-                        className="font-medium text-gray-900 hover:text-neutral-600"
+                        className="font-medium text-foreground hover:text-neutral-600"
                       >
                         {campaign.name}
                       </Link>
                       {campaign.list && (
-                        <p className="text-sm text-gray-500">
+                        <p className="text-sm text-muted-foreground">
                           {campaign.list.name} ({campaign.list.leadCount.toLocaleString()} leads)
                         </p>
                       )}
@@ -144,13 +154,13 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
                           showPercentage={false}
                           color={progress >= 100 ? 'green' : 'primary'}
                         />
-                        <span className="text-xs text-gray-500">
+                        <span className="text-xs text-muted-foreground">
                           {stats.sent?.toLocaleString() || 0}/{stats.totalLeads?.toLocaleString() || 0}
                         </span>
                       </div>
                     </td>
                     <td className="px-4 py-4 text-center">
-                      <div className="text-sm font-medium text-gray-900">
+                      <div className="text-sm font-medium text-foreground">
                         {stats.sent?.toLocaleString() || 0}
                       </div>
                     </td>
@@ -158,7 +168,7 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
                       <div className="text-sm font-medium text-green-600">
                         {openRate.toFixed(1)}%
                       </div>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted-foreground">
                         {stats.opened?.toLocaleString() || 0}
                       </div>
                     </td>
@@ -166,15 +176,15 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
                       <div className="text-sm font-medium text-blue-600">
                         {replyRate.toFixed(1)}%
                       </div>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted-foreground">
                         {stats.replied?.toLocaleString() || 0}
                       </div>
                     </td>
                     <td className="px-4 py-4 text-center">
-                      <div className={`text-sm font-medium ${bounceRate > 5 ? 'text-red-600' : 'text-gray-600'}`}>
+                      <div className={`text-sm font-medium ${bounceRate > 5 ? 'text-red-600' : 'text-muted-foreground'}`}>
                         {bounceRate.toFixed(1)}%
                       </div>
-                      <div className="text-xs text-gray-500">
+                      <div className="text-xs text-muted-foreground">
                         {stats.bounced?.toLocaleString() || 0}
                       </div>
                     </td>
@@ -213,7 +223,7 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
               })
             ) : (
               <tr>
-                <td colSpan={8} className="px-6 py-12 text-center text-gray-500">
+                <td colSpan={8} className="px-6 py-12 text-center text-muted-foreground">
                   No campaigns found
                 </td>
               </tr>
@@ -225,7 +235,7 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
       {/* Pagination */}
       {data?.pagination && data.pagination.totalPages > 1 && (
         <div className="flex items-center justify-between">
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-muted-foreground">
             Page {page} of {data.pagination.totalPages}
           </p>
           <div className="flex gap-2">

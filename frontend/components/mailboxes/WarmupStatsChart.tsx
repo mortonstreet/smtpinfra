@@ -21,24 +21,24 @@ export function WarmupStatsChart({ stats, height = 200 }: WarmupStatsChartProps)
 
   if (stats.length === 0) {
     return (
-      <div className="flex h-[200px] items-center justify-center rounded-lg border bg-gray-50">
-        <p className="text-sm text-gray-500">No warmup data available</p>
+      <div className="flex h-[200px] items-center justify-center rounded-lg border bg-muted/50">
+        <p className="text-sm text-muted-foreground">No warmup data available</p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-lg border bg-white p-4">
+    <div className="rounded-lg border bg-card p-4">
       <div className="mb-4 flex items-center justify-between">
-        <h4 className="text-sm font-medium text-gray-900">7-Day Warmup Activity</h4>
+        <h4 className="text-sm font-medium text-foreground">7-Day Warmup Activity</h4>
         <div className="flex items-center gap-4 text-xs">
           <div className="flex items-center gap-1">
             <div className="h-2 w-2 rounded-full bg-blue-500" />
-            <span className="text-gray-500">Warmup</span>
+            <span className="text-muted-foreground">Warmup</span>
           </div>
           <div className="flex items-center gap-1">
             <div className="h-2 w-2 rounded-full bg-green-500" />
-            <span className="text-gray-500">Campaign</span>
+            <span className="text-muted-foreground">Campaign</span>
           </div>
         </div>
       </div>
@@ -70,8 +70,8 @@ export function WarmupStatsChart({ stats, height = 200 }: WarmupStatsChartProps)
             content={({ active, payload, label }) => {
               if (active && payload && payload.length) {
                 return (
-                  <div className="rounded-lg border bg-white p-3 shadow-lg">
-                    <p className="text-xs font-medium text-gray-900 mb-2">{label}</p>
+                  <div className="rounded-lg border bg-card p-3 shadow-lg">
+                    <p className="text-xs font-medium text-foreground mb-2">{label}</p>
                     <div className="space-y-1">
                       <p className="text-xs text-blue-600">
                         Warmup: {payload[0]?.value} emails
@@ -133,20 +133,20 @@ export function WarmupStatsSummary({ stats }: WarmupStatsSummaryProps) {
 
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-      <div className="rounded-lg border bg-white p-3">
-        <p className="text-xs text-gray-500">Total Sent</p>
-        <p className="text-xl font-semibold text-gray-900">{totals.sent}</p>
+      <div className="rounded-lg border bg-card p-3">
+        <p className="text-xs text-muted-foreground">Total Sent</p>
+        <p className="text-xl font-semibold text-foreground">{totals.sent}</p>
       </div>
-      <div className="rounded-lg border bg-white p-3">
-        <p className="text-xs text-gray-500">Warmup Sent</p>
+      <div className="rounded-lg border bg-card p-3">
+        <p className="text-xs text-muted-foreground">Warmup Sent</p>
         <p className="text-xl font-semibold text-blue-600">{totals.warmup}</p>
       </div>
-      <div className="rounded-lg border bg-white p-3">
-        <p className="text-xs text-gray-500">Avg Open Rate</p>
+      <div className="rounded-lg border bg-card p-3">
+        <p className="text-xs text-muted-foreground">Avg Open Rate</p>
         <p className="text-xl font-semibold text-green-600">{avgOpenRate.toFixed(1)}%</p>
       </div>
-      <div className="rounded-lg border bg-white p-3">
-        <p className="text-xs text-gray-500">Avg Reply Rate</p>
+      <div className="rounded-lg border bg-card p-3">
+        <p className="text-xs text-muted-foreground">Avg Reply Rate</p>
         <p className="text-xl font-semibold text-purple-600">{avgReplyRate.toFixed(1)}%</p>
       </div>
     </div>

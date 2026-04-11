@@ -14,13 +14,13 @@ interface CampaignLeadsListProps {
 }
 
 const STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  pending: { label: 'Pending', color: 'bg-gray-100 text-gray-700' },
-  active: { label: 'Active', color: 'bg-neutral-100 text-neutral-700' },
-  completed: { label: 'Completed', color: 'bg-green-100 text-green-700' },
-  paused: { label: 'Paused', color: 'bg-amber-100 text-amber-700' },
-  bounced: { label: 'Bounced', color: 'bg-red-100 text-red-700' },
-  unsubscribed: { label: 'Unsubscribed', color: 'bg-red-100 text-red-700' },
-  replied: { label: 'Replied', color: 'bg-green-100 text-green-700' },
+  pending: { label: 'Pending', color: 'bg-muted text-foreground' },
+  active: { label: 'Active', color: 'bg-muted text-foreground' },
+  completed: { label: 'Completed', color: 'bg-green-500/10 text-green-700' },
+  paused: { label: 'Paused', color: 'bg-amber-500/10 text-amber-700' },
+  bounced: { label: 'Bounced', color: 'bg-destructive/10 text-destructive' },
+  unsubscribed: { label: 'Unsubscribed', color: 'bg-destructive/10 text-destructive' },
+  replied: { label: 'Replied', color: 'bg-green-500/10 text-green-700' },
 };
 
 export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
@@ -45,7 +45,7 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
   };
 
   if (isLoading) {
-    return <div className="animate-pulse text-gray-500">Loading leads...</div>;
+    return <div className="animate-pulse text-muted-foreground">Loading leads...</div>;
   }
 
   return (
@@ -55,7 +55,7 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
         <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+          className="rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
         >
           <option value="">All Status</option>
           <option value="pending">Pending</option>
@@ -65,49 +65,49 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
           <option value="bounced">Bounced</option>
           <option value="replied">Replied</option>
         </select>
-        <span className="text-sm text-gray-500">
+        <span className="text-sm text-muted-foreground">
           {data?.pagination?.total || 0} leads
         </span>
       </div>
 
       {/* Leads Table */}
-      <div className="overflow-hidden rounded-lg border bg-white">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
+      <div className="overflow-hidden rounded-lg border bg-card">
+        <table className="min-w-full divide-y divide-border">
+          <thead className="bg-muted/50">
             <tr>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
                 Lead
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
                 Status
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
                 Current Step
               </th>
-              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-gray-500">
+              <th className="px-4 py-3 text-left text-xs font-medium uppercase text-muted-foreground">
                 Next Send
               </th>
-              <th className="px-4 py-3 text-right text-xs font-medium uppercase text-gray-500">
+              <th className="px-4 py-3 text-right text-xs font-medium uppercase text-muted-foreground">
                 Actions
               </th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-200">
+          <tbody className="divide-y divide-border">
             {data?.data && data.data.length > 0 ? (
               data.data.map((campaignLead: CampaignLeadWithData) => {
                 const lead = campaignLead.lead;
                 const statusInfo = STATUS_LABELS[campaignLead.status] || STATUS_LABELS.pending;
 
                 return (
-                  <tr key={campaignLead.id} className="hover:bg-gray-50">
+                  <tr key={campaignLead.id} className="hover:bg-muted/50">
                     <td className="px-4 py-3">
                       <div>
-                        <p className="font-medium text-gray-900">
+                        <p className="font-medium text-foreground">
                           {lead.firstName} {lead.lastName}
                         </p>
-                        <p className="text-sm text-gray-500">{lead.email}</p>
+                        <p className="text-sm text-muted-foreground">{lead.email}</p>
                         {lead.company && (
-                          <p className="text-xs text-gray-400">{lead.company}</p>
+                          <p className="text-xs text-muted-foreground">{lead.company}</p>
                         )}
                       </div>
                     </td>
@@ -118,10 +118,10 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
                         {statusInfo.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-sm text-gray-600">
+                    <td className="px-4 py-3 text-sm text-muted-foreground">
                       Step {campaignLead.currentStep}
                     </td>
-                    <td className="px-4 py-3 text-sm text-gray-500">
+                    <td className="px-4 py-3 text-sm text-muted-foreground">
                       {campaignLead.nextSendAt
                         ? new Date(campaignLead.nextSendAt).toLocaleDateString()
                         : '--'}
@@ -153,7 +153,7 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
               })
             ) : (
               <tr>
-                <td colSpan={5} className="px-4 py-8 text-center text-gray-500">
+                <td colSpan={5} className="px-4 py-8 text-center text-muted-foreground">
                   No leads found
                 </td>
               </tr>
@@ -165,7 +165,7 @@ export function CampaignLeadsList({ campaignId }: CampaignLeadsListProps) {
       {/* Pagination */}
       {data && data.pagination.totalPages > 1 && (
         <div className="flex items-center justify-between">
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-muted-foreground">
             Page {page} of {data.pagination.totalPages}
           </p>
           <div className="flex gap-2">

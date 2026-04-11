@@ -83,13 +83,13 @@ export default function UniboxPage() {
   if (!organizationId) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-gray-500">Please select an organization</p>
+        <p className="text-muted-foreground">Please select an organization</p>
       </div>
     );
   }
 
   return (
-    <div className="flex h-[calc(100vh-4rem)] bg-gray-100">
+    <div className="flex h-[calc(100vh-4rem)] bg-muted">
       {/* Left Sidebar - Category Navigation */}
       <div className={`hidden lg:block ${selectedThreadId ? '' : ''}`}>
         <UniboxSidebar
@@ -126,11 +126,11 @@ export default function UniboxPage() {
             onBack={handleBackToList}
           />
         ) : (
-          <div className="flex-1 flex items-center justify-center bg-white">
+          <div className="flex-1 flex items-center justify-center bg-card">
             <div className="text-center">
-              <div className="mx-auto h-16 w-16 rounded-full bg-gray-100 flex items-center justify-center mb-4">
+              <div className="mx-auto h-16 w-16 rounded-full bg-muted flex items-center justify-center mb-4">
                 <svg
-                  className="h-8 w-8 text-gray-400"
+                  className="h-8 w-8 text-muted-foreground"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -143,8 +143,8 @@ export default function UniboxPage() {
                   />
                 </svg>
               </div>
-              <p className="text-gray-900 font-medium">Select a conversation</p>
-              <p className="text-sm text-gray-500 mt-1">
+              <p className="text-foreground font-medium">Select a conversation</p>
+              <p className="text-sm text-muted-foreground mt-1">
                 Choose a conversation from the list to view details
               </p>
             </div>

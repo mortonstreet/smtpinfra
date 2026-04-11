@@ -63,12 +63,12 @@ function IntegrationCard({
           className={`flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-full ${
             isConnected
               ? "bg-green-100 text-green-700"
-              : "bg-gray-100 text-gray-500"
+              : "bg-muted text-muted-foreground"
           }`}
         >
           <span
             className={`w-2 h-2 rounded-full ${
-              isConnected ? "bg-green-500" : "bg-gray-400"
+              isConnected ? "bg-green-500" : "bg-muted-foreground"
             }`}
           />
           {isConnected ? "Connected" : "Not Connected"}

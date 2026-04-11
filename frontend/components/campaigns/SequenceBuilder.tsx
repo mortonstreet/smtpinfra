@@ -110,14 +110,14 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
   return (
     <div className="space-y-4">
       {sequences.map((sequence, seqIndex) => (
-        <div key={seqIndex} className="rounded-lg border bg-white shadow-sm">
+        <div key={seqIndex} className="rounded-lg border bg-card shadow-sm">
           {/* Sequence Header */}
           <div
             className="flex cursor-pointer items-center justify-between px-4 py-3"
             onClick={() => toggleExpanded(seqIndex)}
           >
             <div className="flex items-center gap-3">
-              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-sm font-semibold text-neutral-700">
+              <span className="flex h-8 w-8 items-center justify-center rounded-full bg-muted text-sm font-semibold text-foreground">
                 {sequence.stepNumber}
               </span>
               <div>
@@ -125,17 +125,17 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
                   {seqIndex === 0 ? 'Initial Email' : `Follow-up ${seqIndex}`}
                 </h4>
                 {seqIndex > 0 && (
-                  <p className="text-sm text-gray-500">
+                  <p className="text-sm text-muted-foreground">
                     Send after {sequence.delayDays}d {sequence.delayHours}h
                   </p>
                 )}
               </div>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-sm text-gray-500">
+              <span className="text-sm text-muted-foreground">
                 {sequence.variants.length} variant{sequence.variants.length > 1 ? 's' : ''}
               </span>
-              <span className="text-gray-400">
+              <span className="text-muted-foreground">
                 {expandedSteps.includes(seqIndex) ? '▼' : '▶'}
               </span>
             </div>
@@ -147,7 +147,7 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
               {/* Delay Settings */}
               {seqIndex > 0 && (
                 <div className="mb-4 flex items-center gap-4">
-                  <label className="text-sm font-medium text-gray-700">Delay:</label>
+                  <label className="text-sm font-medium text-foreground">Delay:</label>
                   <div className="flex items-center gap-2">
                     <Input
                       type="number"
@@ -159,7 +159,7 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
                       className="w-20"
                       disabled={disabled}
                     />
-                    <span className="text-sm text-gray-500">days</span>
+                    <span className="text-sm text-muted-foreground">days</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Input
@@ -173,7 +173,7 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
                       className="w-20"
                       disabled={disabled}
                     />
-                    <span className="text-sm text-gray-500">hours</span>
+                    <span className="text-sm text-muted-foreground">hours</span>
                   </div>
                 </div>
               )}
@@ -181,14 +181,14 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
               {/* Variants */}
               <div className="space-y-4">
                 {sequence.variants.map((variant, varIndex) => (
-                  <div key={varIndex} className="rounded-md border bg-gray-50 p-4">
+                  <div key={varIndex} className="rounded-md border bg-muted/50 p-4">
                     <div className="mb-3 flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <span className="flex h-6 w-6 items-center justify-center rounded bg-gray-200 text-xs font-semibold">
+                        <span className="flex h-6 w-6 items-center justify-center rounded bg-muted text-xs font-semibold">
                           {variant.label}
                         </span>
                         <div className="flex items-center gap-2">
-                          <label className="text-sm text-gray-600">Weight:</label>
+                          <label className="text-sm text-muted-foreground">Weight:</label>
                           <Input
                             type="number"
                             min={0}
@@ -202,7 +202,7 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
                             className="w-20"
                             disabled={disabled}
                           />
-                          <span className="text-sm text-gray-500">%</span>
+                          <span className="text-sm text-muted-foreground">%</span>
                         </div>
                       </div>
                       {sequence.variants.length > 1 && (
@@ -220,7 +220,7 @@ export function SequenceBuilder({ sequences, onChange, disabled }: SequenceBuild
 
                     <div className="space-y-3">
                       <div>
-                        <label className="mb-1 block text-sm font-medium text-gray-700">
+                        <label className="mb-1 block text-sm font-medium text-foreground">
                           Subject Line
                         </label>
                         <Input

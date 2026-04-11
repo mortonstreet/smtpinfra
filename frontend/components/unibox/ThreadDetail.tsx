@@ -66,7 +66,7 @@ interface ThreadDetailProps {
 type LeadStatusDisplay = LeadStatus;
 
 const STATUS_OPTIONS: { value: LeadStatusDisplay; label: string; color: string }[] = [
-  { value: 'new', label: 'New', color: 'bg-gray-500' },
+  { value: 'new', label: 'New', color: 'bg-muted-foreground' },
   { value: 'contacted', label: 'Contacted', color: 'bg-blue-500' },
   { value: 'opened', label: 'Opened', color: 'bg-yellow-500' },
   { value: 'clicked', label: 'Clicked', color: 'bg-orange-500' },
@@ -158,7 +158,7 @@ export function ThreadDetail({
 
   if (loading) {
     return (
-      <div className="flex h-full flex-col bg-white">
+      <div className="flex h-full flex-col bg-card">
         <div className="border-b px-4 py-3">
           <Skeleton className="h-8 w-full" />
         </div>
@@ -176,14 +176,14 @@ export function ThreadDetail({
   const statusConfig = STATUS_OPTIONS.find(s => s.value === leadStatus) || STATUS_OPTIONS[0];
 
   return (
-    <div className="flex h-full w-full min-w-0 flex-col bg-white overflow-hidden">
+    <div className="flex h-full w-full min-w-0 flex-col bg-card overflow-hidden">
       {/* Top Action Toolbar */}
-      <div className="flex items-center justify-between border-b px-4 py-2 bg-gray-50">
+      <div className="flex items-center justify-between border-b px-4 py-2 bg-muted/50">
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="sm"
-            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            className="text-muted-foreground hover:text-foreground gap-1.5"
             onClick={onBack}
           >
             <ArrowLeft className="h-4 w-4 md:hidden" />
@@ -191,7 +191,7 @@ export function ThreadDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            className="text-muted-foreground hover:text-foreground gap-1.5"
           >
             <DollarSign className="h-4 w-4" />
             <span className="hidden sm:inline">Deal</span>
@@ -199,7 +199,7 @@ export function ThreadDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            className="text-muted-foreground hover:text-foreground gap-1.5"
           >
             <ListTodo className="h-4 w-4" />
             <span className="hidden sm:inline">Task</span>
@@ -207,7 +207,7 @@ export function ThreadDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            className="text-muted-foreground hover:text-foreground gap-1.5"
           >
             <StickyNote className="h-4 w-4" />
             <span className="hidden sm:inline">Notes</span>
@@ -215,14 +215,14 @@ export function ThreadDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="text-gray-600 hover:text-gray-900 gap-1.5"
+            className="text-muted-foreground hover:text-foreground gap-1.5"
           >
             <UserPlus className="h-4 w-4" />
             <span className="hidden sm:inline">Push Lead To</span>
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="text-gray-600 hover:text-gray-900 gap-1.5">
+              <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-1.5">
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="hidden sm:inline">More</span>
               </Button>
@@ -248,13 +248,13 @@ export function ThreadDetail({
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-gray-500"
+            className="h-8 w-8 text-muted-foreground"
             onClick={() => setShowSnoozeModal(true)}
             title="Snooze"
           >
             <Clock className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-500">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
             <Download className="h-4 w-4" />
           </Button>
           <Select defaultValue="unassigned">
@@ -273,11 +273,11 @@ export function ThreadDetail({
       {/* Campaign Breadcrumb & Filters */}
       <div className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2 text-sm">
-          <Mail className="h-4 w-4 text-gray-400" />
+          <Mail className="h-4 w-4 text-muted-foreground" />
           <Link href="#" className="text-violet-600 hover:underline font-medium">
             {campaignName}
           </Link>
-          <span className="text-gray-400">•</span>
+          <span className="text-muted-foreground">•</span>
           <Link href="#" className="text-violet-600 hover:underline flex items-center gap-1">
             <ArrowRight className="h-3 w-3" />
             Push to Subsequence
@@ -314,7 +314,7 @@ export function ThreadDetail({
       {/* Lead Header */}
       <div className="flex items-center justify-between border-b px-4 py-4">
         <div className="flex items-center gap-3">
-          <h2 className="text-lg font-semibold text-gray-900">
+          <h2 className="text-lg font-semibold text-foreground">
             {thread.contactName || thread.contactEmail.split('@')[0]}
           </h2>
           <Button
@@ -325,13 +325,13 @@ export function ThreadDetail({
           >
             <Star className={cn('h-4 w-4', thread.isStarred && 'fill-current')} />
           </Button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 text-gray-400">
+          <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground">
             <Info className="h-4 w-4" />
           </Button>
           <Button
             variant="ghost"
             size="icon"
-            className="h-7 w-7 text-gray-400"
+            className="h-7 w-7 text-muted-foreground"
             onClick={handleCopyEmail}
           >
             <Copy className="h-4 w-4" />
@@ -357,7 +357,7 @@ export function ThreadDetail({
               </p>
             </div>
           </div>
-          <Button variant="secondary" size="sm" className="bg-white text-violet-700 hover:bg-gray-100">
+          <Button variant="secondary" size="sm" className="bg-white text-violet-700 hover:bg-muted">
             Learn More
           </Button>
         </div>
@@ -390,7 +390,7 @@ export function ThreadDetail({
           onClose={() => setShowReplyComposer(false)}
         />
       ) : (
-        <div className="border-t p-4 bg-gray-50">
+        <div className="border-t p-4 bg-muted/50">
           <Button
             onClick={() => setShowReplyComposer(true)}
             className="w-full bg-violet-600 hover:bg-violet-700"
@@ -436,25 +436,25 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
             )}
           </div>
           <div>
-            <p className="text-sm text-gray-700">
+            <p className="text-sm text-foreground">
               {isReply ? 'Replied to' : 'Sent via'}{' '}
               <Link href="#" className="text-violet-600 hover:underline font-medium">
                 {campaignName}
               </Link>{' '}
-              <span className="text-gray-500">(Email Sequence: {sequenceStep})</span>{' '}
+              <span className="text-muted-foreground">(Email Sequence: {sequenceStep})</span>{' '}
               on {formattedDate}
             </p>
           </div>
         </div>
         {isReply && (
-          <Button variant="ghost" size="sm" className="text-gray-500 hover:text-gray-700">
+          <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
             Ignore Reply
           </Button>
         )}
       </div>
 
       {/* Email Card */}
-      <div className="ml-10 rounded-lg border bg-white overflow-hidden min-w-0">
+      <div className="ml-10 rounded-lg border bg-card overflow-hidden min-w-0">
         <button
           onClick={() => {
             setExpanded(!expanded);
@@ -466,28 +466,28 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
         >
           {/* Subject */}
           <div className="px-4 py-3 border-b">
-            <h4 className="font-medium text-gray-900">{email.subject || '(No Subject)'}</h4>
+            <h4 className="font-medium text-foreground">{email.subject || '(No Subject)'}</h4>
           </div>
 
           {/* From/To */}
           <div className="px-4 py-3 space-y-2">
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <Mail className="h-4 w-4 text-gray-400 flex-shrink-0" />
-              <span className="font-medium text-gray-900 truncate flex-shrink-0 max-w-[8rem]">
+              <Mail className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+              <span className="font-medium text-foreground truncate flex-shrink-0 max-w-[8rem]">
                 {email.fromAddress.match(/^(.+?)\s*</)?.[1]?.trim() || email.fromAddress.split('@')[0]}
               </span>
-              <span className="text-gray-500 truncate">{email.fromAddress.match(/<([^>]+)>/)?.[1] ?? email.fromAddress}</span>
+              <span className="text-muted-foreground truncate">{email.fromAddress.match(/<([^>]+)>/)?.[1] ?? email.fromAddress}</span>
             </div>
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <ArrowRight className="h-4 w-4 text-gray-400 flex-shrink-0" />
-              <span className="text-gray-500 truncate">To: {email.toAddress}</span>
+              <ArrowRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+              <span className="text-muted-foreground truncate">To: {email.toAddress}</span>
             </div>
           </div>
 
           {/* Preview */}
           {!expanded && (
             <div className="px-4 py-3 border-t">
-              <p className="text-sm text-gray-600 line-clamp-2 break-words overflow-hidden">
+              <p className="text-sm text-muted-foreground line-clamp-2 break-words overflow-hidden">
                 {email.bodyPreview || email.bodyText?.slice(0, 200)}
               </p>
             </div>
@@ -498,7 +498,7 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
         {expanded && (
           <div className="px-4 py-4 border-t">
             <div
-              className="prose prose-sm max-w-none text-gray-700 break-words overflow-hidden"
+              className="prose prose-sm max-w-none text-foreground break-words overflow-hidden"
               dangerouslySetInnerHTML={{
                 __html: DOMPurify.sanitize(
                   email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
@@ -513,21 +513,21 @@ function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }
         <div className="flex justify-center py-2 border-t">
           <button
             onClick={() => setExpanded(!expanded)}
-            className="text-gray-400 hover:text-gray-600"
+            className="text-muted-foreground hover:text-muted-foreground"
           >
             <ChevronDown className={cn('h-5 w-5 transition-transform', expanded && 'rotate-180')} />
           </button>
         </div>
 
         {/* Reply Actions */}
-        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-gray-50 rounded-b-lg">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400" onClick={onReply} title="Reply">
+        <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-muted/50 rounded-b-lg">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onReply} title="Reply">
             <Reply className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
             <ArrowRight className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-gray-400">
+          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </div>

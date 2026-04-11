@@ -43,21 +43,21 @@ export function ThreadList({
   viewTitle = 'Inbox',
 }: ThreadListProps) {
   return (
-    <div className="flex h-full w-80 flex-col border-r bg-white overflow-hidden">
+    <div className="flex h-full w-80 flex-col border-r bg-card overflow-hidden">
       {/* Search Bar */}
       <div className="border-b p-3">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={searchQuery}
             onChange={(e) => onSearchChange?.(e.target.value)}
             placeholder="Search lead"
-            className="h-9 pl-9 pr-9 text-sm bg-gray-50 border-gray-200"
+            className="h-9 pl-9 pr-9 text-sm bg-muted/50 border-border"
           />
           <Button
             variant="ghost"
             size="icon"
-            className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2 text-gray-400"
+            className="absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2 text-muted-foreground"
           >
             <ArrowUpDown className="h-4 w-4" />
           </Button>
@@ -66,12 +66,12 @@ export function ThreadList({
 
       {/* Header */}
       <div className="flex items-center justify-between border-b px-4 py-3">
-        <h3 className="font-semibold text-gray-900">{viewTitle}</h3>
+        <h3 className="font-semibold text-foreground">{viewTitle}</h3>
         <div className="flex items-center gap-1">
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-gray-500 hover:text-gray-700"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground"
             onClick={onRefresh}
           >
             <RefreshCw className="h-4 w-4" />
@@ -79,7 +79,7 @@ export function ThreadList({
           <Button
             variant="ghost"
             size="icon"
-            className="h-8 w-8 text-gray-500 hover:text-gray-700"
+            className="h-8 w-8 text-muted-foreground hover:text-foreground"
           >
             <Filter className="h-4 w-4" />
           </Button>
@@ -105,15 +105,15 @@ export function ThreadList({
         ) : error ? (
           <div className="flex flex-col items-center justify-center p-8 text-center">
             <p className="text-red-600 text-sm">Failed to load threads</p>
-            <p className="text-xs text-gray-500 mt-1">{error}</p>
+            <p className="text-xs text-muted-foreground mt-1">{error}</p>
           </div>
         ) : threads.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-8 text-center">
-            <p className="text-gray-900 font-medium">No conversations</p>
-            <p className="text-sm text-gray-500 mt-1">Your inbox is empty</p>
+            <p className="text-foreground font-medium">No conversations</p>
+            <p className="text-sm text-muted-foreground mt-1">Your inbox is empty</p>
           </div>
         ) : (
-          <div className="w-full min-w-0 divide-y divide-gray-100">
+          <div className="w-full min-w-0 divide-y divide-border">
             {threads.map((thread) => (
               <ThreadListItem
                 key={thread.id}
@@ -128,8 +128,8 @@ export function ThreadList({
 
       {/* Pagination */}
       {pagination && pagination.totalPages > 1 && (
-        <div className="flex items-center justify-between border-t px-4 py-2 bg-gray-50">
-          <p className="text-xs text-gray-500">
+        <div className="flex items-center justify-between border-t px-4 py-2 bg-muted/50">
+          <p className="text-xs text-muted-foreground">
             Page {pagination.page} of {pagination.totalPages}
           </p>
           <div className="flex gap-1">
@@ -186,8 +186,8 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
     <button
       onClick={onClick}
       className={cn(
-        'w-full min-w-0 p-4 text-left transition-colors hover:bg-gray-50',
-        isSelected && 'bg-violet-50 hover:bg-violet-50',
+        'w-full min-w-0 p-4 text-left transition-colors hover:bg-muted/50',
+        isSelected && 'bg-primary/5 hover:bg-primary/5',
       )}
     >
       {/* Name and Timestamp Row */}
@@ -196,28 +196,28 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
           <span
             className={cn(
               'text-sm truncate block',
-              hasUnread ? 'font-semibold text-gray-900' : 'font-medium text-gray-700',
+              hasUnread ? 'font-semibold text-foreground' : 'font-medium text-foreground',
             )}
           >
             {displayName}
           </span>
-          <span className="text-xs text-gray-500 truncate block">
+          <span className="text-xs text-muted-foreground truncate block">
             {rawEmail}
           </span>
         </div>
-        <span className="text-xs text-gray-400 whitespace-nowrap flex-shrink-0">
+        <span className="text-xs text-muted-foreground whitespace-nowrap flex-shrink-0">
           {formattedDate}
         </span>
       </div>
 
       {/* Status Text */}
-      <p className="mt-1.5 text-xs text-gray-500">
+      <p className="mt-1.5 text-xs text-muted-foreground">
         {getStatusText()}
       </p>
 
       {/* Campaign Tag */}
       <div className="mt-2 flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs text-gray-600">
+        <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
           <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
           </svg>

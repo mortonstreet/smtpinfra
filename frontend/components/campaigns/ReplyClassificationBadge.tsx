@@ -31,8 +31,8 @@ export function ReplyClassificationBadge({
     },
     neutral: {
       label: 'Neutral',
-      bgColor: 'bg-gray-100',
-      textColor: 'text-gray-700',
+      bgColor: 'bg-muted',
+      textColor: 'text-foreground',
       icon: '~',
     },
     ooo: {
@@ -77,7 +77,7 @@ export function ReplyClassificationStats({
   showCounts = true,
 }: ReplyClassificationStatsProps) {
   const total = positive + negative + neutral + ooo;
-  if (total === 0) return <span className="text-sm text-gray-500">No replies</span>;
+  if (total === 0) return <span className="text-sm text-muted-foreground">No replies</span>;
 
   return (
     <div className="flex items-center gap-2">
@@ -96,7 +96,7 @@ export function ReplyClassificationStats({
       {neutral > 0 && (
         <div className="flex items-center gap-1">
           <ReplyClassificationBadge classification="neutral" showLabel={false} size="sm" />
-          {showCounts && <span className="text-xs text-gray-700">{neutral}</span>}
+          {showCounts && <span className="text-xs text-foreground">{neutral}</span>}
         </div>
       )}
       {ooo > 0 && (

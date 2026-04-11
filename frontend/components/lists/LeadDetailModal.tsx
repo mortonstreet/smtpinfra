@@ -36,13 +36,13 @@ const STATUS_OPTIONS: LeadStatus[] = [
 ];
 
 const STATUS_COLORS: Record<LeadStatus, { bg: string; text: string }> = {
-  new: { bg: "bg-neutral-100", text: "text-neutral-700" },
+  new: { bg: "bg-muted", text: "text-foreground" },
   contacted: { bg: "bg-yellow-100", text: "text-yellow-700" },
   opened: { bg: "bg-green-100", text: "text-green-700" },
   clicked: { bg: "bg-purple-100", text: "text-purple-700" },
   replied: { bg: "bg-emerald-100", text: "text-emerald-700" },
   bounced: { bg: "bg-red-100", text: "text-red-700" },
-  unsubscribed: { bg: "bg-gray-100", text: "text-gray-700" },
+  unsubscribed: { bg: "bg-muted", text: "text-foreground" },
   blocked: { bg: "bg-red-100", text: "text-red-700" },
 };
 

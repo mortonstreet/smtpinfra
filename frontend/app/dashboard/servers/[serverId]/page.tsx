@@ -42,6 +42,11 @@ import {
   summarizeConnectionFailure,
   summarizeProvisioningFailure,
 } from '@/lib/server-diagnostics'
+import {
+  dnsRecordDotClass,
+  getDomainDnsStatusSummary,
+  parseDomainDnsStatus,
+} from '@/lib/domain-dns-status'
 import { DBServerConnectionLog } from '@shared/types/src'
 import { toast } from 'sonner'
 import AddDomainModal from '@/components/servers/AddDomainModal'
@@ -99,43 +104,43 @@ function StatusBadge({ status }: { status: string }) {
     { color: string; label: string; icon: React.ElementType }
   > = {
     connected: {
-      color: 'bg-green-100 text-green-800',
+      color: 'bg-green-500/10 text-green-700',
       label: 'Connected',
       icon: CheckCircle,
     },
     disconnected: {
-      color: 'bg-gray-100 text-gray-800',
+      color: 'bg-muted text-muted-foreground',
       label: 'Disconnected',
       icon: XCircle,
     },
-    error: { color: 'bg-red-100 text-red-800', label: 'Error', icon: XCircle },
+    error: { color: 'bg-destructive/10 text-destructive', label: 'Error', icon: XCircle },
     warning: {
-      color: 'bg-amber-100 text-amber-800',
+      color: 'bg-amber-500/10 text-amber-700',
       label: 'Warning',
       icon: Clock,
     },
     degraded: {
-      color: 'bg-amber-100 text-amber-800',
+      color: 'bg-amber-500/10 text-amber-700',
       label: 'Warning',
       icon: Clock,
     },
     checking: {
-      color: 'bg-yellow-100 text-yellow-800',
+      color: 'bg-amber-500/10 text-amber-700',
       label: 'Checking...',
       icon: Clock,
     },
     active: {
-      color: 'bg-green-100 text-green-800',
+      color: 'bg-green-500/10 text-green-700',
       label: 'Active',
       icon: CheckCircle,
     },
     paused: {
-      color: 'bg-yellow-100 text-yellow-800',
+      color: 'bg-amber-500/10 text-amber-700',
       label: 'Paused',
       icon: Clock,
     },
     disabled: {
-      color: 'bg-gray-100 text-gray-800',
+      color: 'bg-muted text-muted-foreground',
       label: 'Disabled',
       icon: XCircle,
     },
@@ -165,10 +170,25 @@ function DomainRow({
   onVerify: (id: string) => void
   onDelete: (id: string) => void
 }) {
-  const dnsStatus =
-    typeof domain.dnsStatus === 'string'
-      ? JSON.parse(domain.dnsStatus)
-      : domain.dnsStatus
+  const dnsStatus = parseDomainDnsStatus(domain.dnsStatus)
+  const dnsSummary = getDomainDnsStatusSummary(
+    domain.dnsStatus,
+    domain.verifiedAt,
+  )
+  const isDnsVerified = dnsSummary.state === 'verified'
+  const isDnsFailure =
+    dnsSummary.state === 'provision_failed' ||
+    dnsSummary.state === 'public_dns_failed'
+  const DnsSummaryIcon = isDnsVerified
+    ? CheckCircle
+    : isDnsFailure
+      ? XCircle
+      : Clock
+  const dnsSummaryColor = isDnsVerified
+    ? 'text-green-600'
+    : isDnsFailure
+      ? 'text-red-600'
+      : 'text-yellow-600'
 
   return (
     <tr className="border-b border-border hover:bg-muted/50">
@@ -180,31 +200,26 @@ function DomainRow({
       </td>
       <td className="py-3 px-4">
         <div className="flex items-center gap-2">
-          {domain.verifiedAt ? (
-            <span className="inline-flex items-center gap-1 text-green-600 text-sm">
-              <CheckCircle className="h-4 w-4" />
-              Verified
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-yellow-600 text-sm">
-              <Clock className="h-4 w-4" />
-              Pending
-            </span>
-          )}
+          <span
+            className={`inline-flex items-center gap-1 text-sm ${dnsSummaryColor}`}
+          >
+            <DnsSummaryIcon className="h-4 w-4" />
+            {dnsSummary.label}
+          </span>
         </div>
       </td>
       <td className="py-3 px-4">
         <div className="flex items-center gap-2">
           <span
-            className={`w-2 h-2 rounded-full ${dnsStatus.spf?.verified ? 'bg-green-500' : 'bg-gray-300'}`}
+            className={`w-2 h-2 rounded-full ${dnsRecordDotClass(dnsStatus.spf)}`}
           ></span>
           <span className="text-xs text-muted-foreground">SPF</span>
           <span
-            className={`w-2 h-2 rounded-full ${dnsStatus.dkim?.verified ? 'bg-green-500' : 'bg-gray-300'}`}
+            className={`w-2 h-2 rounded-full ${dnsRecordDotClass(dnsStatus.dkim)}`}
           ></span>
           <span className="text-xs text-muted-foreground">DKIM</span>
           <span
-            className={`w-2 h-2 rounded-full ${dnsStatus.dmarc?.verified ? 'bg-green-500' : 'bg-gray-300'}`}
+            className={`w-2 h-2 rounded-full ${dnsRecordDotClass(dnsStatus.dmarc)}`}
           ></span>
           <span className="text-xs text-muted-foreground">DMARC</span>
         </div>
@@ -431,12 +446,10 @@ export default function ServerDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen p-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 w-48 bg-muted rounded"></div>
-            <div className="h-64 bg-muted rounded-xl"></div>
-          </div>
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 w-48 bg-muted rounded"></div>
+          <div className="h-64 bg-muted rounded-xl"></div>
         </div>
       </div>
     )
@@ -444,19 +457,17 @@ export default function ServerDetailPage() {
 
   if (!server) {
     return (
-      <div className="min-h-screen p-6">
-        <div className="max-w-5xl mx-auto text-center py-16">
-          <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-          <h2 className="text-xl font-semibold text-foreground mb-2">
-            Server not found
-          </h2>
-          <Link
-            href="/dashboard/servers"
-            className="text-primary hover:underline"
-          >
-            Back to servers
-          </Link>
-        </div>
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 text-center py-16">
+        <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+        <h2 className="text-xl font-semibold text-foreground mb-2">
+          Server not found
+        </h2>
+        <Link
+          href="/dashboard/servers"
+          className="text-primary hover:underline"
+        >
+          Back to servers
+        </Link>
       </div>
     )
   }
@@ -493,9 +504,9 @@ export default function ServerDetailPage() {
     server.status === 'warning' || server.status === 'degraded'
 
   return (
-    <div className="min-h-screen p-6">
-      <div className="max-w-5xl mx-auto">
-        <div className="mb-6">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+      <div className="space-y-6">
+        <div>
           <Link
             href="/dashboard/servers"
             className="inline-flex items-center gap-2 text-muted-foreground hover:text-foreground transition-colors mb-4"
@@ -510,7 +521,7 @@ export default function ServerDetailPage() {
                 <Server className="h-8 w-8 text-primary" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-foreground">
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
                   {server.name}
                 </h1>
                 <p className="text-muted-foreground">{server.hostname}</p>
@@ -632,19 +643,19 @@ export default function ServerDetailPage() {
                 </h3>
                 <div className="grid grid-cols-3 gap-4">
                   <div className="text-center">
-                    <p className="text-2xl font-bold text-foreground">
+                    <p className="text-2xl font-semibold text-foreground">
                       {domainCount}
                     </p>
                     <p className="text-xs text-muted-foreground">Domains</p>
                   </div>
                   <div className="text-center">
-                    <p className="text-2xl font-bold text-foreground">
+                    <p className="text-2xl font-semibold text-foreground">
                       {inboxCount}
                     </p>
                     <p className="text-xs text-muted-foreground">Inboxes</p>
                   </div>
                   <div className="text-center">
-                    <p className="text-2xl font-bold text-foreground">
+                    <p className="text-2xl font-semibold text-foreground">
                       {ipCount}
                     </p>
                     <p className="text-xs text-muted-foreground">IPs</p>
@@ -1246,11 +1257,11 @@ export default function ServerDetailPage() {
                     <div className="grid grid-cols-1 gap-3">
                       <div>
                         <label className="block text-xs text-muted-foreground mb-1">
-                          PowerDNS API key (optional)
+                          Legacy PowerDNS API key override (optional)
                         </label>
                         <input
                           type="password"
-                          placeholder="Falls back to backend env or pdns.conf"
+                          placeholder="Only used when shared DNS targets are not configured"
                           value={sshForm.pdnsApiKey}
                           onChange={(e) =>
                             setSshForm((p) => ({
@@ -1309,9 +1320,9 @@ export default function ServerDetailPage() {
                             Advertised nameservers
                           </label>
                           <p className="text-xs text-muted-foreground">
-                            These hostnames are written into PowerDNS zones.
-                            Point them at {server.ipAddress} or the right
-                            cluster IPs.
+                            These hostnames are written into DNS zones. They
+                            should resolve to the shared authoritative DNS
+                            layer, not this mail VPS unless it also serves DNS.
                           </p>
                         </div>
                         <button
@@ -1484,12 +1495,12 @@ export default function ServerDetailPage() {
                       </div>
                       <div>
                         <span className="text-muted-foreground">
-                          PowerDNS key:
+                          Legacy DNS key:
                         </span>
                         <span className="ml-2 text-foreground">
                           {sshConfig?.pdnsApiKey
                             ? 'Custom override set'
-                            : 'Using defaults'}
+                            : 'Using shared DNS defaults'}
                         </span>
                       </div>
                       <div>

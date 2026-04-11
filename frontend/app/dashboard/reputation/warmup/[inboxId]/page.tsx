@@ -24,14 +24,14 @@ export default function WarmupDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 space-y-6">
         <div className="animate-pulse">
-          <div className="h-8 bg-gray-200 rounded w-48 mb-2" />
-          <div className="h-4 bg-gray-200 rounded w-64" />
+          <div className="h-8 bg-muted rounded w-48 mb-2" />
+          <div className="h-4 bg-muted rounded w-64" />
         </div>
         <div className="grid grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-24 bg-gray-100 rounded-lg" />
+            <div key={i} className="h-24 bg-muted rounded-lg" />
           ))}
         </div>
       </div>
@@ -53,7 +53,7 @@ export default function WarmupDetailPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 space-y-6">
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>

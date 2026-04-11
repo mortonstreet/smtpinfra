@@ -40,7 +40,7 @@ export function AuthStatusBadge({
     <span
       className={cn(
         "inline-flex items-center gap-1",
-        valid ? "text-green-600" : "text-red-600",
+        valid ? "text-green-600" : "text-destructive",
         sizeClasses[size]
       )}
     >

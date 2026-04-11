@@ -17,23 +17,23 @@ export function MailboxIssueBadge({ type, severity, message }: MailboxIssueBadge
   }> = {
     info: {
       icon: <Info className="h-4 w-4" />,
-      bgColor: 'bg-blue-50',
+      bgColor: 'bg-blue-500/10',
       textColor: 'text-blue-600',
     },
     warning: {
       icon: <AlertTriangle className="h-4 w-4" />,
-      bgColor: 'bg-amber-50',
+      bgColor: 'bg-amber-500/10',
       textColor: 'text-amber-600',
     },
     error: {
       icon: <AlertCircle className="h-4 w-4" />,
-      bgColor: 'bg-red-50',
-      textColor: 'text-red-600',
+      bgColor: 'bg-destructive/10',
+      textColor: 'text-destructive',
     },
     critical: {
       icon: <XCircle className="h-4 w-4" />,
-      bgColor: 'bg-red-100',
-      textColor: 'text-red-700',
+      bgColor: 'bg-destructive/10',
+      textColor: 'text-destructive',
     },
   };
 
@@ -46,9 +46,9 @@ export function MailboxIssueBadge({ type, severity, message }: MailboxIssueBadge
         <span className="hidden sm:inline">{type.replace(/_/g, ' ')}</span>
       </span>
       {/* Tooltip */}
-      <div className="absolute bottom-full left-1/2 z-50 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white shadow-lg group-hover:block">
+      <div className="absolute bottom-full left-1/2 z-50 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-primary px-2 py-1 text-xs text-primary-foreground shadow-lg group-hover:block">
         {message}
-        <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-gray-900" />
+        <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-primary" />
       </div>
     </div>
   );
@@ -63,7 +63,7 @@ interface MailboxIssueIndicatorProps {
 export function MailboxIssueIndicator({ hasIssue, severity = 'warning', tooltip }: MailboxIssueIndicatorProps) {
   if (!hasIssue) {
     return (
-      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-green-100 text-green-600">
+      <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-green-500/10 text-green-600">
         <span className="h-2 w-2 rounded-full bg-current" />
       </span>
     );
@@ -73,16 +73,16 @@ export function MailboxIssueIndicator({ hasIssue, severity = 'warning', tooltip 
     info: 'text-blue-500',
     warning: 'text-amber-500',
     error: 'text-red-500',
-    critical: 'text-red-700',
+    critical: 'text-destructive',
   };
 
   return (
     <div className="group relative">
       <AlertTriangle className={`h-5 w-5 ${severityColors[severity]}`} />
       {tooltip && (
-        <div className="absolute bottom-full left-1/2 z-50 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-gray-900 px-2 py-1 text-xs text-white shadow-lg group-hover:block">
+        <div className="absolute bottom-full left-1/2 z-50 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded bg-primary px-2 py-1 text-xs text-primary-foreground shadow-lg group-hover:block">
           {tooltip}
-          <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-gray-900" />
+          <div className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-primary" />
         </div>
       )}
     </div>

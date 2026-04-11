@@ -22,14 +22,14 @@ function MetricCard({ label, value, subValue, color = 'gray' }: MetricCardProps)
     amber: 'border-amber-200 bg-amber-50',
     red: 'border-red-200 bg-red-50',
     blue: 'border-blue-200 bg-blue-50',
-    gray: 'border-gray-200 bg-gray-50',
+    gray: 'border-border bg-muted/50',
   };
 
   return (
     <div className={`rounded-lg border p-4 ${colorClasses[color]}`}>
-      <p className="text-sm font-medium text-gray-600">{label}</p>
-      <p className="mt-1 text-2xl font-semibold text-gray-900">{value}</p>
-      {subValue && <p className="mt-1 text-sm text-gray-500">{subValue}</p>}
+      <p className="text-sm font-medium text-muted-foreground">{label}</p>
+      <p className="mt-1 text-2xl font-semibold text-foreground">{value}</p>
+      {subValue && <p className="mt-1 text-sm text-muted-foreground">{subValue}</p>}
     </div>
   );
 }
@@ -42,7 +42,7 @@ export function CampaignPerformanceTab({ campaignId }: CampaignPerformanceTabPro
       <div className="space-y-6">
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-24 animate-pulse rounded-lg bg-gray-100" />
+            <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
           ))}
         </div>
       </div>
@@ -79,33 +79,33 @@ export function CampaignPerformanceTab({ campaignId }: CampaignPerformanceTabPro
       {/* Progress Overview */}
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Circular Progress */}
-        <div className="rounded-lg border bg-white p-6">
-          <h3 className="mb-4 text-sm font-medium text-gray-700">Campaign Progress</h3>
+        <div className="rounded-lg border bg-card p-6">
+          <h3 className="mb-4 text-sm font-medium text-foreground">Campaign Progress</h3>
           <div className="flex items-center gap-6">
             <CampaignProgressCircle progress={progress} size={80} strokeWidth={8} />
             <div>
-              <p className="text-2xl font-semibold text-gray-900">
+              <p className="text-2xl font-semibold text-foreground">
                 {stats.sent.toLocaleString()} / {stats.totalLeads.toLocaleString()}
               </p>
-              <p className="text-sm text-gray-500">emails sent</p>
+              <p className="text-sm text-muted-foreground">emails sent</p>
             </div>
           </div>
         </div>
 
         {/* Reach Metrics */}
-        <div className="rounded-lg border bg-white p-6">
-          <h3 className="mb-4 text-sm font-medium text-gray-700">Reach Metrics</h3>
+        <div className="rounded-lg border bg-card p-6">
+          <h3 className="mb-4 text-sm font-medium text-foreground">Reach Metrics</h3>
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Unique Contacted</span>
+              <span className="text-sm text-muted-foreground">Unique Contacted</span>
               <span className="font-medium">{stats.uniqueContacted.toLocaleString()}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Unique Replied</span>
+              <span className="text-sm text-muted-foreground">Unique Replied</span>
               <span className="font-medium">{stats.uniqueReplied.toLocaleString()}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Reply Rate (excl. OOO)</span>
+              <span className="text-sm text-muted-foreground">Reply Rate (excl. OOO)</span>
               <span className="font-medium">{replyRateWithoutOOO.toFixed(1)}%</span>
             </div>
           </div>
@@ -113,8 +113,8 @@ export function CampaignPerformanceTab({ campaignId }: CampaignPerformanceTabPro
       </div>
 
       {/* Reply Classification Breakdown */}
-      <div className="rounded-lg border bg-white p-6">
-        <h3 className="mb-4 text-sm font-medium text-gray-700">Reply Sentiment</h3>
+      <div className="rounded-lg border bg-card p-6">
+        <h3 className="mb-4 text-sm font-medium text-foreground">Reply Sentiment</h3>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <div className="flex items-center justify-between rounded-lg bg-green-50 p-4">
             <div>
@@ -141,10 +141,10 @@ export function CampaignPerformanceTab({ campaignId }: CampaignPerformanceTabPro
             </div>
             <ReplyClassificationBadge classification="ooo" showLabel={false} />
           </div>
-          <div className="flex items-center justify-between rounded-lg bg-gray-50 p-4">
+          <div className="flex items-center justify-between rounded-lg bg-muted/50 p-4">
             <div>
-              <p className="text-sm text-gray-700">Total Replies</p>
-              <p className="text-2xl font-semibold text-gray-800">{stats.replied}</p>
+              <p className="text-sm text-foreground">Total Replies</p>
+              <p className="text-2xl font-semibold text-foreground">{stats.replied}</p>
             </div>
           </div>
         </div>
@@ -152,7 +152,7 @@ export function CampaignPerformanceTab({ campaignId }: CampaignPerformanceTabPro
 
       {/* Engagement Metrics */}
       <div>
-        <h3 className="mb-4 text-sm font-medium text-gray-700">Engagement Metrics</h3>
+        <h3 className="mb-4 text-sm font-medium text-foreground">Engagement Metrics</h3>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <MetricCard
             label="Opens"

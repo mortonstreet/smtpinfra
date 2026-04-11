@@ -81,23 +81,23 @@ export function SpintaxEditor({
   return (
     <div className="space-y-2">
       {label && (
-        <label className="block text-sm font-medium text-gray-700">{label}</label>
+        <label className="block text-sm font-medium text-foreground">{label}</label>
       )}
 
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 rounded-t-md border border-b-0 bg-gray-50 px-3 py-2">
-        <span className="text-xs font-medium text-gray-500">Merge Fields:</span>
+      <div className="flex flex-wrap items-center gap-2 rounded-t-md border border-b-0 bg-muted/50 px-3 py-2">
+        <span className="text-xs font-medium text-muted-foreground">Merge Fields:</span>
         {mergeFields.map((field) => (
           <button
             key={field}
             type="button"
             onClick={() => insertMergeField(field)}
-            className="rounded bg-white px-2 py-0.5 text-xs text-gray-700 shadow-sm ring-1 ring-gray-200 hover:bg-gray-100"
+            className="rounded bg-card px-2 py-0.5 text-xs text-foreground shadow-sm ring-1 ring-border hover:bg-muted"
           >
             {`{{${field}}}`}
           </button>
         ))}
-        <div className="mx-2 h-4 w-px bg-gray-300" />
+        <div className="mx-2 h-4 w-px bg-border" />
         <button
           type="button"
           onClick={insertSpintax}
@@ -114,7 +114,7 @@ export function SpintaxEditor({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         rows={rows}
-        className="w-full rounded-b-md border border-gray-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+        className="w-full rounded-b-md border border-border px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
       />
 
       {/* Validation Error */}
@@ -147,17 +147,17 @@ export function SpintaxEditor({
       {/* Preview Modal */}
       {showPreview && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-2xl rounded-lg bg-white p-6 shadow-xl">
+          <div className="w-full max-w-2xl rounded-lg bg-card p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold">Preview</h3>
               <button
                 onClick={() => setShowPreview(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="text-muted-foreground hover:text-muted-foreground"
               >
                 ✕
               </button>
             </div>
-            <div className="rounded-md border bg-gray-50 p-4">
+            <div className="rounded-md border bg-muted/50 p-4">
               <pre className="whitespace-pre-wrap text-sm">{preview}</pre>
             </div>
             <div className="mt-4 flex justify-end">

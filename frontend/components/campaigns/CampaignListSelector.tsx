@@ -58,11 +58,11 @@ export function CampaignListSelector({
     <div className="space-y-4">
       {/* Current List */}
       {currentListId ? (
-        <div className="rounded-lg border bg-white p-4">
+        <div className="rounded-lg border bg-card p-4">
           <div className="flex items-center justify-between">
             <div>
-              <h3 className="font-medium text-gray-900">{currentListName}</h3>
-              <p className="text-sm text-gray-500">
+              <h3 className="font-medium text-foreground">{currentListName}</h3>
+              <p className="text-sm text-muted-foreground">
                 {currentLeadCount?.toLocaleString()} leads
               </p>
             </div>
@@ -78,7 +78,7 @@ export function CampaignListSelector({
         </div>
       ) : (
         <div className="rounded-lg border border-dashed p-4 text-center">
-          <p className="mb-3 text-sm text-gray-500">No lead list assigned</p>
+          <p className="mb-3 text-sm text-muted-foreground">No lead list assigned</p>
           <Button variant="outline" onClick={() => setShowSelector(true)} disabled={disabled}>
             Select Lead List
           </Button>
@@ -88,19 +88,19 @@ export function CampaignListSelector({
       {/* List Selector Modal */}
       {showSelector && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="w-full max-w-lg rounded-lg bg-white p-6 shadow-xl">
+          <div className="w-full max-w-lg rounded-lg bg-card p-6 shadow-xl">
             <div className="mb-4 flex items-center justify-between">
               <h3 className="text-lg font-semibold">Select Lead List</h3>
               <button
                 onClick={() => setShowSelector(false)}
-                className="text-gray-400 hover:text-gray-600"
+                className="text-muted-foreground hover:text-gray-600"
               >
                 ✕
               </button>
             </div>
 
             {isLoading ? (
-              <div className="py-8 text-center text-gray-500">Loading lists...</div>
+              <div className="py-8 text-center text-muted-foreground">Loading lists...</div>
             ) : lists && lists.length > 0 ? (
               <div className="max-h-96 space-y-2 overflow-y-auto">
                 {lists.map((list) => (
@@ -116,8 +116,8 @@ export function CampaignListSelector({
                   >
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="font-medium text-gray-900">{list.name}</p>
-                        <p className="text-sm text-gray-500">
+                        <p className="font-medium text-foreground">{list.name}</p>
+                        <p className="text-sm text-muted-foreground">
                           {list.leadCount.toLocaleString()} leads
                         </p>
                       </div>
@@ -129,7 +129,7 @@ export function CampaignListSelector({
                 ))}
               </div>
             ) : (
-              <div className="py-8 text-center text-gray-500">
+              <div className="py-8 text-center text-muted-foreground">
                 No lead lists found. Create a list first.
               </div>
             )}

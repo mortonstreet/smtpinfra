@@ -129,17 +129,48 @@ export interface BulkDomainImportSummary {
   }>
 }
 
+export interface BulkInboxImportDnsRecords {
+  a: { host: string; value: string } | null
+  nameservers: { host: string }[]
+  spf: string
+  dkim: { selector: string; publicKey: string; host: string } | null
+  dmarc: string
+  mx: { priority: number; host: string }[]
+}
+
+export interface BulkInboxImportDomainResult {
+  domain: string
+  status: 'created' | 'skipped' | 'failed'
+  detail: string
+  dnsRecords?: BulkInboxImportDnsRecords
+  dnsSteps?: Array<{
+    step: string
+    success: boolean
+    error?: string
+    detail?: string
+    target?: string
+  }>
+  inboxes?: {
+    created: number
+    skipped: number
+    failed: number
+    emails: string[]
+  }
+}
+
 export interface BulkInboxImportSummary {
   success: boolean
-  created: number
-  skipped: number
-  failed: number
-  results: Array<{
-    rowNumber: number
-    email?: string
-    status: 'created' | 'skipped' | 'failed'
-    detail: string
-  }>
+  domains: {
+    created: number
+    skipped: number
+    failed: number
+  }
+  inboxes: {
+    created: number
+    skipped: number
+    failed: number
+  }
+  results: BulkInboxImportDomainResult[]
 }
 
 export interface BulkDomainOperationSummary {
@@ -315,23 +346,12 @@ interface BulkImportDomainsData {
 }
 
 interface BulkImportInboxesData {
-  csvContent?: string
-  serverId?: string
-  domainId?: string
+  domains: string
+  serverId: string
   clientId?: string
-  localPartSchema?:
-    | 'first'
-    | 'firstlast'
-    | 'first.last'
-    | 'first_last'
-    | 'f.last'
-    | 'firstl'
-  useStandardNaming?: boolean
-  expandAcrossClientDomains?: boolean
-  inboxFirstName?: string
-  inboxLastName?: string
+  firstName?: string
+  lastName?: string
   skipExisting?: boolean
-  waitForProvisioning?: boolean
 }
 
 const invalidateQueriesByPrefix = (
@@ -747,6 +767,18 @@ export function useVerifyDomainDns() {
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.domain(orgId, domainId),
       })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.reputationDomains(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.reputationDomain(orgId, domainId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.reputationDomainHistory(orgId, domainId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.reputationOverview(orgId),
+      })
     },
   })
 }
@@ -859,6 +891,7 @@ export function useBulkImportInboxes() {
       invalidateDomainLists(queryClient, orgId)
       invalidateInfrastructureCounts(queryClient, orgId, variables.serverId)
       invalidateMailboxLists(queryClient, orgId)
+      invalidateServerDetailQueries(queryClient, orgId, variables.serverId)
     },
   })
 }

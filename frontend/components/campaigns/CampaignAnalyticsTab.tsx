@@ -76,11 +76,11 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
   if (isLoading) {
     return (
       <div className="space-y-6">
-        <div className="h-12 w-full animate-pulse rounded-lg bg-gray-100" />
-        <div className="h-64 w-full animate-pulse rounded-lg bg-gray-100" />
+        <div className="h-12 w-full animate-pulse rounded-lg bg-muted" />
+        <div className="h-64 w-full animate-pulse rounded-lg bg-muted" />
         <div className="grid gap-4 md:grid-cols-3">
           {[...Array(3)].map((_, i) => (
-            <div key={i} className="h-24 animate-pulse rounded-lg bg-gray-100" />
+            <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
           ))}
         </div>
       </div>
@@ -92,11 +92,11 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-4">
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">Date Range</label>
+          <label className="mb-1 block text-sm font-medium text-foreground">Date Range</label>
           <select
             value={dateRange}
             onChange={(e) => setDateRange(e.target.value)}
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+            className="rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
           >
             {DATE_RANGE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -106,11 +106,11 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
           </select>
         </div>
         <div>
-          <label className="mb-1 block text-sm font-medium text-gray-700">Timezone</label>
+          <label className="mb-1 block text-sm font-medium text-foreground">Timezone</label>
           <select
             value={timezone}
             onChange={(e) => setTimezone(e.target.value)}
-            className="rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+            className="rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
           >
             {TIMEZONE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
@@ -123,38 +123,38 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
 
       {/* Reach Summary Cards */}
       <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-lg border bg-white p-6">
-          <p className="text-sm font-medium text-gray-600">Total Reach</p>
-          <p className="mt-2 text-3xl font-bold text-gray-900">
+        <div className="rounded-lg border bg-card p-6">
+          <p className="text-sm font-medium text-muted-foreground">Total Reach</p>
+          <p className="mt-2 text-3xl font-bold text-foreground">
             {reachMetrics?.totalReach.toLocaleString() ?? 0}
           </p>
-          <p className="mt-1 text-sm text-gray-500">unique leads contacted</p>
+          <p className="mt-1 text-sm text-muted-foreground">unique leads contacted</p>
         </div>
-        <div className="rounded-lg border bg-white p-6">
-          <p className="text-sm font-medium text-gray-600">Reply Reach</p>
+        <div className="rounded-lg border bg-card p-6">
+          <p className="text-sm font-medium text-muted-foreground">Reply Reach</p>
           <p className="mt-2 text-3xl font-bold text-green-600">
             {reachMetrics?.replyReach.toLocaleString() ?? 0}
           </p>
-          <p className="mt-1 text-sm text-gray-500">unique leads replied</p>
+          <p className="mt-1 text-sm text-muted-foreground">unique leads replied</p>
         </div>
-        <div className="rounded-lg border bg-white p-6">
-          <p className="text-sm font-medium text-gray-600">Reply Rate</p>
+        <div className="rounded-lg border bg-card p-6">
+          <p className="text-sm font-medium text-muted-foreground">Reply Rate</p>
           <p className="mt-2 text-3xl font-bold text-neutral-900">
             {reachMetrics && reachMetrics.totalReach > 0
               ? `${((reachMetrics.replyReach / reachMetrics.totalReach) * 100).toFixed(1)}%`
               : '0%'}
           </p>
-          <p className="mt-1 text-sm text-gray-500">of contacted leads</p>
+          <p className="mt-1 text-sm text-muted-foreground">of contacted leads</p>
         </div>
       </div>
 
       {/* Reach Chart */}
-      <div className="rounded-lg border bg-white p-6">
-        <h3 className="mb-4 text-sm font-medium text-gray-700">Reach Over Time</h3>
+      <div className="rounded-lg border bg-card p-6">
+        <h3 className="mb-4 text-sm font-medium text-foreground">Reach Over Time</h3>
         {reachMetrics?.dailyReach && reachMetrics.dailyReach.length > 0 ? (
           <CampaignReachChart data={reachMetrics.dailyReach} />
         ) : (
-          <div className="flex h-64 items-center justify-center text-gray-500">
+          <div className="flex h-64 items-center justify-center text-muted-foreground">
             No data available for the selected period
           </div>
         )}
@@ -162,45 +162,45 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
 
       {/* Timeline Stats */}
       {timelineStats && timelineStats.length > 0 && (
-        <div className="rounded-lg border bg-white p-6">
-          <h3 className="mb-4 text-sm font-medium text-gray-700">Activity Timeline</h3>
+        <div className="rounded-lg border bg-card p-6">
+          <h3 className="mb-4 text-sm font-medium text-foreground">Activity Timeline</h3>
           <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-gray-200">
+            <table className="min-w-full divide-y divide-border">
               <thead>
                 <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Date
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Sent
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Delivered
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Opened
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Clicked
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Replied
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase tracking-wider text-muted-foreground">
                     Bounced
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-border">
                 {timelineStats.map((row, index) => (
-                  <tr key={index} className="hover:bg-gray-50">
-                    <td className="whitespace-nowrap px-4 py-2 text-sm text-gray-900">
+                  <tr key={index} className="hover:bg-muted/50">
+                    <td className="whitespace-nowrap px-4 py-2 text-sm text-foreground">
                       {new Date(row.timestamp).toLocaleDateString()}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2 text-right text-sm text-gray-600">
+                    <td className="whitespace-nowrap px-4 py-2 text-right text-sm text-muted-foreground">
                       {row.sent.toLocaleString()}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-2 text-right text-sm text-gray-600">
+                    <td className="whitespace-nowrap px-4 py-2 text-right text-sm text-muted-foreground">
                       {row.delivered.toLocaleString()}
                     </td>
                     <td className="whitespace-nowrap px-4 py-2 text-right text-sm text-green-600">

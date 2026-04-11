@@ -90,13 +90,13 @@ export function WarmupConfigModal({
               <Flame className="h-5 w-5 text-orange-600" />
             </div>
             <div>
-              <h2 className="text-lg font-semibold text-gray-900">Warmup Configuration</h2>
-              <p className="text-sm text-gray-500">{mailboxEmail}</p>
+              <h2 className="text-lg font-semibold text-foreground">Warmup Configuration</h2>
+              <p className="text-sm text-muted-foreground">{mailboxEmail}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
+            className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
           >
             <X className="h-5 w-5" />
           </button>
@@ -106,19 +106,19 @@ export function WarmupConfigModal({
           {/* Enable/Disable Toggle */}
           <div className="flex items-center justify-between rounded-lg border p-4">
             <div>
-              <p className="font-medium text-gray-900">Enable Warmup</p>
-              <p className="text-sm text-gray-500">
+              <p className="font-medium text-foreground">Enable Warmup</p>
+              <p className="text-sm text-muted-foreground">
                 Automatically warm up this mailbox to improve deliverability
               </p>
             </div>
             <button
               onClick={() => setEnabled(!enabled)}
               className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                enabled ? 'bg-green-500' : 'bg-gray-300'
+                enabled ? 'bg-green-500' : 'bg-border'
               }`}
             >
               <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition-transform ${
+                className={`inline-block h-5 w-5 transform rounded-full bg-card shadow-sm transition-transform ${
                   enabled ? 'translate-x-5' : 'translate-x-0.5'
                 }`}
               />
@@ -127,7 +127,7 @@ export function WarmupConfigModal({
 
           {/* Provider Selection */}
           <div>
-            <p className="text-sm font-medium text-gray-700 mb-3">Warmup Provider</p>
+            <p className="text-sm font-medium text-foreground mb-3">Warmup Provider</p>
             <div className="grid grid-cols-2 gap-3">
               {PROVIDER_OPTIONS.map((opt) => (
                 <button
@@ -135,17 +135,17 @@ export function WarmupConfigModal({
                   onClick={() => setProvider(opt.value)}
                   className={`flex flex-col items-start gap-1.5 rounded-lg border-2 p-4 text-left transition-colors ${
                     provider === opt.value
-                      ? 'border-neutral-900 bg-neutral-50'
-                      : 'border-gray-200 hover:border-gray-300'
+                      ? 'border-primary bg-muted/50'
+                      : 'border-border hover:border-border'
                   }`}
                 >
                   <div className="flex items-center gap-2">
-                    <span className={provider === opt.value ? 'text-neutral-900' : 'text-gray-500'}>
+                    <span className={provider === opt.value ? 'text-primary' : 'text-muted-foreground'}>
                       {opt.icon}
                     </span>
-                    <span className="text-sm font-medium text-gray-900">{opt.label}</span>
+                    <span className="text-sm font-medium text-foreground">{opt.label}</span>
                   </div>
-                  <p className="text-xs text-gray-500">{opt.description}</p>
+                  <p className="text-xs text-muted-foreground">{opt.description}</p>
                 </button>
               ))}
             </div>
@@ -156,7 +156,7 @@ export function WarmupConfigModal({
             <>
               {/* Daily Target */}
               <div>
-                <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-foreground mb-2">
                   <TrendingUp className="h-4 w-4" />
                   Daily Target (emails/day)
                 </label>
@@ -166,16 +166,16 @@ export function WarmupConfigModal({
                   max={500}
                   value={dailyTarget}
                   onChange={(e) => setDailyTarget(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-neutral-500"
+                  className="w-full rounded-lg border border-border px-3 py-2 focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 />
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Maximum emails to send per day when fully warmed up
                 </p>
               </div>
 
               {/* Warmup Emails Per Day */}
               <div>
-                <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-foreground mb-2">
                   <Flame className="h-4 w-4" />
                   Warmup Emails Per Day
                 </label>
@@ -185,16 +185,16 @@ export function WarmupConfigModal({
                   max={100}
                   value={totalWarmupPerDay}
                   onChange={(e) => setTotalWarmupPerDay(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-neutral-500"
+                  className="w-full rounded-lg border border-border px-3 py-2 focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 />
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Number of warmup emails to exchange with seed accounts daily
                 </p>
               </div>
 
               {/* Daily Ramp Up */}
               <div>
-                <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-foreground mb-2">
                   <Clock className="h-4 w-4" />
                   Daily Increase
                 </label>
@@ -204,16 +204,16 @@ export function WarmupConfigModal({
                   max={20}
                   value={dailyRampUp}
                   onChange={(e) => setDailyRampUp(Math.max(1, parseInt(e.target.value) || 1))}
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-neutral-500"
+                  className="w-full rounded-lg border border-border px-3 py-2 focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 />
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   How many additional emails to send each day
                 </p>
               </div>
 
               {/* Reply Rate */}
               <div>
-                <label className="flex items-center gap-2 text-sm font-medium text-gray-700 mb-2">
+                <label className="flex items-center gap-2 text-sm font-medium text-foreground mb-2">
                   <Percent className="h-4 w-4" />
                   Reply Rate (%)
                 </label>
@@ -225,15 +225,15 @@ export function WarmupConfigModal({
                   onChange={(e) =>
                     setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))
                   }
-                  className="w-full rounded-lg border border-gray-300 px-3 py-2 focus:border-neutral-500 focus:outline-none focus:ring-1 focus:ring-neutral-500"
+                  className="w-full rounded-lg border border-border px-3 py-2 focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
                 />
-                <p className="mt-1 text-xs text-gray-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Percentage of warmup emails that will receive replies
                 </p>
               </div>
 
               {/* Estimated Duration */}
-              <div className="rounded-lg bg-blue-50 p-4">
+              <div className="rounded-lg bg-blue-500/10 p-4">
                 <p className="text-sm font-medium text-blue-900">
                   Estimated warmup duration: ~{warmupDays} days
                 </p>
@@ -273,7 +273,7 @@ export function WarmupConfigModal({
               {/* Smartlead warmup params — sent to Smartlead when registering the account */}
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-foreground mb-1.5">
                     <Flame className="h-3.5 w-3.5" />
                     Emails/day
                   </label>
@@ -283,11 +283,11 @@ export function WarmupConfigModal({
                     max={200}
                     value={totalWarmupPerDay}
                     onChange={(e) => setTotalWarmupPerDay(Math.max(1, parseInt(e.target.value) || 1))}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                    className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                   />
                 </div>
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-foreground mb-1.5">
                     <TrendingUp className="h-3.5 w-3.5" />
                     Daily ramp-up
                   </label>
@@ -297,11 +297,11 @@ export function WarmupConfigModal({
                     max={20}
                     value={dailyRampUp}
                     onChange={(e) => setDailyRampUp(Math.max(1, parseInt(e.target.value) || 1))}
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                    className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                   />
                 </div>
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-medium text-gray-700 mb-1.5">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-foreground mb-1.5">
                     <Percent className="h-3.5 w-3.5" />
                     Reply rate %
                   </label>
@@ -313,7 +313,7 @@ export function WarmupConfigModal({
                     onChange={(e) =>
                       setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))
                     }
-                    className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                    className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                   />
                 </div>
               </div>

@@ -153,7 +153,7 @@ function BlacklistEvidenceBadge({ status }: { status?: BlacklistStatus }) {
   if (!status) {
     return (
       <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-        <span className="h-2 w-2 rounded-full bg-gray-400" />
+        <span className="h-2 w-2 rounded-full bg-muted-foreground/50" />
         <span>Not checked</span>
       </span>
     )
@@ -161,8 +161,8 @@ function BlacklistEvidenceBadge({ status }: { status?: BlacklistStatus }) {
 
   if (hasLookupError(status)) {
     return (
-      <span className="inline-flex items-center gap-1.5 text-sm text-yellow-700">
-        <span className="h-2 w-2 rounded-full bg-yellow-500" />
+      <span className="inline-flex items-center gap-1.5 text-sm text-amber-700">
+        <span className="h-2 w-2 rounded-full bg-amber-500" />
         <span>Lookup error</span>
       </span>
     )
@@ -205,14 +205,14 @@ export default function IpDetailPage() {
 
   if (isLoading) {
     return (
-      <div className="space-y-6">
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 space-y-6">
         <div className="animate-pulse">
-          <div className="h-8 bg-gray-200 rounded w-48 mb-2" />
-          <div className="h-4 bg-gray-200 rounded w-64" />
+          <div className="h-8 bg-muted rounded w-48 mb-2" />
+          <div className="h-4 bg-muted rounded w-64" />
         </div>
         <div className="grid grid-cols-4 gap-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-24 bg-gray-100 rounded-lg" />
+            <div key={i} className="h-24 bg-muted rounded-lg" />
           ))}
         </div>
       </div>
@@ -265,7 +265,7 @@ export default function IpDetailPage() {
   )
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 space-y-6">
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
@@ -290,7 +290,7 @@ export default function IpDetailPage() {
                 />
               </svg>
             </Button>
-            <h1 className="text-2xl font-semibold font-mono">{ip.address}</h1>
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground font-mono">{ip.address}</h1>
           </div>
           <p className="text-muted-foreground">{ip.serverName}</p>
         </div>
@@ -468,10 +468,10 @@ export default function IpDetailPage() {
                         className={cn(
                           'rounded-full px-2 py-0.5 text-xs',
                           provider.importance === 'critical'
-                            ? 'bg-red-100 text-red-700'
+                            ? 'bg-destructive/10 text-destructive'
                             : provider.importance === 'high'
-                              ? 'bg-orange-100 text-orange-700'
-                              : 'bg-gray-100 text-gray-700',
+                              ? 'bg-orange-500/10 text-orange-700'
+                              : 'bg-muted text-muted-foreground',
                         )}
                       >
                         {provider.importance}

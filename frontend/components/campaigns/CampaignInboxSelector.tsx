@@ -43,7 +43,7 @@ export function CampaignInboxSelector({
   };
 
   if (isLoading) {
-    return <div className="animate-pulse text-gray-500">Loading inboxes...</div>;
+    return <div className="animate-pulse text-muted-foreground">Loading inboxes...</div>;
   }
 
   return (
@@ -51,30 +51,30 @@ export function CampaignInboxSelector({
       {/* Assigned Inboxes */}
       <div>
         <div className="mb-2 flex items-center justify-between">
-          <h3 className="text-sm font-medium text-gray-900">Assigned Inboxes</h3>
-          <span className="text-sm text-gray-500">{assignedInboxes.length} assigned</span>
+          <h3 className="text-sm font-medium text-foreground">Assigned Inboxes</h3>
+          <span className="text-sm text-muted-foreground">{assignedInboxes.length} assigned</span>
         </div>
         {assignedInboxes.length > 0 ? (
-          <div className="rounded-lg border bg-white">
-            <table className="min-w-full divide-y divide-gray-200">
-              <thead className="bg-gray-50">
+          <div className="rounded-lg border bg-card">
+            <table className="min-w-full divide-y divide-border">
+              <thead className="bg-muted/50">
                 <tr>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
+                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
                     Email
                   </th>
-                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-gray-500">
+                  <th className="px-4 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
                     Status
                   </th>
-                  <th className="px-4 py-2 text-right text-xs font-medium uppercase text-gray-500">
+                  <th className="px-4 py-2 text-right text-xs font-medium uppercase text-muted-foreground">
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200">
+              <tbody className="divide-y divide-border">
                 {assignedInboxes.map((inbox) => (
                   <tr key={inbox.id}>
-                    <td className="px-4 py-2 text-sm text-gray-900">{inbox.email}</td>
-                    <td className="px-4 py-2 text-sm text-gray-600">{inbox.status}</td>
+                    <td className="px-4 py-2 text-sm text-foreground">{inbox.email}</td>
+                    <td className="px-4 py-2 text-sm text-muted-foreground">{inbox.status}</td>
                     <td className="px-4 py-2 text-right">
                       <Button
                         variant="ghost"
@@ -92,7 +92,7 @@ export function CampaignInboxSelector({
             </table>
           </div>
         ) : (
-          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-gray-500">
+          <p className="rounded-lg border border-dashed p-4 text-center text-sm text-muted-foreground">
             No inboxes assigned yet
           </p>
         )}
@@ -107,23 +107,23 @@ export function CampaignInboxSelector({
 
       {/* Inbox Selector */}
       {showSelector && (
-        <div className="rounded-lg border bg-gray-50 p-4">
-          <h4 className="mb-3 text-sm font-medium text-gray-900">Select Inboxes to Add</h4>
+        <div className="rounded-lg border bg-muted/50 p-4">
+          <h4 className="mb-3 text-sm font-medium text-foreground">Select Inboxes to Add</h4>
           <div className="mb-4 max-h-64 space-y-2 overflow-y-auto">
             {availableInboxes.map((inbox) => (
               <label
                 key={inbox.id}
-                className="flex cursor-pointer items-center gap-3 rounded-md border bg-white p-3 hover:bg-gray-50"
+                className="flex cursor-pointer items-center gap-3 rounded-md border bg-card p-3 hover:bg-muted/50"
               >
                 <input
                   type="checkbox"
                   checked={selectedIds.includes(inbox.id)}
                   onChange={() => toggleSelection(inbox.id)}
-                  className="h-4 w-4 rounded border-gray-300 text-neutral-900 focus:ring-neutral-900"
+                  className="h-4 w-4 rounded border-border text-primary focus:ring-ring"
                 />
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-gray-900">{inbox.email}</p>
-                  <p className="text-xs text-gray-500">Status: {inbox.status}</p>
+                  <p className="text-sm font-medium text-foreground">{inbox.email}</p>
+                  <p className="text-xs text-muted-foreground">Status: {inbox.status}</p>
                 </div>
               </label>
             ))}
@@ -143,7 +143,7 @@ export function CampaignInboxSelector({
       )}
 
       {availableInboxes.length === 0 && assignedInboxes.length > 0 && !showSelector && (
-        <p className="text-sm text-gray-500">All available inboxes have been assigned.</p>
+        <p className="text-sm text-muted-foreground">All available inboxes have been assigned.</p>
       )}
     </div>
   );

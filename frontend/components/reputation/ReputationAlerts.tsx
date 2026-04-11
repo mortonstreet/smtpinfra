@@ -17,21 +17,21 @@ function getSeverityStyles(severity: string) {
   switch (severity) {
     case "critical":
       return {
-        bg: "bg-red-50 border-red-200",
+        bg: "bg-destructive/5 border-red-200",
         icon: "text-red-600",
-        badge: "bg-red-100 text-red-700",
+        badge: "bg-red-100 text-destructive",
       };
     case "warning":
       return {
-        bg: "bg-yellow-50 border-yellow-200",
+        bg: "bg-amber-500/5 border-yellow-200",
         icon: "text-yellow-600",
-        badge: "bg-yellow-100 text-yellow-700",
+        badge: "bg-yellow-100 text-amber-700",
       };
     default:
       return {
-        bg: "bg-neutral-50 border-neutral-200",
+        bg: "bg-muted/50 border-border",
         icon: "text-neutral-600",
-        badge: "bg-neutral-100 text-neutral-700",
+        badge: "bg-neutral-100 text-muted-foreground",
       };
   }
 }
@@ -59,7 +59,7 @@ export function ReputationAlerts({
     return (
       <div className="animate-pulse space-y-3">
         {[...Array(2)].map((_, i) => (
-          <div key={i} className="h-20 bg-gray-100 rounded-lg" />
+          <div key={i} className="h-20 bg-muted rounded-lg" />
         ))}
       </div>
     );

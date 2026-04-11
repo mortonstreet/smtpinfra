@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, useState } from "react";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   ReputationMetrics,
@@ -24,6 +25,9 @@ import {
 import { toast } from "sonner";
 
 export default function ReputationPage() {
+  const checkingDnsIdsRef = useRef(new Set<string>());
+  const [checkingDnsIds, setCheckingDnsIds] = useState<string[]>([]);
+
   // Data hooks
   const { data: overview, isPending: isLoadingOverview } = useReputationOverview();
   const { data: ips, isPending: isLoadingIps } = useIpReputations();
@@ -34,7 +38,7 @@ export default function ReputationPage() {
 
   // Mutation hooks
   const { mutate: checkBlacklist, isPending: isCheckingBlacklist } = useTriggerBlacklistCheck();
-  const { mutate: checkDns, isPending: isCheckingDns } = useTriggerDnsCheck();
+  const checkDns = useTriggerDnsCheck();
   const { mutate: acknowledgeAlert, isPending: isAcknowledging } = useAcknowledgeAlert();
   const { mutate: dismissAlert, isPending: isDismissing } = useDismissAlert();
 
@@ -49,15 +53,21 @@ export default function ReputationPage() {
     });
   };
 
-  const handleCheckDns = (domainId: string) => {
-    checkDns(domainId, {
-      onSuccess: () => {
-        toast.success("DNS check completed");
-      },
-      onError: () => {
-        toast.error("Failed to check DNS");
-      },
-    });
+  const handleCheckDns = async (domainId: string) => {
+    if (checkingDnsIdsRef.current.has(domainId)) return;
+
+    checkingDnsIdsRef.current.add(domainId);
+    setCheckingDnsIds([...checkingDnsIdsRef.current]);
+
+    try {
+      await checkDns.mutateAsync(domainId);
+      toast.success("DNS check completed");
+    } catch {
+      toast.error("Failed to check DNS");
+    } finally {
+      checkingDnsIdsRef.current.delete(domainId);
+      setCheckingDnsIds([...checkingDnsIdsRef.current]);
+    }
   };
 
   const handleAcknowledgeAlert = (alertId: string) => {
@@ -83,10 +93,10 @@ export default function ReputationPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4 space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Reputation</h1>
-        <p className="text-muted-foreground mt-1">
+        <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">Reputation</h1>
+        <p className="text-sm text-muted-foreground mt-1">
           Monitor IP reputation, domain health, warmup progress, and deliverability
         </p>
       </div>
@@ -132,7 +142,7 @@ export default function ReputationPage() {
             domains={domains}
             isLoading={isLoadingDomains}
             onCheckDns={handleCheckDns}
-            isCheckingDns={isCheckingDns}
+            checkingDnsIds={checkingDnsIds}
           />
         </TabsContent>
 

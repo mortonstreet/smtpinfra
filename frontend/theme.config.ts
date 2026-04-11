@@ -49,14 +49,14 @@ export const themeConfig = {
   radius: {
     sm: 6,
     md: 8,
-    lg: 8,
+    lg: 12,
     xl: 14,
   },
 
-  // Typography - Inter for UI, JetBrains Mono for code
+  // Typography - Geist for UI, Geist Mono for code
   typography: {
-    fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
-    fontMono: "'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, Consolas, monospace",
+    fontFamily: "'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif",
+    fontMono: "'Geist Mono', 'JetBrains Mono', 'Fira Code', 'SF Mono', Monaco, Consolas, monospace",
   },
 };
 

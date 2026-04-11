@@ -42,7 +42,7 @@ export function TestConnectionButton({
       <button
         onClick={handleTest}
         disabled={testConnection.isPending}
-        className="flex items-center gap-1 rounded px-2 py-1 text-xs text-gray-600 hover:bg-gray-100 disabled:opacity-50"
+        className="flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted disabled:opacity-50"
       >
         {testConnection.isPending ? (
           <Loader2 className="h-3 w-3 animate-spin" />
@@ -78,7 +78,7 @@ export function TestConnectionButton({
       {result && (
         <div className="space-y-2 rounded-lg border p-3">
           <div className="flex items-center justify-between">
-            <span className="text-sm text-gray-600">SMTP</span>
+            <span className="text-sm text-muted-foreground">SMTP</span>
             <div className="flex items-center gap-1">
               {result.smtp.success ? (
                 <>
@@ -88,13 +88,13 @@ export function TestConnectionButton({
               ) : (
                 <>
                   <X className="h-4 w-4 text-red-500" />
-                  <span className="text-xs text-red-600">{result.smtp.error || 'Failed'}</span>
+                  <span className="text-xs text-destructive">{result.smtp.error || 'Failed'}</span>
                 </>
               )}
             </div>
           </div>
           <div className="flex items-center justify-between">
-            <span className="text-sm text-gray-600">IMAP</span>
+            <span className="text-sm text-muted-foreground">IMAP</span>
             <div className="flex items-center gap-1">
               {result.imap.success ? (
                 <>
@@ -104,7 +104,7 @@ export function TestConnectionButton({
               ) : (
                 <>
                   <X className="h-4 w-4 text-red-500" />
-                  <span className="text-xs text-red-600">{result.imap.error || 'Failed'}</span>
+                  <span className="text-xs text-destructive">{result.imap.error || 'Failed'}</span>
                 </>
               )}
             </div>

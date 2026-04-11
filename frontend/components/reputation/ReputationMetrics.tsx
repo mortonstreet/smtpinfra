@@ -28,8 +28,8 @@ function MetricCard({ title, value, subtitle, status, isLoading }: MetricCardPro
     return (
       <Card className="p-4">
         <div className="animate-pulse">
-          <div className="h-4 bg-gray-200 rounded w-20 mb-2" />
-          <div className="h-8 bg-gray-200 rounded w-16" />
+          <div className="h-4 bg-muted rounded w-20 mb-2" />
+          <div className="h-8 bg-muted rounded w-16" />
         </div>
       </Card>
     );

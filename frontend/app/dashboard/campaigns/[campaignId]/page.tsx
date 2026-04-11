@@ -222,7 +222,7 @@ export default function CampaignDetailPage() {
   if (isLoading) {
     return (
       <Page title="Loading..." subtitle="">
-        <div className="animate-pulse text-gray-500">Loading campaign...</div>
+        <div className="animate-pulse text-muted-foreground">Loading campaign...</div>
       </Page>
     );
   }
@@ -231,7 +231,7 @@ export default function CampaignDetailPage() {
     return (
       <Page title="Campaign Not Found" subtitle="">
         <div className="text-center">
-          <p className="mb-4 text-gray-500">The campaign you&apos;re looking for doesn&apos;t exist.</p>
+          <p className="mb-4 text-muted-foreground">The campaign you&apos;re looking for doesn&apos;t exist.</p>
           <Link href="/dashboard/campaigns">
             <Button variant="outline">Back to Campaigns</Button>
           </Link>
@@ -260,7 +260,7 @@ export default function CampaignDetailPage() {
       <div className="mb-6">
         <Link
           href="/dashboard/campaigns"
-          className="mb-4 inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700"
+          className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Campaigns
@@ -318,8 +318,8 @@ export default function CampaignDetailPage() {
               onClick={() => setActiveTab(tab.id)}
               className={`border-b-2 px-1 py-3 text-sm font-medium transition-colors ${
                 activeTab === tab.id
-                  ? 'border-neutral-900 text-neutral-900'
-                  : 'border-transparent text-gray-500 hover:border-gray-300 hover:text-gray-700'
+                  ? 'border-foreground text-foreground'
+                  : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
               }`}
             >
               {tab.label}
@@ -334,7 +334,7 @@ export default function CampaignDetailPage() {
           <div className="space-y-6">
             <CampaignStats campaignId={campaignId} />
             <div className="grid gap-6 lg:grid-cols-2">
-              <div className="rounded-lg border bg-white p-4">
+              <div className="rounded-lg border bg-card p-4">
                 <h3 className="mb-3 font-medium">Lead List</h3>
                 <CampaignListSelector
                   campaignId={campaignId}
@@ -345,22 +345,22 @@ export default function CampaignDetailPage() {
                   disabled={!canEdit}
                 />
               </div>
-              <div className="rounded-lg border bg-white p-4">
+              <div className="rounded-lg border bg-card p-4">
                 <h3 className="mb-3 font-medium">Quick Stats</h3>
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
-                    <span className="text-gray-500">Sequences:</span>
+                    <span className="text-muted-foreground">Sequences:</span>
                     <span className="font-medium">{campaignSequences?.length || 0}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-gray-500">Created:</span>
+                    <span className="text-muted-foreground">Created:</span>
                     <span className="font-medium">
                       {new Date(campaign.createdAt).toLocaleDateString()}
                     </span>
                   </div>
                   {campaign.startedAt && (
                     <div className="flex justify-between">
-                      <span className="text-gray-500">Started:</span>
+                      <span className="text-muted-foreground">Started:</span>
                       <span className="font-medium">
                         {new Date(campaign.startedAt).toLocaleDateString()}
                       </span>
@@ -401,7 +401,7 @@ export default function CampaignDetailPage() {
 
         {activeTab === 'schedule' && (
           <div className="max-w-2xl space-y-4">
-            <div className="rounded-lg border bg-white p-6">
+            <div className="rounded-lg border bg-card p-6">
               <CampaignScheduleEditor
                 schedule={schedule}
                 onChange={setSchedule}
@@ -420,7 +420,7 @@ export default function CampaignDetailPage() {
 
         {activeTab === 'settings' && (
           <div className="max-w-2xl space-y-4">
-            <div className="rounded-lg border bg-white p-6">
+            <div className="rounded-lg border bg-card p-6">
               <CampaignSettingsEditor
                 settings={settings}
                 onChange={setSettings}

@@ -41,9 +41,9 @@ function getStatusDot(status: string): string {
     case 'completed':
       return 'bg-neutral-500';
     case 'draft':
-      return 'bg-gray-400';
+      return 'bg-muted-foreground';
     default:
-      return 'bg-gray-400';
+      return 'bg-muted-foreground';
   }
 }
 
@@ -74,31 +74,31 @@ export function CampaignPerformanceTable({
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="border-b">
-                    <th className="text-left py-3 px-2 font-medium text-muted-foreground">Campaign</th>
-                    <th className="text-left py-3 px-2 font-medium text-muted-foreground">Status</th>
-                    <th className="text-right py-3 px-2 font-medium text-muted-foreground">Sent</th>
-                    <th className="text-right py-3 px-2 font-medium text-muted-foreground">Opens</th>
-                    <th className="text-right py-3 px-2 font-medium text-muted-foreground">Clicks</th>
-                    <th className="text-right py-3 px-2 font-medium text-muted-foreground">Replies</th>
+                  <tr className="border-b border-border bg-muted/50">
+                    <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Campaign</th>
+                    <th className="text-left px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Status</th>
+                    <th className="text-right px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Sent</th>
+                    <th className="text-right px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Opens</th>
+                    <th className="text-right px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Clicks</th>
+                    <th className="text-right px-4 py-3 text-xs font-medium text-muted-foreground uppercase tracking-wider">Replies</th>
                   </tr>
                 </thead>
                 <tbody>
                   {campaigns.map((campaign) => (
-                    <tr key={campaign.id} className="border-b last:border-0 hover:bg-muted/50">
-                      <td className="py-3 px-2">
+                    <tr key={campaign.id} className="border-b border-border last:border-0 hover:bg-muted/30 transition-colors">
+                      <td className="px-4 py-3 text-sm">
                         <span className="font-medium">{campaign.name}</span>
                       </td>
-                      <td className="py-3 px-2">
+                      <td className="px-4 py-3 text-sm">
                         <span className={`flex items-center gap-2 ${getStatusColor(campaign.status)}`}>
                           <span className={`h-2 w-2 rounded-full ${getStatusDot(campaign.status)}`} />
                           <span className="capitalize">{campaign.status}</span>
                         </span>
                       </td>
-                      <td className="py-3 px-2 text-right">{campaign.sent.toLocaleString()}</td>
-                      <td className="py-3 px-2 text-right">{campaign.openRate.toFixed(1)}%</td>
-                      <td className="py-3 px-2 text-right">{campaign.clickRate.toFixed(1)}%</td>
-                      <td className="py-3 px-2 text-right">{campaign.replyRate.toFixed(1)}%</td>
+                      <td className="px-4 py-3 text-sm text-right">{campaign.sent.toLocaleString()}</td>
+                      <td className="px-4 py-3 text-sm text-right">{campaign.openRate.toFixed(1)}%</td>
+                      <td className="px-4 py-3 text-sm text-right">{campaign.clickRate.toFixed(1)}%</td>
+                      <td className="px-4 py-3 text-sm text-right">{campaign.replyRate.toFixed(1)}%</td>
                     </tr>
                   ))}
                 </tbody>

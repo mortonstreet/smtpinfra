@@ -83,7 +83,7 @@ export function DateRangeSelector({
           type="checkbox"
           checked={comparePrevious}
           onChange={(e) => onCompareChange(e.target.checked)}
-          className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary"
+          className="h-4 w-4 rounded border-border text-primary focus:ring-primary"
         />
         <span className="text-muted-foreground">Compare with previous period</span>
       </label>

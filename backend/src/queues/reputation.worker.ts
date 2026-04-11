@@ -20,16 +20,12 @@ import { sql } from 'kysely'
 async function processAllWarmupStatsSync() {
   logger.info('Syncing warmup stats for all Smartlead inboxes')
 
-  // Find all inboxes where warmupConfig.provider = 'smartlead' and enabled = true
-  // warmupConfig is a JSON column — use a raw cast for portability
+  // Find all inboxes where warmupConfig.provider = 'smartlead' and enabled = true.
   const inboxes = await db
     .selectFrom('inbox')
-    .select(['id', 'organizationId', 'warmupConfig'])
-    .where(
-      sql<string>`cast("warmupConfig" as text)`,
-      'like',
-      '%"provider":"smartlead"%',
-    )
+    .select(['id', 'organizationId', 'clientId', 'warmupConfig'])
+    .where(sql<string>`"warmupConfig"->>'provider'`, '=', 'smartlead')
+    .where(sql<string>`"warmupConfig"->>'enabled'`, '=', 'true')
     .execute()
 
   logger.info({ count: inboxes.length }, 'Found Smartlead inboxes to sync')
@@ -81,9 +77,9 @@ async function processWarmupStatsSync(
     return
   }
 
-  const apiKey = await settingsService.getDecryptedIntegrationKey(
+  const apiKey = await settingsService.getSmartleadApiKeyForClient(
     organizationId,
-    'smartlead',
+    (inbox as { clientId?: string | null }).clientId ?? null,
   )
   if (!apiKey) {
     logger.warn({ organizationId }, 'Smartlead integration not configured')

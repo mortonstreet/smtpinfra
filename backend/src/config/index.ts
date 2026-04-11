@@ -37,6 +37,7 @@ const envSchema = z.object({
   RESEND_API_KEY: z.string().default(''),
   RESEND_FROM_EMAIL: z.string().email().default('noreply@smtpinfra.com'),
   RESEND_FROM_NAME: z.string().default('SMTP INFRA'),
+  SMARTLEAD_API_KEY: z.string().optional(),
   MCP_API_KEY: z.string().default(''),
   PDNS_API_KEY: z.string().optional(),
   // Pusher/Soketi
@@ -106,6 +107,9 @@ export const config = {
     apiKey: env.RESEND_API_KEY,
     fromEmail: env.RESEND_FROM_EMAIL,
     fromName: env.RESEND_FROM_NAME,
+  },
+  smartlead: {
+    apiKey: env.SMARTLEAD_API_KEY,
   },
   powerdns: {
     apiKey: env.PDNS_API_KEY,

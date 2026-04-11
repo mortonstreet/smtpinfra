@@ -273,6 +273,8 @@ export interface CampaignSettings {
   sendingProvider?: 'native' | 'smartlead';
   /** Smartlead campaign ID — set after successfully pushing to Smartlead */
   smartleadCampaignId?: number;
+  /** Client scope used for the Smartlead campaign API key; null/undefined means workspace */
+  smartleadClientId?: string | null;
 }
 
 // Campaign stats type

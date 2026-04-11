@@ -9,6 +9,7 @@ import * as integrationRepo from '@/repositories/integration.repository'
 import * as apiKeyRepo from '@/repositories/api-key.repository'
 import * as settingsRepo from '@/repositories/settings.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import { config } from '@/config'
 import {
   IntegrationProvider,
   WorkspaceSettings,
@@ -472,7 +473,13 @@ export const getDecryptedIntegrationKey = async (
     organizationId,
     provider,
   )
-  if (!integration || !integration.apiKey) return null
+  if (!integration || !integration.apiKey) {
+    if (provider === 'smartlead' && config.smartlead.apiKey) {
+      return config.smartlead.apiKey
+    }
+
+    return null
+  }
   return decrypt(integration.apiKey)
 }
 

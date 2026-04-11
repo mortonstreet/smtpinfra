@@ -61,6 +61,17 @@ type SelectedServerLog = {
   log: DBServerConnectionLog
 }
 
+function toCount(value: unknown): number {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value)
+        : 0
+
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 function parseServerSshConfig(sshConfig: unknown): {
   host?: string
   port?: number
@@ -301,8 +312,10 @@ export default function ServerDetailPage() {
   const [selectedLog, setSelectedLog] = useState<SelectedServerLog | null>(null)
 
   const { data: server, isLoading } = useServer(serverId)
-  const { data: domains } = useDomains(serverId)
-  const { data: inboxes } = useInboxes(serverId)
+  const domainsQuery = useDomains(serverId)
+  const inboxesQuery = useInboxes(serverId)
+  const { data: domains } = domainsQuery
+  const { data: inboxes } = inboxesQuery
   const { data: clients } = useClients()
   const serverLogsQuery = useServerConnectionLogs(orgId, {
     serverId,
@@ -435,19 +448,31 @@ export default function ServerDetailPage() {
     )
   }
 
+  const domainCount = domains?.length ?? toCount(server.domainCount)
+  const inboxCount = inboxes?.length ?? toCount(server.inboxCount)
+  const ipCount = toCount(server.ipCount)
+  const domainError =
+    domainsQuery.error instanceof Error
+      ? domainsQuery.error.message
+      : 'Failed to load domains'
+  const inboxError =
+    inboxesQuery.error instanceof Error
+      ? inboxesQuery.error.message
+      : 'Failed to load inboxes'
+
   const tabs = [
     { id: 'overview' as Tab, label: 'Overview', icon: Server },
     {
       id: 'domains' as Tab,
       label: 'Domains',
       icon: Globe,
-      count: domains?.length,
+      count: domainCount,
     },
     {
       id: 'inboxes' as Tab,
       label: 'Inboxes',
       icon: Mail,
-      count: inboxes?.length,
+      count: inboxCount,
     },
     { id: 'settings' as Tab, label: 'Settings', icon: Settings },
   ]
@@ -595,19 +620,19 @@ export default function ServerDetailPage() {
                 <div className="grid grid-cols-3 gap-4">
                   <div className="text-center">
                     <p className="text-2xl font-bold text-foreground">
-                      {server.domainCount ?? 0}
+                      {domainCount}
                     </p>
                     <p className="text-xs text-muted-foreground">Domains</p>
                   </div>
                   <div className="text-center">
                     <p className="text-2xl font-bold text-foreground">
-                      {server.inboxCount ?? 0}
+                      {inboxCount}
                     </p>
                     <p className="text-xs text-muted-foreground">Inboxes</p>
                   </div>
                   <div className="text-center">
                     <p className="text-2xl font-bold text-foreground">
-                      {server.ipCount ?? 0}
+                      {ipCount}
                     </p>
                     <p className="text-xs text-muted-foreground">IPs</p>
                   </div>
@@ -773,6 +798,7 @@ export default function ServerDetailPage() {
             <ServerLogsList
               logs={recentServerLogs}
               isLoading={serverLogsQuery.isLoading}
+              serverLabels={{ [server.id]: server.name }}
               onSelectLog={(log) => setSelectedLog({ type: 'server', log })}
             />
           </div>
@@ -799,7 +825,28 @@ export default function ServerDetailPage() {
                 </button>
               </div>
             </div>
-            {domains && domains.length > 0 ? (
+            {domainsQuery.isLoading ? (
+              <div className="p-8 text-center text-muted-foreground">
+                Loading domains...
+              </div>
+            ) : domainsQuery.isError ? (
+              <div className="p-8 text-center">
+                <XCircle className="h-8 w-8 text-destructive mx-auto mb-2" />
+                <p className="font-medium text-foreground">
+                  Domains could not load
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {domainError}
+                </p>
+                <button
+                  onClick={() => domainsQuery.refetch()}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              </div>
+            ) : domains && domains.length > 0 ? (
               <table className="w-full">
                 <thead className="bg-muted/50">
                   <tr>
@@ -868,7 +915,28 @@ export default function ServerDetailPage() {
                 </button>
               </div>
             </div>
-            {inboxes && inboxes.length > 0 ? (
+            {inboxesQuery.isLoading ? (
+              <div className="p-8 text-center text-muted-foreground">
+                Loading inboxes...
+              </div>
+            ) : inboxesQuery.isError ? (
+              <div className="p-8 text-center">
+                <XCircle className="h-8 w-8 text-destructive mx-auto mb-2" />
+                <p className="font-medium text-foreground">
+                  Inboxes could not load
+                </p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {inboxError}
+                </p>
+                <button
+                  onClick={() => inboxesQuery.refetch()}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm hover:bg-muted"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Retry
+                </button>
+              </div>
+            ) : inboxes && inboxes.length > 0 ? (
               <table className="w-full">
                 <thead className="bg-muted/50">
                   <tr>
@@ -1518,7 +1586,7 @@ export default function ServerDetailPage() {
           onClose={() => setIsAddInboxOpen(false)}
           serverId={serverId}
           clientId={server.clientId ?? undefined}
-          domains={domains || []}
+          domains={domains}
         />
 
         <BulkImportInboxesModal

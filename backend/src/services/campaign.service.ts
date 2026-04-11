@@ -230,34 +230,57 @@ export const startCampaign = async (
 
   // ── Smartlead sending path ──────────────────────────────────────────────
   if (settings.sendingProvider === 'smartlead') {
-    const apiKey = await settingsService.getDecryptedIntegrationKey(
-      campaign.organizationId,
-      'smartlead',
-    )
-    if (!apiKey) {
-      throw new Error(
-        'Smartlead integration is not configured. Add your API key in Settings → Integrations.',
-      )
-    }
-
-    // Collect Smartlead account IDs from assigned inboxes
+    // Collect Smartlead account IDs from assigned inboxes and choose the API key
+    // from the same client scope those accounts were registered under.
     const campaignInboxes = await campaignRepository.findCampaignInboxes(id)
     const smartleadAccountIds: number[] = []
+    const clientIds = new Set<string>()
+    let hasWorkspaceScopedInbox = false
 
     for (const ci of campaignInboxes) {
       const inbox = await db
         .selectFrom('inbox')
         .where('id', '=', ci.inboxId)
-        .select(['warmupConfig'])
+        .selectAll()
         .executeTakeFirst()
       const cfg = inbox?.warmupConfig as Record<string, unknown> | null
       const accountId = cfg?.smartleadAccountId as number | undefined
       if (accountId) smartleadAccountIds.push(accountId)
+
+      const clientId = (inbox as { clientId?: string | null } | undefined)
+        ?.clientId
+      if (clientId) {
+        clientIds.add(clientId)
+      } else {
+        hasWorkspaceScopedInbox = true
+      }
     }
 
     if (smartleadAccountIds.length === 0) {
       throw new Error(
         'No Smartlead-registered inboxes found. Enable Smartlead warmup on the assigned inboxes first.',
+      )
+    }
+
+    if (
+      clientIds.size > 1 ||
+      (clientIds.size === 1 && hasWorkspaceScopedInbox)
+    ) {
+      throw new Error(
+        'Smartlead campaigns cannot mix workspace inboxes and client inboxes, or inboxes from multiple clients. Use one client segment per Smartlead campaign.',
+      )
+    }
+
+    const smartleadClientId = [...clientIds][0] ?? null
+    const apiKey = await settingsService.getSmartleadApiKeyForClient(
+      campaign.organizationId,
+      smartleadClientId,
+    )
+    if (!apiKey) {
+      throw new Error(
+        smartleadClientId
+          ? 'Smartlead integration is not configured for this client or workspace. Add the client API key in Settings → Clients, or add a workspace key in Settings → Integrations.'
+          : 'Smartlead integration is not configured. Add your API key in Settings → Integrations.',
       )
     }
 
@@ -334,6 +357,7 @@ export const startCampaign = async (
     const updatedSettings: CampaignSettings = {
       ...settings,
       smartleadCampaignId,
+      smartleadClientId,
     }
     await campaignRepository.update(id, {
       settings: JSON.stringify(updatedSettings),
@@ -381,9 +405,9 @@ export const pauseCampaign = async (
     settings.sendingProvider === 'smartlead' &&
     settings.smartleadCampaignId
   ) {
-    const apiKey = await settingsService.getDecryptedIntegrationKey(
+    const apiKey = await settingsService.getSmartleadApiKeyForClient(
       campaign.organizationId,
-      'smartlead',
+      settings.smartleadClientId ?? null,
     )
     if (apiKey) {
       await smartleadIntegration.pauseCampaign(
@@ -419,9 +443,9 @@ export const resumeCampaign = async (
     settings.sendingProvider === 'smartlead' &&
     settings.smartleadCampaignId
   ) {
-    const apiKey = await settingsService.getDecryptedIntegrationKey(
+    const apiKey = await settingsService.getSmartleadApiKeyForClient(
       campaign.organizationId,
-      'smartlead',
+      settings.smartleadClientId ?? null,
     )
     if (apiKey) {
       await smartleadIntegration.startCampaign(
@@ -457,9 +481,9 @@ export const stopCampaign = async (
     settings.sendingProvider === 'smartlead' &&
     settings.smartleadCampaignId
   ) {
-    const apiKey = await settingsService.getDecryptedIntegrationKey(
+    const apiKey = await settingsService.getSmartleadApiKeyForClient(
       campaign.organizationId,
-      'smartlead',
+      settings.smartleadClientId ?? null,
     )
     if (apiKey) {
       await smartleadIntegration.stopCampaign(

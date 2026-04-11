@@ -354,6 +354,76 @@ export const getIssues = async (organizationId: string, inboxId: string) => {
     .execute()
 }
 
+export const upsertIssue = async (data: {
+  organizationId: string
+  inboxId: string
+  type: string
+  severity: string
+  message: string
+  details?: Record<string, unknown>
+}) => {
+  const existing = await db
+    .selectFrom('inbox_issue')
+    .where('organizationId', '=', data.organizationId)
+    .where('inboxId', '=', data.inboxId)
+    .where('type', '=', data.type)
+    .where('resolvedAt', 'is', null)
+    .select('id')
+    .executeTakeFirst()
+
+  if (existing) {
+    return await db
+      .updateTable('inbox_issue')
+      .set({
+        severity: data.severity,
+        message: data.message,
+        details: data.details ?? {},
+        updatedAt: new Date(),
+      })
+      .where('id', '=', existing.id)
+      .returningAll()
+      .executeTakeFirst()
+  }
+
+  return await db
+    .insertInto('inbox_issue')
+    .values(
+      withIdAndTimestamps(
+        {
+          organizationId: data.organizationId,
+          inboxId: data.inboxId,
+          type: data.type,
+          severity: data.severity,
+          message: data.message,
+          details: data.details ?? {},
+        },
+        true,
+      ),
+    )
+    .returningAll()
+    .executeTakeFirst()
+}
+
+export const resolveIssuesByType = async (
+  organizationId: string,
+  inboxId: string,
+  types: string[],
+) => {
+  if (types.length === 0) return
+
+  await db
+    .updateTable('inbox_issue')
+    .set({
+      resolvedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where('organizationId', '=', organizationId)
+    .where('inboxId', '=', inboxId)
+    .where('type', 'in', types)
+    .where('resolvedAt', 'is', null)
+    .execute()
+}
+
 // Get mailboxes with computed stats for the aggregated view
 export const getMailboxesWithStats = async (
   organizationId: string,

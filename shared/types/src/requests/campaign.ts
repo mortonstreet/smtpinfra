@@ -61,6 +61,7 @@ export const CampaignSettingsSchema = z.object({
   useSmartDistribution: z.boolean().default(true),
   sendingProvider: z.enum(['native', 'smartlead']).default('native').optional(),
   smartleadCampaignId: z.number().optional(),
+  smartleadClientId: z.string().nullable().optional(),
 });
 
 // Variant schema for creating/updating

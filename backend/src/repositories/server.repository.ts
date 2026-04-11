@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
 import {
@@ -142,18 +143,21 @@ export const getServerWithCounts = async (
   const [ipCount, domainCount, inboxCount] = await Promise.all([
     db
       .selectFrom('ip_address')
+      .where('organizationId', '=', organizationId)
       .where('serverId', '=', id)
-      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .select(sql<number>`count(*)::int`.as('count'))
       .executeTakeFirst(),
     db
       .selectFrom('domain')
+      .where('organizationId', '=', organizationId)
       .where('serverId', '=', id)
-      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .select(sql<number>`count(*)::int`.as('count'))
       .executeTakeFirst(),
     db
       .selectFrom('inbox')
+      .where('organizationId', '=', organizationId)
       .where('serverId', '=', id)
-      .select(({ fn }) => fn.count<number>('id').as('count'))
+      .select(sql<number>`count(*)::int`.as('count'))
       .executeTakeFirst(),
   ])
 
@@ -176,18 +180,21 @@ export const getAllServersWithCounts = async (
       const [ipCount, domainCount, inboxCount] = await Promise.all([
         db
           .selectFrom('ip_address')
+          .where('organizationId', '=', organizationId)
           .where('serverId', '=', server.id)
-          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .select(sql<number>`count(*)::int`.as('count'))
           .executeTakeFirst(),
         db
           .selectFrom('domain')
+          .where('organizationId', '=', organizationId)
           .where('serverId', '=', server.id)
-          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .select(sql<number>`count(*)::int`.as('count'))
           .executeTakeFirst(),
         db
           .selectFrom('inbox')
+          .where('organizationId', '=', organizationId)
           .where('serverId', '=', server.id)
-          .select(({ fn }) => fn.count<number>('id').as('count'))
+          .select(sql<number>`count(*)::int`.as('count'))
           .executeTakeFirst(),
       ])
 

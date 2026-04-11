@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBDomain, InsertDBDomain, UpdateDBDomain } from '@shared/db/src/types'
 import {
@@ -189,8 +190,9 @@ export const getDomainsWithInboxCount = async (
     domains.map(async (domain) => {
       const inboxCount = await db
         .selectFrom('inbox')
+        .where('organizationId', '=', organizationId)
         .where('domainId', '=', domain.id)
-        .select(({ fn }) => fn.count<number>('id').as('count'))
+        .select(sql<number>`count(*)::int`.as('count'))
         .executeTakeFirst()
 
       return {

@@ -47,6 +47,17 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
+function toCount(value: unknown): number {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value)
+        : 0
+
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 function ServerCard({
   server,
   clientName,
@@ -153,7 +164,7 @@ function ServerCard({
             <Globe className="h-3.5 w-3.5" />
           </div>
           <p className="text-lg font-semibold text-foreground">
-            {server.domainCount ?? 0}
+            {toCount(server.domainCount)}
           </p>
           <p className="text-xs text-muted-foreground">Domains</p>
         </div>
@@ -162,7 +173,7 @@ function ServerCard({
             <Mail className="h-3.5 w-3.5" />
           </div>
           <p className="text-lg font-semibold text-foreground">
-            {server.inboxCount ?? 0}
+            {toCount(server.inboxCount)}
           </p>
           <p className="text-xs text-muted-foreground">Inboxes</p>
         </div>
@@ -171,7 +182,7 @@ function ServerCard({
             <Server className="h-3.5 w-3.5" />
           </div>
           <p className="text-lg font-semibold text-foreground">
-            {server.ipCount ?? 0}
+            {toCount(server.ipCount)}
           </p>
           <p className="text-xs text-muted-foreground">IPs</p>
         </div>

@@ -1,6 +1,11 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 import { useActiveOrganization } from '@/lib/auth-client'
 import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
 import { get, post, patch, del } from '@/lib/api'
@@ -266,6 +271,60 @@ interface BulkImportInboxesData {
   waitForProvisioning?: boolean
 }
 
+const invalidateQueriesByPrefix = (
+  queryClient: QueryClient,
+  prefix: readonly unknown[],
+) => {
+  queryClient.invalidateQueries({
+    predicate: (query) =>
+      prefix.every((value, index) => query.queryKey[index] === value),
+  })
+}
+
+const invalidateServerDetailQueries = (
+  queryClient: QueryClient,
+  orgId?: string,
+  serverId?: string,
+) => {
+  if (!orgId) return
+
+  if (serverId) {
+    queryClient.invalidateQueries({
+      queryKey: QUERY_KEYS.server(orgId, serverId),
+    })
+    return
+  }
+
+  invalidateQueriesByPrefix(queryClient, ['servers', 'detail', orgId])
+}
+
+const invalidateInfrastructureCounts = (
+  queryClient: QueryClient,
+  orgId?: string,
+  serverId?: string,
+) => {
+  if (!orgId) return
+
+  invalidateQueriesByPrefix(queryClient, ['servers', orgId])
+  invalidateServerDetailQueries(queryClient, orgId, serverId)
+}
+
+const invalidateDomainLists = (queryClient: QueryClient, orgId?: string) => {
+  if (!orgId) return
+  invalidateQueriesByPrefix(queryClient, ['domains', orgId])
+}
+
+const invalidateInboxLists = (queryClient: QueryClient, orgId?: string) => {
+  if (!orgId) return
+  invalidateQueriesByPrefix(queryClient, ['inboxes', orgId])
+}
+
+const invalidateMailboxLists = (queryClient: QueryClient, orgId?: string) => {
+  if (!orgId) return
+  invalidateQueriesByPrefix(queryClient, ['mailboxes', orgId])
+  invalidateQueriesByPrefix(queryClient, ['mailboxes', 'stats', orgId])
+}
+
 // Servers hooks
 export function useServers(clientId?: string) {
   const activeOrganization = useActiveOrganization()
@@ -316,7 +375,7 @@ export function useCreateServer() {
       return result.server
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateInfrastructureCounts(queryClient, orgId)
     },
   })
 }
@@ -341,10 +400,7 @@ export function useUpdateServer() {
       return result.server
     },
     onSuccess: (_, { serverId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.server(orgId, serverId),
-      })
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
     },
   })
 }
@@ -358,8 +414,10 @@ export function useDeleteServer() {
     mutationFn: async (serverId: string) => {
       await del(ENDPOINTS.SERVERS.DELETE(orgId!, serverId))
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+    onSuccess: (_, serverId) => {
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInboxLists(queryClient, orgId)
     },
   })
 }
@@ -377,10 +435,7 @@ export function useTestServerConnection() {
       return result
     },
     onSuccess: (_, serverId) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.server(orgId, serverId),
-      })
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
       queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
     },
   })
@@ -398,10 +453,7 @@ export function useTestServerProvisioning() {
       )
     },
     onSuccess: (_, serverId) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.server(orgId, serverId),
-      })
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
       queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
     },
   })
@@ -454,11 +506,8 @@ export function useCreateDomain() {
       return result.domain
     },
     onSuccess: (_, { serverId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
-      queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.domains(orgId, serverId),
-      })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
     },
   })
 }
@@ -475,9 +524,18 @@ export function useBulkImportDomains() {
         data,
       )
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['domains', orgId] })
-      queryClient.invalidateQueries({ queryKey: ['servers', orgId] })
+    onSuccess: (result, variables) => {
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId, variables.serverId)
+
+      const serverIds = new Set(
+        result.results
+          .map((row) => row.serverId)
+          .filter((serverId): serverId is string => Boolean(serverId)),
+      )
+      serverIds.forEach((serverId) =>
+        invalidateServerDetailQueries(queryClient, orgId, serverId),
+      )
     },
   })
 }
@@ -502,7 +560,7 @@ export function useUpdateDomain() {
       return result.domain
     },
     onSuccess: (_, { domainId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      invalidateDomainLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.domain(orgId, domainId),
       })
@@ -520,8 +578,10 @@ export function useDeleteDomain() {
       await del(ENDPOINTS.DOMAINS.DELETE(orgId!, domainId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInboxLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId)
+      invalidateMailboxLists(queryClient, orgId)
     },
   })
 }
@@ -539,7 +599,7 @@ export function useVerifyDomainDns() {
       return result.domain
     },
     onSuccess: (_, domainId) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      invalidateDomainLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.domain(orgId, domainId),
       })
@@ -598,18 +658,15 @@ export function useCreateInbox() {
       return result.inbox
     },
     onSuccess: (_, { serverId, domainId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      invalidateInboxLists(queryClient, orgId)
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
+      invalidateMailboxLists(queryClient, orgId)
       queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.inboxes(orgId, serverId),
+        queryKey: QUERY_KEYS.domains(orgId, serverId),
       })
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId),
-      })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
-      queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.mailboxesStats(orgId),
       })
     },
   })
@@ -627,14 +684,11 @@ export function useBulkImportInboxes() {
         data,
       )
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['inboxes', orgId] })
-      queryClient.invalidateQueries({ queryKey: ['servers', orgId] })
-      queryClient.invalidateQueries({ queryKey: ['domains', orgId] })
-      queryClient.invalidateQueries({ queryKey: ['mailboxes', orgId] })
-      queryClient.invalidateQueries({
-        queryKey: ['mailboxes', 'stats', orgId],
-      })
+    onSuccess: (_, variables) => {
+      invalidateInboxLists(queryClient, orgId)
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId, variables.serverId)
+      invalidateMailboxLists(queryClient, orgId)
     },
   })
 }
@@ -659,7 +713,7 @@ export function useUpdateInbox() {
       return result.inbox
     },
     onSuccess: (_, { inboxId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      invalidateInboxLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.inbox(orgId, inboxId),
       })
@@ -677,9 +731,10 @@ export function useDeleteInbox() {
       await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
+      invalidateInboxLists(queryClient, orgId)
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId)
+      invalidateMailboxLists(queryClient, orgId)
     },
   })
 }

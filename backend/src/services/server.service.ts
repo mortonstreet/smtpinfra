@@ -35,6 +35,7 @@ import * as settingsService from '@/services/settings.service'
 import { logServerConnection } from '@/services/log.service'
 import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
+import { ImapFlow } from 'imapflow'
 import dns from 'dns/promises'
 import { parse } from 'csv-parse/sync'
 import type { ProvisionResult as DomainProvisionResult } from '@/services/dns-provision.service'
@@ -98,6 +99,27 @@ interface LocalSmtpProbeResult {
   error?: string
 }
 
+interface InboxConnectionProbeResult {
+  success: boolean
+  latencyMs?: number
+  error?: string
+}
+
+type InboxRecord = NonNullable<
+  Awaited<ReturnType<typeof inboxRepository.findById>>
+>
+type ServerRecord = NonNullable<
+  Awaited<ReturnType<typeof serverRepository.findById>>
+>
+
+interface ResolvedImapCredentials {
+  host: string
+  port: number
+  user: string
+  password: string
+  secure: boolean
+}
+
 export interface BulkDomainImportResult {
   rowNumber: number
   domain?: string
@@ -138,6 +160,204 @@ function parseObject<T>(value: unknown): T | null {
 
 function parseSshConfig(value: unknown): ParsedSshConfig | null {
   return parseObject<ParsedSshConfig>(value)
+}
+
+function getStringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function getNumberValue(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
+function getBooleanValue(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function resolveImapCredentials(
+  inbox: InboxRecord,
+  server: ServerRecord,
+): ResolvedImapCredentials {
+  const inboxImap = parseObject<Record<string, unknown>>(inbox.imapCredentials)
+  const serverImap = parseObject<Record<string, unknown>>(server.imapConfig)
+  const serverSmtp = parseObject<Record<string, unknown>>(server.smtpConfig)
+
+  const host =
+    getStringValue(inboxImap?.host) ??
+    getStringValue(serverImap?.host) ??
+    getStringValue(serverSmtp?.host) ??
+    server.hostname
+  const port = getNumberValue(inboxImap?.port ?? serverImap?.port, 993)
+  const secure = getBooleanValue(
+    inboxImap?.tls ??
+      inboxImap?.secure ??
+      serverImap?.tls ??
+      serverImap?.secure,
+    true,
+  )
+
+  const inboxUser =
+    getStringValue(inboxImap?.username) ?? getStringValue(inboxImap?.user)
+  const inboxPass =
+    getStringValue(inboxImap?.password) ?? getStringValue(inboxImap?.pass)
+
+  if (inboxUser && inboxPass) {
+    return {
+      host,
+      port,
+      user: inboxUser,
+      password: inboxPass,
+      secure,
+    }
+  }
+
+  const masterUser = getStringValue(serverImap?.username)
+  const masterPass = getStringValue(serverImap?.password)
+  if (masterUser && masterPass) {
+    return {
+      host,
+      port,
+      user: `${inbox.email}*${masterUser}`,
+      password: masterPass,
+      secure,
+    }
+  }
+
+  throw new Error('IMAP credentials are not configured for this inbox')
+}
+
+async function testImapConnection(
+  inbox: InboxRecord,
+  server: ServerRecord,
+): Promise<InboxConnectionProbeResult> {
+  const startTime = Date.now()
+  let client: ImapFlow | null = null
+
+  try {
+    const credentials = resolveImapCredentials(inbox, server)
+    client = new ImapFlow({
+      host: credentials.host,
+      port: credentials.port,
+      secure: credentials.secure,
+      auth: {
+        user: credentials.user,
+        pass: credentials.password,
+      },
+      tls: {
+        rejectUnauthorized: false,
+      },
+      logger: false,
+    })
+
+    await client.connect()
+    await client.mailboxOpen('INBOX')
+    await client.logout()
+
+    return {
+      success: true,
+      latencyMs: Date.now() - startTime,
+    }
+  } catch (error) {
+    if (client) {
+      await client.logout().catch(() => undefined)
+    }
+
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : 'IMAP connection failed',
+      latencyMs: Date.now() - startTime,
+    }
+  }
+}
+
+function isAuthConnectionError(error: string | undefined) {
+  if (!error) return false
+  const normalized = error.toLowerCase()
+  return [
+    'auth',
+    'authentication',
+    'credential',
+    'login',
+    'password',
+    'username',
+    'invalid user',
+  ].some((needle) => normalized.includes(needle))
+}
+
+async function syncInboxConnectionIssues(
+  organizationId: string,
+  inboxId: string,
+  result: {
+    smtp: InboxConnectionProbeResult
+    imap: InboxConnectionProbeResult
+  },
+) {
+  const issueTypesToResolve = ['connection_failed', 'auth_error']
+  const failures = [
+    { protocol: 'SMTP', result: result.smtp },
+    { protocol: 'IMAP', result: result.imap },
+  ].filter((probe) => !probe.result.success)
+
+  if (failures.length === 0) {
+    await inboxRepository.resolveIssuesByType(
+      organizationId,
+      inboxId,
+      issueTypesToResolve,
+    )
+    return
+  }
+
+  const authFailures = failures.filter((failure) =>
+    isAuthConnectionError(failure.result.error),
+  )
+  const transportFailures = failures.filter(
+    (failure) => !isAuthConnectionError(failure.result.error),
+  )
+
+  if (authFailures.length > 0) {
+    await inboxRepository.upsertIssue({
+      organizationId,
+      inboxId,
+      type: 'auth_error',
+      severity: 'error',
+      message: authFailures
+        .map(
+          (failure) =>
+            `${failure.protocol} authentication failed: ${failure.result.error}`,
+        )
+        .join(' | '),
+      details: result,
+    })
+  } else {
+    await inboxRepository.resolveIssuesByType(organizationId, inboxId, [
+      'auth_error',
+    ])
+  }
+
+  if (transportFailures.length > 0) {
+    await inboxRepository.upsertIssue({
+      organizationId,
+      inboxId,
+      type: 'connection_failed',
+      severity: 'warning',
+      message: transportFailures
+        .map(
+          (failure) =>
+            `${failure.protocol} connection failed: ${failure.result.error}`,
+        )
+        .join(' | '),
+      details: result,
+    })
+  } else {
+    await inboxRepository.resolveIssuesByType(organizationId, inboxId, [
+      'connection_failed',
+    ])
+  }
 }
 
 function isSmtpReachabilityError(message: string) {
@@ -2508,12 +2728,40 @@ export const testInboxConnection = async (
     }
   }
 
-  // TODO: Implement actual connection testing with nodemailer and imapflow
-  // For now, return mock success
-  return {
-    smtp: { success: true, latencyMs: 150 },
-    imap: { success: true, latencyMs: 200 },
+  const server = await serverRepository.findById(organizationId, inbox.serverId)
+  if (!server) {
+    const result = {
+      smtp: { success: false, error: 'Server not found for inbox' },
+      imap: { success: false, error: 'Server not found for inbox' },
+    }
+    await syncInboxConnectionIssues(organizationId, inboxId, result)
+    return result
   }
+
+  const [smtpProbe, imapProbe] = await Promise.all([
+    (async (): Promise<InboxConnectionProbeResult> => {
+      const smtpResult = await smtpSendService.testSmtpConnection(
+        smtpSendService.mergeInboxWithServer(inbox, server),
+      )
+      return {
+        success: smtpResult.success,
+        error: smtpResult.error,
+        latencyMs: smtpResult.responseTime,
+      }
+    })().catch((error) => ({
+      success: false,
+      error: error instanceof Error ? error.message : 'SMTP connection failed',
+    })),
+    testImapConnection(inbox, server),
+  ])
+
+  const result = {
+    smtp: smtpProbe,
+    imap: imapProbe,
+  }
+
+  await syncInboxConnectionIssues(organizationId, inboxId, result)
+  return result
 }
 
 export const bulkInboxOperation = async (
@@ -2560,62 +2808,92 @@ export const bulkInboxOperation = async (
   return { success: true, affected }
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = []
+  let nextIndex = 0
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    async () => {
+      while (nextIndex < items.length) {
+        const currentIndex = nextIndex
+        nextIndex += 1
+        results[currentIndex] = await mapper(items[currentIndex])
+      }
+    },
+  )
+
+  await Promise.all(workers)
+  return results
+}
+
 export const bulkRegisterSmartlead = async (
   data: BulkRegisterSmartleadRequest,
 ) => {
-  const results: BulkSmartleadRegistrationResult[] = []
-  let affected = 0
+  const results = await mapWithConcurrency(
+    data.inboxIds,
+    5,
+    async (inboxId): Promise<BulkSmartleadRegistrationResult> => {
+      try {
+        const inbox = await inboxRepository.findById(
+          data.organizationId,
+          inboxId,
+        )
+        if (!inbox) {
+          throw new Error('Inbox not found')
+        }
 
-  for (const inboxId of data.inboxIds) {
-    try {
-      const inbox = await inboxRepository.findById(data.organizationId, inboxId)
-      if (!inbox) {
-        throw new Error('Inbox not found')
+        await configureWarmup(data.organizationId, inboxId, {
+          provider: 'smartlead',
+          enabled: true,
+          totalWarmupPerDay: data.totalWarmupPerDay,
+          dailyRampUp: data.dailyRampUp,
+          replyRatePercent: data.replyRatePercent,
+        })
+
+        const warmupConfig = await toggleWarmup(
+          data.organizationId,
+          inboxId,
+          true,
+        )
+        const smartleadAccountId = warmupConfig?.smartleadAccountId as
+          | number
+          | undefined
+
+        return {
+          inboxId,
+          email: inbox.email,
+          status: 'registered',
+          detail: smartleadAccountId
+            ? `Registered in Smartlead as account ${smartleadAccountId}`
+            : 'Registered in Smartlead',
+          smartleadAccountId,
+        }
+      } catch (error) {
+        const inbox = await inboxRepository
+          .findById(data.organizationId, inboxId)
+          .catch(() => undefined)
+
+        return {
+          inboxId,
+          email: inbox?.email,
+          status: 'failed',
+          detail:
+            error instanceof Error
+              ? error.message
+              : 'Smartlead registration failed',
+        }
       }
+    },
+  )
 
-      await configureWarmup(data.organizationId, inboxId, {
-        provider: 'smartlead',
-        enabled: true,
-        totalWarmupPerDay: data.totalWarmupPerDay,
-        dailyRampUp: data.dailyRampUp,
-        replyRatePercent: data.replyRatePercent,
-      })
-
-      const warmupConfig = await toggleWarmup(
-        data.organizationId,
-        inboxId,
-        true,
-      )
-      const smartleadAccountId = warmupConfig?.smartleadAccountId as
-        | number
-        | undefined
-
-      affected += 1
-      results.push({
-        inboxId,
-        email: inbox.email,
-        status: 'registered',
-        detail: smartleadAccountId
-          ? `Registered in Smartlead as account ${smartleadAccountId}`
-          : 'Registered in Smartlead',
-        smartleadAccountId,
-      })
-    } catch (error) {
-      const inbox = await inboxRepository
-        .findById(data.organizationId, inboxId)
-        .catch(() => undefined)
-
-      results.push({
-        inboxId,
-        email: inbox?.email,
-        status: 'failed',
-        detail:
-          error instanceof Error
-            ? error.message
-            : 'Smartlead registration failed',
-      })
-    }
-  }
+  const affected = results.filter(
+    (result) => result.status === 'registered',
+  ).length
 
   return {
     success: results.every((result) => result.status === 'registered'),

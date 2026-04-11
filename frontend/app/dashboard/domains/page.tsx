@@ -1,23 +1,53 @@
-"use client";
+'use client'
 
-import { useState } from "react";
-import { Plus, Globe, MoreVertical, Trash2, CheckCircle, AlertCircle, Upload } from "lucide-react";
-import { useDomains, useDeleteDomain, useServers, type Domain } from "@/hooks/api/useServers";
-import { useClients } from "@/hooks/api/useSettings";
-import { toast } from "sonner";
-import Link from "next/link";
-import AddDomainModal from "@/components/servers/AddDomainModal";
-import BulkImportDomainsModal from "@/components/servers/BulkImportDomainsModal";
+import { useEffect, useMemo, useState } from 'react'
+import {
+  AlertCircle,
+  CheckCircle,
+  Globe,
+  MoreVertical,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react'
+import Link from 'next/link'
+import AddDomainModal from '@/components/servers/AddDomainModal'
+import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
+import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
+import { SearchSelect } from '@/components/ui/search-select'
+import {
+  useBulkDomainOperation,
+  useDeleteDomain,
+  useDomains,
+  useServers,
+  type Domain,
+} from '@/hooks/api/useServers'
+import { useClients } from '@/hooks/api/useSettings'
+import { toast } from 'sonner'
+
+function useDebouncedValue<T>(value: T, delay: number) {
+  const [debouncedValue, setDebouncedValue] = useState(value)
+
+  useEffect(() => {
+    const timeout = window.setTimeout(() => setDebouncedValue(value), delay)
+    return () => window.clearTimeout(timeout)
+  }, [value, delay])
+
+  return debouncedValue
+}
 
 function DnsStatusBadge({ domain }: { domain: Domain }) {
-  const dnsStatus = typeof domain.dnsStatus === 'string'
-    ? JSON.parse(domain.dnsStatus)
-    : domain.dnsStatus;
+  const dnsStatus =
+    typeof domain.dnsStatus === 'string'
+      ? JSON.parse(domain.dnsStatus)
+      : domain.dnsStatus
 
   const statusValues =
     dnsStatus && typeof dnsStatus === 'object'
       ? Object.values(dnsStatus as Record<string, unknown>)
-      : [];
+      : []
   const isVerified =
     !!domain.verifiedAt ||
     (statusValues.length > 0 &&
@@ -27,7 +57,7 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
           value !== null &&
           'verified' in value &&
           (value as { verified?: boolean }).verified === true,
-      ));
+      ))
 
   if (isVerified) {
     return (
@@ -35,7 +65,7 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
         <CheckCircle className="h-3.5 w-3.5" />
         Verified
       </span>
-    );
+    )
   }
 
   return (
@@ -43,53 +73,85 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
       <AlertCircle className="h-3.5 w-3.5" />
       Pending DNS
     </span>
-  );
+  )
 }
 
-function DomainRow({ domain, serverName, clientName, nameserverSummary, onDelete }: {
-  domain: Domain;
-  serverName?: string;
-  clientName?: string;
-  nameserverSummary?: string;
-  onDelete: (id: string) => void;
+function DomainRow({
+  domain,
+  selected,
+  onSelect,
+  onViewDns,
+  onDelete,
+}: {
+  domain: Domain
+  selected: boolean
+  onSelect: (id: string, selected: boolean) => void
+  onViewDns: (domain: Domain) => void
+  onDelete: (id: string) => void
 }) {
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false)
+  const serverLabel =
+    domain.serverName ?? domain.serverHostname ?? domain.serverId
+  const clientLabel = domain.clientName ?? '-'
 
   return (
-    <tr className="border-b border-border hover:bg-muted/30 transition-colors">
-      <td className="py-3 px-4">
+    <tr className="border-b border-border transition-colors hover:bg-muted/30">
+      <td className="w-10 px-4 py-3">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={(event) => onSelect(domain.id, event.target.checked)}
+          aria-label={`Select ${domain.name}`}
+          className="rounded border-border"
+        />
+      </td>
+      <td className="px-4 py-3">
         <div className="flex items-center gap-3">
           <Globe className="h-4 w-4 text-muted-foreground" />
           <Link
             href={`/dashboard/servers/${domain.serverId}`}
-            className="font-medium text-foreground hover:text-primary transition-colors"
+            className="font-medium text-foreground transition-colors hover:text-primary"
           >
             {domain.name}
           </Link>
         </div>
       </td>
-      <td className="py-3 px-4">
-        <span className="text-sm text-muted-foreground">{serverName || '-'}</span>
+      <td className="px-4 py-3">
+        <Link
+          href={`/dashboard/servers/${domain.serverId}`}
+          className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          {serverLabel}
+        </Link>
+        {domain.serverHostname && domain.serverHostname !== serverLabel && (
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            {domain.serverHostname}
+          </span>
+        )}
       </td>
-      <td className="py-3 px-4">
-        <span className="text-sm text-muted-foreground">{clientName || '-'}</span>
+      <td className="px-4 py-3">
+        <span className="text-sm text-muted-foreground">{clientLabel}</span>
       </td>
-      <td className="py-3 px-4">
+      <td className="px-4 py-3">
         <DnsStatusBadge domain={domain} />
       </td>
-      <td className="py-3 px-4">
-        <span className="text-sm text-muted-foreground">{nameserverSummary || 'Platform defaults'}</span>
-      </td>
-      <td className="py-3 px-4">
+      <td className="px-4 py-3">
         <span className="text-sm text-muted-foreground">
-          {domain.inboxCount ?? 0} {(domain.inboxCount ?? 0) === 1 ? 'mailbox' : 'mailboxes'}
+          {domain.nameserverSummary || 'Platform defaults'}
         </span>
       </td>
-      <td className="py-3 px-4">
+      <td className="px-4 py-3">
+        <span className="text-sm text-muted-foreground">
+          {domain.inboxCount ?? 0}{' '}
+          {(domain.inboxCount ?? 0) === 1 ? 'mailbox' : 'mailboxes'}
+        </span>
+      </td>
+      <td className="px-4 py-3">
         <div className="relative">
           <button
+            type="button"
             onClick={() => setMenuOpen(!menuOpen)}
-            className="p-1 hover:bg-muted rounded-lg transition-colors"
+            className="rounded-lg p-1 transition-colors hover:bg-muted"
           >
             <MoreVertical className="h-4 w-4 text-muted-foreground" />
           </button>
@@ -99,20 +161,32 @@ function DomainRow({ domain, serverName, clientName, nameserverSummary, onDelete
                 className="fixed inset-0 z-10"
                 onClick={() => setMenuOpen(false)}
               />
-              <div className="absolute right-0 mt-1 w-40 bg-card border border-border rounded-lg shadow-lg z-20">
+              <div className="absolute right-0 z-20 mt-1 w-40 rounded-lg border border-border bg-card shadow-lg">
                 <Link
                   href={`/dashboard/servers/${domain.serverId}`}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted"
                 >
                   <Globe className="h-4 w-4" />
                   View Server
                 </Link>
                 <button
+                  type="button"
                   onClick={() => {
-                    onDelete(domain.id);
-                    setMenuOpen(false);
+                    onViewDns(domain)
+                    setMenuOpen(false)
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted"
+                >
+                  <Globe className="h-4 w-4" />
+                  View DNS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDelete(domain.id)
+                    setMenuOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10"
                 >
                   <Trash2 className="h-4 w-4" />
                   Delete
@@ -123,93 +197,189 @@ function DomainRow({ domain, serverName, clientName, nameserverSummary, onDelete
         </div>
       </td>
     </tr>
-  );
+  )
 }
 
 export default function DomainsPage() {
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
-  const [clientFilter, setClientFilter] = useState("all");
-  const selectedClientId = clientFilter === "all" ? undefined : clientFilter;
-  const { data: domains, isLoading } = useDomains(undefined, selectedClientId);
-  const { data: servers } = useServers();
-  const { data: clients } = useClients();
-  const deleteDomain = useDeleteDomain();
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false)
+  const [domainSearch, setDomainSearch] = useState('')
+  const [serverFilterId, setServerFilterId] = useState<string | undefined>()
+  const [serverFilterLabel, setServerFilterLabel] = useState('')
+  const [serverFilterSearch, setServerFilterSearch] = useState('')
+  const [clientFilterId, setClientFilterId] = useState<string | undefined>()
+  const [clientFilterLabel, setClientFilterLabel] = useState('')
+  const [clientFilterSearch, setClientFilterSearch] = useState('')
+  const [assignClientId, setAssignClientId] = useState('')
+  const [assignClientLabel, setAssignClientLabel] = useState('')
+  const [assignClientSearch, setAssignClientSearch] = useState('')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedDnsDomain, setSelectedDnsDomain] = useState<Domain | null>(
+    null,
+  )
 
-  const serverMap = new Map(servers?.map(s => [s.id, s.name]) ?? []);
-  const clientMap = new Map(clients?.map((client) => [client.id, client.name]) ?? []);
-  const nameserverMap = new Map(
-    servers?.map((server) => {
-      const sshConfig =
-        typeof server.sshConfig === "string"
-          ? JSON.parse(server.sshConfig)
-          : server.sshConfig;
-      const nameservers = sshConfig?.nameservers as Array<{ host: string }> | undefined;
-      return [
-        server.id,
-        nameservers && nameservers.length > 0
-          ? nameservers.map((nameserver) => nameserver.host).join(", ")
-          : "Platform defaults",
-      ];
-    }) ?? []
-  );
+  const debouncedDomainSearch = useDebouncedValue(domainSearch.trim(), 300)
+  const {
+    data: domains,
+    isLoading,
+    isFetching,
+  } = useDomains(serverFilterId, clientFilterId, {
+    search: debouncedDomainSearch || undefined,
+  })
+  const { data: serverOptions, isLoading: isLoadingServers } = useServers(
+    undefined,
+    {
+      search: serverFilterSearch,
+      limit: 25,
+    },
+  )
+  const { data: clientOptions, isLoading: isLoadingClients } = useClients(
+    clientFilterSearch,
+    25,
+  )
+  const { data: assignClientOptions, isLoading: isLoadingAssignClients } =
+    useClients(assignClientSearch, 25)
+  const deleteDomain = useDeleteDomain()
+  const bulkDomainOperation = useBulkDomainOperation()
+
+  const visibleDomainIds = useMemo(
+    () => (domains ?? []).map((domain) => domain.id),
+    [domains],
+  )
+  const selectedVisibleIds = useMemo(
+    () => selectedIds.filter((id) => visibleDomainIds.includes(id)),
+    [selectedIds, visibleDomainIds],
+  )
+  const allVisibleSelected =
+    visibleDomainIds.length > 0 &&
+    selectedVisibleIds.length === visibleDomainIds.length
+  const filtersActive =
+    Boolean(clientFilterId) ||
+    Boolean(serverFilterId) ||
+    Boolean(domainSearch.trim())
 
   const handleDelete = async (domainId: string) => {
-    if (!confirm("Are you sure you want to delete this domain? This will also delete all associated mailboxes.")) {
-      return;
+    if (
+      !confirm(
+        'Are you sure you want to delete this domain? This will also delete all associated mailboxes.',
+      )
+    ) {
+      return
     }
 
     try {
-      await deleteDomain.mutateAsync(domainId);
-      toast.success("Domain deleted successfully");
+      await deleteDomain.mutateAsync(domainId)
+      setSelectedIds((current) => current.filter((id) => id !== domainId))
+      toast.success('Domain deleted successfully')
     } catch {
-      toast.error("Failed to delete domain");
+      toast.error('Failed to delete domain')
     }
-  };
+  }
+
+  const handleSelectOne = (id: string, selected: boolean) => {
+    setSelectedIds((current) =>
+      selected
+        ? [...new Set([...current, id])]
+        : current.filter((item) => item !== id),
+    )
+  }
+
+  const handleSelectAll = (selected: boolean) => {
+    setSelectedIds(selected ? visibleDomainIds : [])
+  }
+
+  const handleAssignClient = async () => {
+    if (!assignClientId) {
+      toast.error('Select a client profile first')
+      return
+    }
+
+    try {
+      const result = await bulkDomainOperation.mutateAsync({
+        action: 'assign_client',
+        domainIds: selectedVisibleIds,
+        clientId: assignClientId,
+      })
+      toast.success(
+        `Updated ${result.updated} domain${result.updated === 1 ? '' : 's'}`,
+      )
+      setSelectedIds([])
+      setAssignClientId('')
+      setAssignClientLabel('')
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to assign client',
+      )
+    }
+  }
+
+  const handleClearClient = async () => {
+    try {
+      const result = await bulkDomainOperation.mutateAsync({
+        action: 'clear_client',
+        domainIds: selectedVisibleIds,
+      })
+      toast.success(
+        `Updated ${result.updated} domain${result.updated === 1 ? '' : 's'}`,
+      )
+      setSelectedIds([])
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to clear client',
+      )
+    }
+  }
+
+  const clearFilters = () => {
+    setDomainSearch('')
+    setServerFilterId(undefined)
+    setServerFilterLabel('')
+    setServerFilterSearch('')
+    setClientFilterId(undefined)
+    setClientFilterLabel('')
+    setClientFilterSearch('')
+    setSelectedIds([])
+  }
 
   if (isLoading) {
     return (
       <div className="min-h-screen p-6">
-        <div className="max-w-7xl mx-auto">
+        <div className="mx-auto max-w-7xl">
           <div className="animate-pulse space-y-4">
-            <div className="h-8 w-48 bg-muted rounded"></div>
-            <div className="h-64 bg-muted rounded-xl"></div>
+            <div className="h-8 w-48 rounded bg-muted"></div>
+            <div className="h-64 rounded-xl bg-muted"></div>
           </div>
         </div>
       </div>
-    );
+    )
   }
 
   return (
     <div className="min-h-screen p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="flex items-center justify-between mb-6">
-          <h1 className="text-2xl font-bold text-foreground">
-            Domains ({domains?.length ?? 0})
-          </h1>
-          <div className="flex items-center gap-2">
-            <select
-              value={clientFilter}
-              onChange={(event) => setClientFilter(event.target.value)}
-              className="rounded-lg border border-border bg-background px-3 py-2 text-sm"
-            >
-              <option value="all">All clients</option>
-              {clients?.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
+      <div className="mx-auto max-w-7xl">
+        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div>
+            <h1 className="text-2xl font-bold text-foreground">
+              Domains ({domains?.length ?? 0})
+            </h1>
+            <p className="mt-1 text-sm text-muted-foreground">
+              All domains added across servers, with server and client
+              assignment.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => setIsBulkImportOpen(true)}
-              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+              className="flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <Upload className="h-4 w-4" />
               Import domains
             </button>
             <button
+              type="button"
               onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-2 border border-border px-4 py-2 rounded-lg hover:bg-muted/50 transition-colors"
+              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 transition-colors hover:bg-muted/50"
             >
               <Plus className="h-4 w-4" />
               Add one
@@ -217,81 +387,227 @@ export default function DomainsPage() {
           </div>
         </div>
 
+        <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(220px,1fr)_240px_240px_auto]">
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              value={domainSearch}
+              onChange={(event) => {
+                setDomainSearch(event.target.value)
+                setSelectedIds([])
+              }}
+              placeholder="Search domains, servers, or clients..."
+              className="h-10 w-full rounded-md border border-border bg-background pl-9 pr-3 text-sm outline-none focus:ring-2 focus:ring-ring"
+            />
+          </div>
+          <SearchSelect
+            value={serverFilterId}
+            selectedLabel={serverFilterLabel}
+            options={(serverOptions ?? []).map((server) => ({
+              value: server.id,
+              label: server.name,
+              description: server.hostname,
+            }))}
+            onValueChange={(value, option) => {
+              setServerFilterId(value)
+              setServerFilterLabel(option?.label ?? '')
+              setSelectedIds([])
+            }}
+            searchValue={serverFilterSearch}
+            onSearchChange={setServerFilterSearch}
+            placeholder="All servers"
+            searchPlaceholder="Search servers..."
+            emptyMessage="No servers found"
+            allLabel="All servers"
+            loading={isLoadingServers}
+          />
+          <SearchSelect
+            value={clientFilterId}
+            selectedLabel={clientFilterLabel}
+            options={(clientOptions ?? []).map((client) => ({
+              value: client.id,
+              label: client.name,
+              description: client.slug,
+            }))}
+            onValueChange={(value, option) => {
+              setClientFilterId(value)
+              setClientFilterLabel(option?.label ?? '')
+              setSelectedIds([])
+            }}
+            searchValue={clientFilterSearch}
+            onSearchChange={setClientFilterSearch}
+            placeholder="All clients"
+            searchPlaceholder="Search clients..."
+            emptyMessage="No clients found"
+            allLabel="All clients"
+            loading={isLoadingClients}
+          />
+          <button
+            type="button"
+            onClick={clearFilters}
+            disabled={!filtersActive}
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 text-sm transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <X className="h-4 w-4" />
+            Clear
+          </button>
+        </div>
+
+        {selectedVisibleIds.length > 0 && (
+          <div className="mb-4 flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3 lg:flex-row lg:items-center lg:justify-between">
+            <p className="text-sm font-medium text-foreground">
+              {selectedVisibleIds.length} selected
+            </p>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <SearchSelect
+                value={assignClientId}
+                selectedLabel={assignClientLabel}
+                options={(assignClientOptions ?? []).map((client) => ({
+                  value: client.id,
+                  label: client.name,
+                  description: client.slug,
+                }))}
+                onValueChange={(value, option) => {
+                  setAssignClientId(value ?? '')
+                  setAssignClientLabel(option?.label ?? '')
+                }}
+                searchValue={assignClientSearch}
+                onSearchChange={setAssignClientSearch}
+                placeholder="Select client profile"
+                searchPlaceholder="Search clients..."
+                emptyMessage="No clients found"
+                loading={isLoadingAssignClients}
+                className="sm:w-64"
+              />
+              <button
+                type="button"
+                onClick={handleAssignClient}
+                disabled={!assignClientId || bulkDomainOperation.isPending}
+                className="h-10 rounded-lg bg-primary px-4 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Assign client
+              </button>
+              <button
+                type="button"
+                onClick={handleClearClient}
+                disabled={bulkDomainOperation.isPending}
+                className="h-10 rounded-lg border border-border px-4 text-sm transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Clear client
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="h-10 px-3 text-sm text-muted-foreground transition-colors hover:text-foreground"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+
         {!domains || domains.length === 0 ? (
-          <div className="text-center py-16 bg-card border border-border rounded-xl">
-            <Globe className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-foreground mb-2">
-              {selectedClientId ? "No domains for this client" : "No domains yet"}
+          <div className="rounded-xl border border-border bg-card py-16 text-center">
+            <Globe className="mx-auto mb-4 h-12 w-12 text-muted-foreground" />
+            <h3 className="mb-2 text-lg font-semibold text-foreground">
+              {filtersActive
+                ? 'No domains match these filters'
+                : 'No domains yet'}
             </h3>
-            <p className="text-muted-foreground mb-6">
-              {selectedClientId
-                ? "Try a different client filter or add/import domains for this client."
-                : "Import domains to start setting up mailboxes"}
+            <p className="mb-6 text-muted-foreground">
+              {filtersActive
+                ? 'Clear the filters or import domains for the selected server and client.'
+                : 'Import domains to start setting up mailboxes.'}
             </p>
             <button
+              type="button"
               onClick={() => setIsBulkImportOpen(true)}
-              className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+              className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <Upload className="h-4 w-4" />
               Import domains
             </button>
           </div>
         ) : (
-          <div className="bg-card border border-border rounded-xl overflow-hidden">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border bg-muted/30">
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Domain
-                  </th>
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Server
-                  </th>
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Client
-                  </th>
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Status
-                  </th>
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Nameservers
-                  </th>
-                  <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
-                    Mailboxes
-                  </th>
-                  <th className="py-3 px-4 w-10"></th>
-                </tr>
-              </thead>
-              <tbody>
-                {domains.map((domain) => (
-                  <DomainRow
-                    key={domain.id}
-                    domain={domain}
-                    serverName={serverMap.get(domain.serverId)}
-                    clientName={domain.clientId ? clientMap.get(domain.clientId) : undefined}
-                    nameserverSummary={nameserverMap.get(domain.serverId)}
-                    onDelete={handleDelete}
-                  />
-                ))}
-              </tbody>
-            </table>
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            {isFetching && (
+              <div className="border-b border-border bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+                Refreshing domains...
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[980px]">
+                <thead>
+                  <tr className="border-b border-border bg-muted/30">
+                    <th className="w-10 px-4 py-3 text-left">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={(event) =>
+                          handleSelectAll(event.target.checked)
+                        }
+                        aria-label="Select all visible domains"
+                        className="rounded border-border"
+                      />
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Domain
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Server
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Client
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Status
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Nameservers
+                    </th>
+                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                      Mailboxes
+                    </th>
+                    <th className="w-10 px-4 py-3"></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {domains.map((domain) => (
+                    <DomainRow
+                      key={domain.id}
+                      domain={domain}
+                      selected={selectedIds.includes(domain.id)}
+                      onSelect={handleSelectOne}
+                      onViewDns={setSelectedDnsDomain}
+                      onDelete={handleDelete}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
 
         <AddDomainModal
-          key={`add-domain-${selectedClientId ?? "none"}`}
+          key={`add-domain-${clientFilterId ?? 'none'}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
-          clientId={selectedClientId}
+          clientId={clientFilterId}
         />
 
         <BulkImportDomainsModal
-          key={`bulk-domains-${selectedClientId ?? "none"}`}
+          key={`bulk-domains-${clientFilterId ?? 'none'}`}
           isOpen={isBulkImportOpen}
           onClose={() => setIsBulkImportOpen(false)}
-          clientId={selectedClientId}
+          clientId={clientFilterId}
+        />
+
+        <DnsRecordsModal
+          isOpen={!!selectedDnsDomain}
+          onClose={() => setSelectedDnsDomain(null)}
+          domain={selectedDnsDomain}
         />
       </div>
     </div>
-  );
+  )
 }

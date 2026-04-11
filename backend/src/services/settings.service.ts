@@ -129,8 +129,12 @@ const generateUniqueClientSlug = async (
 // Client services
 export const listClients = async (
   organizationId: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ): Promise<Client[]> => {
-  const clients = await clientRepo.getAllWithCounts(organizationId)
+  const clients = await clientRepo.getAllWithCounts(organizationId, options)
   return clients.map(mapClient)
 }
 

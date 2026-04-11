@@ -1,7 +1,7 @@
-"use client";
+'use client'
 
-import { useMemo, useState } from "react";
-import { Plus, Mail, Download, Search, Filter, Upload } from "lucide-react";
+import { useMemo, useState } from 'react'
+import { Plus, Mail, Download, Search, Filter, Upload } from 'lucide-react'
 import {
   useMailboxes,
   useMailboxesStats,
@@ -12,9 +12,10 @@ import {
   useTestMailboxConnection,
   useSendInboxEmail,
   type MailboxWithStats,
-} from "@/hooks/api/useMailboxes";
-import { useClients } from "@/hooks/api/useSettings";
-import { toast } from "sonner";
+} from '@/hooks/api/useMailboxes'
+import { useDomain } from '@/hooks/api/useServers'
+import { useClients } from '@/hooks/api/useSettings'
+import { toast } from 'sonner'
 import {
   MailboxesTable,
   BulkActionsBar,
@@ -23,76 +24,95 @@ import {
   SendEmailModal,
   InboxImapModal,
   type MailboxRowData,
-} from "@/components/mailboxes";
-import AddInboxModal from "@/components/servers/AddInboxModal";
-import BulkImportInboxesModal from "@/components/servers/BulkImportInboxesModal";
+} from '@/components/mailboxes'
+import AddInboxModal from '@/components/servers/AddInboxModal'
+import BulkImportInboxesModal from '@/components/servers/BulkImportInboxesModal'
+import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
 
-function StatsCard({ label, value, subtext }: { label: string; value: string | number; subtext?: string }) {
+function StatsCard({
+  label,
+  value,
+  subtext,
+}: {
+  label: string
+  value: string | number
+  subtext?: string
+}) {
   return (
     <div className="rounded-lg border bg-white p-4">
       <p className="text-sm text-gray-500">{label}</p>
       <p className="text-2xl font-semibold text-gray-900">{value}</p>
       {subtext && <p className="text-xs text-gray-400 mt-1">{subtext}</p>}
     </div>
-  );
+  )
 }
 
 export default function MailboxesPage() {
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false);
-  const [isConfigModalOpen, setIsConfigModalOpen] = useState(false);
-  const [isSmartleadModalOpen, setIsSmartleadModalOpen] = useState(false);
-  const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(null);
-  const [isSendEmailModalOpen, setIsSendEmailModalOpen] = useState(false);
-  const [sendEmailMailbox, setSendEmailMailbox] = useState<MailboxWithStats | null>(null);
-  const [isImapModalOpen, setIsImapModalOpen] = useState(false);
-  const [imapMailbox, setImapMailbox] = useState<MailboxWithStats | null>(null);
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-  const [warmupFilter, setWarmupFilter] = useState<string>("all");
-  const [clientFilter, setClientFilter] = useState<string>("all");
-  const selectedClientId = clientFilter === "all" ? undefined : clientFilter;
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [isBulkImportOpen, setIsBulkImportOpen] = useState(false)
+  const [isConfigModalOpen, setIsConfigModalOpen] = useState(false)
+  const [isSmartleadModalOpen, setIsSmartleadModalOpen] = useState(false)
+  const [configMailbox, setConfigMailbox] = useState<MailboxWithStats | null>(
+    null,
+  )
+  const [isSendEmailModalOpen, setIsSendEmailModalOpen] = useState(false)
+  const [sendEmailMailbox, setSendEmailMailbox] =
+    useState<MailboxWithStats | null>(null)
+  const [isImapModalOpen, setIsImapModalOpen] = useState(false)
+  const [imapMailbox, setImapMailbox] = useState<MailboxWithStats | null>(null)
+  const [dnsMailbox, setDnsMailbox] = useState<MailboxWithStats | null>(null)
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [searchQuery, setSearchQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [warmupFilter, setWarmupFilter] = useState<string>('all')
+  const [clientFilter, setClientFilter] = useState<string>('all')
+  const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
 
-  const { data: mailboxes, isLoading } = useMailboxes(selectedClientId);
-  const { data: stats } = useMailboxesStats(selectedClientId);
-  const { data: clients } = useClients();
-  const toggleWarmup = useToggleWarmup();
-  const configureWarmup = useConfigureWarmup();
-  const bulkOperation = useBulkMailboxOperation();
-  const deleteMailbox = useDeleteMailbox();
-  const testConnection = useTestMailboxConnection();
-  const sendInboxEmail = useSendInboxEmail();
+  const { data: mailboxes, isLoading } = useMailboxes(selectedClientId)
+  const { data: stats } = useMailboxesStats(selectedClientId)
+  const { data: dnsDomain, isLoading: isDnsDomainLoading } = useDomain(
+    dnsMailbox?.domainId,
+  )
+  const { data: clients } = useClients()
+  const toggleWarmup = useToggleWarmup()
+  const configureWarmup = useConfigureWarmup()
+  const bulkOperation = useBulkMailboxOperation()
+  const deleteMailbox = useDeleteMailbox()
+  const testConnection = useTestMailboxConnection()
+  const sendInboxEmail = useSendInboxEmail()
 
   // Filter mailboxes
   const filteredMailboxes = useMemo(() => {
-    if (!mailboxes) return [];
+    if (!mailboxes) return []
 
     return mailboxes.filter((m) => {
       // Search filter
       if (searchQuery) {
-        const query = searchQuery.toLowerCase();
-        if (!m.email.toLowerCase().includes(query) &&
-            !m.displayName.toLowerCase().includes(query) &&
-            !(m.serverName?.toLowerCase().includes(query)) &&
-            !(m.clientName?.toLowerCase().includes(query))) {
-          return false;
+        const query = searchQuery.toLowerCase()
+        if (
+          !m.email.toLowerCase().includes(query) &&
+          !m.displayName.toLowerCase().includes(query) &&
+          !m.serverName?.toLowerCase().includes(query) &&
+          !m.domainName?.toLowerCase().includes(query) &&
+          !m.clientName?.toLowerCase().includes(query)
+        ) {
+          return false
         }
       }
 
       // Status filter
-      if (statusFilter !== "all" && m.status !== statusFilter) {
-        return false;
+      if (statusFilter !== 'all' && m.status !== statusFilter) {
+        return false
       }
 
       // Warmup filter
-      if (warmupFilter === "enabled" && !m.warmupEnabled) return false;
-      if (warmupFilter === "disabled" && m.warmupEnabled) return false;
-      if (warmupFilter === "issues" && !m.hasIssue) return false;
+      if (warmupFilter === 'enabled' && !m.warmupEnabled) return false
+      if (warmupFilter === 'disabled' && m.warmupEnabled) return false
+      if (warmupFilter === 'issues' && !m.hasIssue) return false
 
-      return true;
-    });
-  }, [mailboxes, searchQuery, statusFilter, warmupFilter]);
+      return true
+    })
+  }, [mailboxes, searchQuery, statusFilter, warmupFilter])
 
   // Convert to table row data
   const tableData: MailboxRowData[] = useMemo(() => {
@@ -101,7 +121,9 @@ export default function MailboxesPage() {
       email: m.email,
       displayName: m.displayName,
       serverId: m.serverId,
+      domainId: m.domainId,
       serverName: m.serverName,
+      domainName: m.domainName,
       clientName: m.clientName,
       status: m.status,
       dailySent: m.dailySent,
@@ -111,183 +133,247 @@ export default function MailboxesPage() {
       hasIssue: m.hasIssue,
       issueSeverity: m.issueSeverity,
       issueMessage: m.issueMessage,
-    }));
-  }, [filteredMailboxes]);
+    }))
+  }, [filteredMailboxes])
   const visibleSelectedIds = useMemo(
-    () => selectedIds.filter((id) => tableData.some((mailbox) => mailbox.id === id)),
-    [selectedIds, tableData]
-  );
+    () =>
+      selectedIds.filter((id) =>
+        tableData.some((mailbox) => mailbox.id === id),
+      ),
+    [selectedIds, tableData],
+  )
 
   const handleSelectAll = (selected: boolean) => {
     if (selected) {
-      setSelectedIds(tableData.map((m) => m.id));
+      setSelectedIds(tableData.map((m) => m.id))
     } else {
-      setSelectedIds([]);
+      setSelectedIds([])
     }
-  };
+  }
 
   const handleSelectOne = (id: string, selected: boolean) => {
     if (selected) {
-      setSelectedIds([...selectedIds, id]);
+      setSelectedIds([...selectedIds, id])
     } else {
-      setSelectedIds(selectedIds.filter((i) => i !== id));
+      setSelectedIds(selectedIds.filter((i) => i !== id))
     }
-  };
+  }
 
   const handleToggleWarmup = async (id: string, enabled: boolean) => {
     try {
-      await toggleWarmup.mutateAsync({ inboxId: id, enabled });
-      toast.success(`Warmup ${enabled ? "enabled" : "disabled"}`);
+      await toggleWarmup.mutateAsync({ inboxId: id, enabled })
+      toast.success(`Warmup ${enabled ? 'enabled' : 'disabled'}`)
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Failed to update warmup status";
-      toast.error(msg);
+      const msg =
+        err instanceof Error ? err.message : 'Failed to update warmup status'
+      toast.error(msg)
     }
-  };
+  }
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this mailbox?")) return;
+    if (!confirm('Are you sure you want to delete this mailbox?')) return
     try {
-      await deleteMailbox.mutateAsync(id);
-      toast.success("Mailbox deleted successfully");
-      setSelectedIds(selectedIds.filter((i) => i !== id));
+      await deleteMailbox.mutateAsync(id)
+      toast.success('Mailbox deleted successfully')
+      setSelectedIds(selectedIds.filter((i) => i !== id))
     } catch {
-      toast.error("Failed to delete mailbox");
+      toast.error('Failed to delete mailbox')
     }
-  };
+  }
 
   const handleConfigure = (id: string) => {
-    const mailbox = mailboxes?.find((m) => m.id === id);
+    const mailbox = mailboxes?.find((m) => m.id === id)
     if (mailbox) {
-      setConfigMailbox(mailbox);
-      setIsConfigModalOpen(true);
+      setConfigMailbox(mailbox)
+      setIsConfigModalOpen(true)
     }
-  };
+  }
 
   const handleConfigureImap = (id: string) => {
-    const mailbox = mailboxes?.find((m) => m.id === id);
+    const mailbox = mailboxes?.find((m) => m.id === id)
     if (mailbox) {
-      setImapMailbox(mailbox);
-      setIsImapModalOpen(true);
+      setImapMailbox(mailbox)
+      setIsImapModalOpen(true)
     }
-  };
+  }
 
   const handleSendEmail = (id: string) => {
-    const mailbox = mailboxes?.find((m) => m.id === id);
+    const mailbox = mailboxes?.find((m) => m.id === id)
     if (mailbox) {
-      setSendEmailMailbox(mailbox);
-      setIsSendEmailModalOpen(true);
+      setSendEmailMailbox(mailbox)
+      setIsSendEmailModalOpen(true)
     }
-  };
+  }
 
-  const handleSendEmailSubmit = async (data: { to: string; subject: string; body: string }) => {
-    if (!sendEmailMailbox) return;
-    try {
-      await sendInboxEmail.mutateAsync({ inboxId: sendEmailMailbox.id, ...data });
-      toast.success(`Email sent to ${data.to}`);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to send email');
+  const handleViewDns = (id: string) => {
+    const mailbox = mailboxes?.find((m) => m.id === id)
+    if (mailbox) {
+      setDnsMailbox(mailbox)
     }
-  };
+  }
+
+  const handleSendEmailSubmit = async (data: {
+    to: string
+    subject: string
+    body: string
+  }) => {
+    if (!sendEmailMailbox) return
+    try {
+      await sendInboxEmail.mutateAsync({
+        inboxId: sendEmailMailbox.id,
+        ...data,
+      })
+      toast.success(`Email sent to ${data.to}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to send email')
+    }
+  }
 
   const handleTestConnection = async (id: string) => {
     try {
-      const result = await testConnection.mutateAsync(id);
+      const result = await testConnection.mutateAsync(id)
       if (result.smtp.success && result.imap.success) {
-        toast.success("Connection test successful!");
+        toast.success('Connection test successful!')
       } else if (result.smtp.success) {
-        toast.warning("SMTP connected, but IMAP failed");
+        toast.warning('SMTP connected, but IMAP failed')
       } else if (result.imap.success) {
-        toast.warning("IMAP connected, but SMTP failed");
+        toast.warning('IMAP connected, but SMTP failed')
       } else {
-        toast.error("Connection test failed");
+        toast.error('Connection test failed')
       }
     } catch {
-      toast.error("Failed to test connection");
+      toast.error('Failed to test connection')
     }
-  };
+  }
 
   const handleBulkEnableWarmup = async () => {
     try {
-      await bulkOperation.mutateAsync({ action: "enable_warmup", inboxIds: visibleSelectedIds });
-      toast.success(`Warmup enabled for ${visibleSelectedIds.length} mailbox(es)`);
-      setSelectedIds([]);
+      await bulkOperation.mutateAsync({
+        action: 'enable_warmup',
+        inboxIds: visibleSelectedIds,
+      })
+      toast.success(
+        `Warmup enabled for ${visibleSelectedIds.length} mailbox(es)`,
+      )
+      setSelectedIds([])
     } catch {
-      toast.error("Failed to enable warmup");
+      toast.error('Failed to enable warmup')
     }
-  };
+  }
 
   const handleBulkDisableWarmup = async () => {
     try {
-      await bulkOperation.mutateAsync({ action: "disable_warmup", inboxIds: visibleSelectedIds });
-      toast.success(`Warmup disabled for ${visibleSelectedIds.length} mailbox(es)`);
-      setSelectedIds([]);
+      await bulkOperation.mutateAsync({
+        action: 'disable_warmup',
+        inboxIds: visibleSelectedIds,
+      })
+      toast.success(
+        `Warmup disabled for ${visibleSelectedIds.length} mailbox(es)`,
+      )
+      setSelectedIds([])
     } catch {
-      toast.error("Failed to disable warmup");
+      toast.error('Failed to disable warmup')
     }
-  };
+  }
 
   const handleBulkDelete = async () => {
-    if (!confirm(`Are you sure you want to delete ${visibleSelectedIds.length} mailbox(es)?`)) return;
+    if (
+      !confirm(
+        `Are you sure you want to delete ${visibleSelectedIds.length} mailbox(es)?`,
+      )
+    )
+      return
     try {
-      await bulkOperation.mutateAsync({ action: "delete", inboxIds: visibleSelectedIds });
-      toast.success(`${visibleSelectedIds.length} mailbox(es) deleted`);
-      setSelectedIds([]);
+      await bulkOperation.mutateAsync({
+        action: 'delete',
+        inboxIds: visibleSelectedIds,
+      })
+      toast.success(`${visibleSelectedIds.length} mailbox(es) deleted`)
+      setSelectedIds([])
     } catch {
-      toast.error("Failed to delete mailboxes");
+      toast.error('Failed to delete mailboxes')
     }
-  };
+  }
 
-  const handleSaveWarmupConfig = async (config: Parameters<typeof configureWarmup.mutateAsync>[0]["data"]) => {
-    if (!configMailbox) return;
+  const handleSaveWarmupConfig = async (
+    config: Parameters<typeof configureWarmup.mutateAsync>[0]['data'],
+  ) => {
+    if (!configMailbox) return
     // First save the config JSON (settings, provider, params)
-    await configureWarmup.mutateAsync({ inboxId: configMailbox.id, data: config });
+    await configureWarmup.mutateAsync({
+      inboxId: configMailbox.id,
+      data: config,
+    })
 
     // If the enabled state changed, or provider is smartlead (which needs Smartlead API call),
     // also call toggleWarmup so the backend talks to Smartlead
-    const wasEnabled = configMailbox.warmupConfig?.enabled ?? false;
-    const isNowEnabled = config.enabled ?? wasEnabled;
-    const provider = config.provider ?? configMailbox.warmupConfig?.provider ?? 'seed_pool';
+    const wasEnabled = configMailbox.warmupConfig?.enabled ?? false
+    const isNowEnabled = config.enabled ?? wasEnabled
+    const provider =
+      config.provider ?? configMailbox.warmupConfig?.provider ?? 'seed_pool'
 
     if (provider === 'smartlead' || isNowEnabled !== wasEnabled) {
-      await toggleWarmup.mutateAsync({ inboxId: configMailbox.id, enabled: isNowEnabled });
+      await toggleWarmup.mutateAsync({
+        inboxId: configMailbox.id,
+        enabled: isNowEnabled,
+      })
     }
 
-    toast.success("Warmup configuration saved");
-  };
+    toast.success('Warmup configuration saved')
+  }
 
   const handleExport = () => {
     if (!filteredMailboxes || filteredMailboxes.length === 0) {
-      toast.error("No mailboxes to export");
-      return;
+      toast.error('No mailboxes to export')
+      return
     }
 
     const csvContent = [
-      ["Email", "Display Name", "Client", "Status", "Server", "Daily Sent", "Daily Limit", "Warmup Enabled", "Warmup Reputation", "Has Issue"].join(","),
-      ...filteredMailboxes.map(m => [
-        m.email,
-        m.displayName || "",
-        m.clientName || "",
-        m.status,
-        m.serverName || "",
-        m.dailySent,
-        m.dailyLimit,
-        m.warmupEnabled ? "Yes" : "No",
-        m.warmupEnabled && m.warmupReputation != null ? `${m.warmupReputation}%` : m.warmupEnabled ? "Not warmed" : "N/A",
-        m.hasIssue ? "Yes" : "No",
-      ].map(cell => `"${cell}"`).join(","))
-    ].join("\n");
+      [
+        'Email',
+        'Display Name',
+        'Client',
+        'Status',
+        'Server',
+        'Daily Sent',
+        'Daily Limit',
+        'Warmup Enabled',
+        'Warmup Reputation',
+        'Has Issue',
+      ].join(','),
+      ...filteredMailboxes.map((m) =>
+        [
+          m.email,
+          m.displayName || '',
+          m.clientName || '',
+          m.status,
+          m.serverName || '',
+          m.dailySent,
+          m.dailyLimit,
+          m.warmupEnabled ? 'Yes' : 'No',
+          m.warmupEnabled && m.warmupReputation != null
+            ? `${m.warmupReputation}%`
+            : m.warmupEnabled
+              ? 'Not warmed'
+              : 'N/A',
+          m.hasIssue ? 'Yes' : 'No',
+        ]
+          .map((cell) => `"${cell}"`)
+          .join(','),
+      ),
+    ].join('\n')
 
-    const blob = new Blob([csvContent], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "mailboxes.csv";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success("Mailboxes exported successfully");
-  };
+    const blob = new Blob([csvContent], { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'mailboxes.csv'
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+    toast.success('Mailboxes exported successfully')
+  }
 
   if (isLoading) {
     return (
@@ -304,7 +390,7 @@ export default function MailboxesPage() {
           </div>
         </div>
       </div>
-    );
+    )
   }
 
   return (
@@ -355,19 +441,23 @@ export default function MailboxesPage() {
             />
             <StatsCard
               label="Avg Reputation"
-              value={stats.avgWarmupReputation != null ? `${stats.avgWarmupReputation}%` : 'N/A'}
+              value={
+                stats.avgWarmupReputation != null
+                  ? `${stats.avgWarmupReputation}%`
+                  : 'N/A'
+              }
             />
             <StatsCard
               label="Issues"
               value={stats.withIssues}
-              subtext={stats.withIssues > 0 ? "Need attention" : "All healthy"}
+              subtext={stats.withIssues > 0 ? 'Need attention' : 'All healthy'}
             />
           </div>
         )}
 
         {/* Filters */}
-          <div className="flex items-center gap-4">
-            <div className="relative flex-1 max-w-md">
+        <div className="flex items-center gap-4">
+          <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
             <input
               type="text"
@@ -429,25 +519,33 @@ export default function MailboxesPage() {
           <div className="text-center py-16 bg-white border border-gray-200 rounded-xl">
             <Mail className="h-12 w-12 text-gray-400 mx-auto mb-4" />
             <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              {searchQuery || statusFilter !== "all" || warmupFilter !== "all"
-                || clientFilter !== "all"
-                ? "No mailboxes match your filters"
-                : "No mailboxes yet"}
+              {searchQuery ||
+              statusFilter !== 'all' ||
+              warmupFilter !== 'all' ||
+              clientFilter !== 'all'
+                ? 'No mailboxes match your filters'
+                : 'No mailboxes yet'}
             </h3>
             <p className="text-gray-500 mb-6">
-              {searchQuery || statusFilter !== "all" || warmupFilter !== "all" || clientFilter !== "all"
-                ? "Try adjusting your search or filters"
-                : "Import inboxes to start sending emails"}
+              {searchQuery ||
+              statusFilter !== 'all' ||
+              warmupFilter !== 'all' ||
+              clientFilter !== 'all'
+                ? 'Try adjusting your search or filters'
+                : 'Import inboxes to start sending emails'}
             </p>
-            {!searchQuery && statusFilter === "all" && warmupFilter === "all" && clientFilter === "all" && (
-              <button
-                onClick={() => setIsBulkImportOpen(true)}
-                className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
-              >
-                <Upload className="h-4 w-4" />
-                Import inboxes
-              </button>
-            )}
+            {!searchQuery &&
+              statusFilter === 'all' &&
+              warmupFilter === 'all' &&
+              clientFilter === 'all' && (
+                <button
+                  onClick={() => setIsBulkImportOpen(true)}
+                  className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+                >
+                  <Upload className="h-4 w-4" />
+                  Import inboxes
+                </button>
+              )}
           </div>
         ) : (
           <MailboxesTable
@@ -461,19 +559,20 @@ export default function MailboxesPage() {
             onConfigureImap={handleConfigureImap}
             onTestConnection={handleTestConnection}
             onSendEmail={handleSendEmail}
+            onViewDns={handleViewDns}
           />
         )}
 
         {/* Modals */}
         <AddInboxModal
-          key={`add-inbox-${selectedClientId ?? "none"}`}
+          key={`add-inbox-${selectedClientId ?? 'none'}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
           clientId={selectedClientId}
         />
 
         <BulkImportInboxesModal
-          key={`bulk-inboxes-${selectedClientId ?? "none"}`}
+          key={`bulk-inboxes-${selectedClientId ?? 'none'}`}
           isOpen={isBulkImportOpen}
           onClose={() => setIsBulkImportOpen(false)}
           clientId={selectedClientId}
@@ -489,8 +588,8 @@ export default function MailboxesPage() {
           <WarmupConfigModal
             isOpen={isConfigModalOpen}
             onClose={() => {
-              setIsConfigModalOpen(false);
-              setConfigMailbox(null);
+              setIsConfigModalOpen(false)
+              setConfigMailbox(null)
             }}
             mailboxEmail={configMailbox.email}
             currentConfig={configMailbox.warmupConfig}
@@ -502,8 +601,8 @@ export default function MailboxesPage() {
           <SendEmailModal
             isOpen={isSendEmailModalOpen}
             onClose={() => {
-              setIsSendEmailModalOpen(false);
-              setSendEmailMailbox(null);
+              setIsSendEmailModalOpen(false)
+              setSendEmailMailbox(null)
             }}
             fromEmail={sendEmailMailbox.email}
             onSend={handleSendEmailSubmit}
@@ -514,14 +613,30 @@ export default function MailboxesPage() {
           <InboxImapModal
             isOpen={isImapModalOpen}
             onClose={() => {
-              setIsImapModalOpen(false);
-              setImapMailbox(null);
+              setIsImapModalOpen(false)
+              setImapMailbox(null)
             }}
             serverId={imapMailbox.serverId}
             serverName={imapMailbox.serverName ?? imapMailbox.serverId}
           />
         )}
+
+        <DnsRecordsModal
+          isOpen={!!dnsMailbox}
+          onClose={() => setDnsMailbox(null)}
+          domain={
+            dnsDomain
+              ? {
+                  ...dnsDomain,
+                  serverName: dnsMailbox?.serverName,
+                  clientName: dnsMailbox?.clientName,
+                }
+              : dnsDomain
+          }
+          contextLabel={dnsMailbox?.email}
+          isLoading={isDnsDomainLoading}
+        />
       </div>
     </div>
-  );
+  )
 }

@@ -77,6 +77,8 @@ export const ListIntegrationsRequestSchema = z.object({
 
 export const ListClientsRequestSchema = z.object({
   organizationId: z.string(),
+  search: z.string().trim().optional(),
+  limit: z.coerce.number().int().min(1).max(100).optional(),
 })
 
 export const CreateClientRequestSchema = z.object({

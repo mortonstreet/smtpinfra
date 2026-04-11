@@ -14,6 +14,7 @@ import {
   UpdateDomainRequest,
   DeleteDomainRequest,
   VerifyDomainDnsRequest,
+  BulkDomainOperationRequest,
   BulkImportDomainsRequest,
   GetInboxesRequest,
   GetInboxRequest,
@@ -41,6 +42,10 @@ export const getServersController: AuthRequestHandler<
   const servers = await serverService.getServers(
     req.validated.organizationId,
     req.validated.clientId,
+    {
+      search: req.validated.search,
+      limit: req.validated.limit,
+    },
   )
   return res.json({ servers })
 }
@@ -156,6 +161,10 @@ export const getDomainsController: AuthRequestHandler<
     req.validated.organizationId,
     req.validated.serverId,
     req.validated.clientId,
+    {
+      search: req.validated.search,
+      limit: req.validated.limit,
+    },
   )
   return res.json({ domains })
 }
@@ -198,16 +207,23 @@ export const createDomainController: AuthRequestHandler<
 export const updateDomainController: AuthRequestHandler<
   UpdateDomainRequest
 > = async (req, res) => {
-  const { organizationId, domainId, ...data } = req.validated
-  const domain = await serverService.updateDomain(
-    organizationId,
-    domainId,
-    data,
-  )
-  if (!domain) {
-    return res.status(404).json({ error: 'Domain not found' })
+  try {
+    const { organizationId, domainId, ...data } = req.validated
+    const domain = await serverService.updateDomain(
+      organizationId,
+      domainId,
+      data,
+    )
+    if (!domain) {
+      return res.status(404).json({ error: 'Domain not found' })
+    }
+    return res.json({ domain })
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
   }
-  return res.json({ domain })
 }
 
 export const deleteDomainController: AuthRequestHandler<
@@ -240,6 +256,20 @@ export const verifyDomainDnsController: AuthRequestHandler<
   }
 }
 
+export const bulkDomainOperationController: AuthRequestHandler<
+  BulkDomainOperationRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.bulkDomainOperation(req.validated)
+    return res.json(result)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
 export const bulkImportDomainsController: AuthRequestHandler<
   BulkImportDomainsRequest
 > = async (req, res) => {
@@ -256,6 +286,10 @@ export const getInboxesController: AuthRequestHandler<
     req.validated.serverId,
     req.validated.domainId,
     req.validated.clientId,
+    {
+      search: req.validated.search,
+      limit: req.validated.limit,
+    },
   )
   return res.json({ inboxes })
 }

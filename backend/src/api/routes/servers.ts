@@ -19,6 +19,7 @@ import {
   UpdateDomainRequestSchema,
   DeleteDomainRequestSchema,
   VerifyDomainDnsRequestSchema,
+  BulkDomainOperationRequestSchema,
   BulkImportDomainsRequestSchema,
   GetInboxesRequestSchema,
   GetInboxRequestSchema,
@@ -52,6 +53,7 @@ import {
   updateDomainController,
   deleteDomainController,
   verifyDomainDnsController,
+  bulkDomainOperationController,
   bulkImportDomainsController,
   getInboxesController,
   getInboxController,
@@ -162,6 +164,14 @@ router.post(
   validateAndMerge(BulkImportDomainsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkImportDomainsController),
+)
+
+router.post(
+  '/:organizationId/domains/bulk',
+  withBetterAuth,
+  validateAndMerge(BulkDomainOperationRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(bulkDomainOperationController),
 )
 
 router.patch(

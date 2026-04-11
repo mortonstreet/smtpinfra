@@ -11,6 +11,10 @@ import {
 export const findAll = async (
   organizationId: string,
   clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ): Promise<DBServer[]> => {
   try {
     let query = db
@@ -21,15 +25,48 @@ export const findAll = async (
       query = query.where('clientId', '=', clientId)
     }
 
+    const search = options?.search?.trim()
+    if (search) {
+      const term = `%${search}%`
+      query = query.where((eb) =>
+        eb.or([
+          eb('name', 'ilike', term),
+          eb('hostname', 'ilike', term),
+          eb('ipAddress', 'ilike', term),
+          eb('provider', 'ilike', term),
+        ]),
+      )
+    }
+
+    if (options?.limit) {
+      query = query.limit(options.limit)
+    }
+
     return await query.selectAll().orderBy('createdAt', 'desc').execute()
   } catch (error) {
     if (clientId && isLegacyClientSchemaError(error)) {
-      return await db
+      let query = db
         .selectFrom('server')
         .where('organizationId', '=', organizationId)
-        .selectAll()
-        .orderBy('createdAt', 'desc')
-        .execute()
+
+      const search = options?.search?.trim()
+      if (search) {
+        const term = `%${search}%`
+        query = query.where((eb) =>
+          eb.or([
+            eb('name', 'ilike', term),
+            eb('hostname', 'ilike', term),
+            eb('ipAddress', 'ilike', term),
+            eb('provider', 'ilike', term),
+          ]),
+        )
+      }
+
+      if (options?.limit) {
+        query = query.limit(options.limit)
+      }
+
+      return await query.selectAll().orderBy('createdAt', 'desc').execute()
     }
     throw error
   }
@@ -172,8 +209,12 @@ export const getServerWithCounts = async (
 export const getAllServersWithCounts = async (
   organizationId: string,
   clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ) => {
-  const servers = await findAll(organizationId, clientId)
+  const servers = await findAll(organizationId, clientId, options)
 
   const serversWithCounts = await Promise.all(
     servers.map(async (server) => {

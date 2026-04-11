@@ -82,12 +82,26 @@ export interface BulkDomainImportSummary {
   created: number
   skipped: number
   failed: number
+  inboxCreated?: number
+  inboxSkipped?: number
+  inboxFailed?: number
   results: Array<{
     rowNumber: number
     domain?: string
     serverId?: string
     status: 'created' | 'skipped' | 'failed'
     detail: string
+    inboxes?: {
+      created: number
+      skipped: number
+      failed: number
+      results?: Array<{
+        rowNumber: number
+        email?: string
+        status: 'created' | 'skipped' | 'failed'
+        detail: string
+      }>
+    }
   }>
 }
 
@@ -102,6 +116,13 @@ export interface BulkInboxImportSummary {
     status: 'created' | 'skipped' | 'failed'
     detail: string
   }>
+}
+
+export interface BulkDomainOperationSummary {
+  success: boolean
+  updated: number
+  skipped: number
+  inboxesUpdated: number
 }
 
 export interface Server {
@@ -137,6 +158,10 @@ export interface Domain {
   createdAt: string
   updatedAt: string
   inboxCount?: number
+  serverName?: string | null
+  serverHostname?: string | null
+  clientName?: string | null
+  nameserverSummary?: string | null
 }
 
 export interface Inbox {
@@ -190,7 +215,14 @@ interface CreateDomainData {
 }
 
 interface UpdateDomainData {
+  clientId?: string | null
   dnsRecords?: Record<string, unknown>
+}
+
+interface BulkDomainOperationData {
+  action: 'assign_client' | 'clear_client'
+  domainIds: string[]
+  clientId?: string
 }
 
 interface CreateInboxData {
@@ -253,10 +285,13 @@ interface BulkImportDomainsData {
   clientId?: string
   skipExisting?: boolean
   waitForProvisioning?: boolean
+  autoCreateInboxes?: boolean
+  inboxFirstName?: string
+  inboxLastName?: string
 }
 
 interface BulkImportInboxesData {
-  csvContent: string
+  csvContent?: string
   serverId?: string
   domainId?: string
   clientId?: string
@@ -267,6 +302,10 @@ interface BulkImportInboxesData {
     | 'first_last'
     | 'f.last'
     | 'firstl'
+  useStandardNaming?: boolean
+  expandAcrossClientDomains?: boolean
+  inboxFirstName?: string
+  inboxLastName?: string
   skipExisting?: boolean
   waitForProvisioning?: boolean
 }
@@ -326,15 +365,34 @@ const invalidateMailboxLists = (queryClient: QueryClient, orgId?: string) => {
 }
 
 // Servers hooks
-export function useServers(clientId?: string) {
+export function useServers(
+  clientId?: string,
+  filters?: {
+    search?: string
+    limit?: number
+  },
+) {
   const activeOrganization = useActiveOrganization()
   const orgId = activeOrganization?.data?.id
+  const queryFilters = filters
+    ? {
+        ...(filters.search ? { search: filters.search } : {}),
+        ...(filters.limit ? { limit: filters.limit } : {}),
+      }
+    : undefined
+  const effectiveFilters =
+    queryFilters && Object.keys(queryFilters).length > 0
+      ? queryFilters
+      : undefined
 
   return useQuery({
-    queryKey: QUERY_KEYS.servers(orgId, clientId),
+    queryKey: QUERY_KEYS.servers(orgId, clientId, effectiveFilters),
     queryFn: async () => {
       const result = await get<{ servers: Server[] }>(
-        ENDPOINTS.SERVERS.LIST(orgId!, clientId),
+        ENDPOINTS.SERVERS.LIST(orgId!, {
+          clientId,
+          ...effectiveFilters,
+        }),
       )
       return result.servers ?? []
     },
@@ -460,15 +518,32 @@ export function useTestServerProvisioning() {
 }
 
 // Domains hooks
-export function useDomains(serverId?: string, clientId?: string) {
+export function useDomains(
+  serverId?: string,
+  clientId?: string,
+  filters?: {
+    search?: string
+    limit?: number
+  },
+) {
   const activeOrganization = useActiveOrganization()
   const orgId = activeOrganization?.data?.id
+  const queryFilters = filters
+    ? {
+        ...(filters.search ? { search: filters.search } : {}),
+        ...(filters.limit ? { limit: filters.limit } : {}),
+      }
+    : undefined
+  const effectiveFilters =
+    queryFilters && Object.keys(queryFilters).length > 0
+      ? queryFilters
+      : undefined
 
   return useQuery({
-    queryKey: QUERY_KEYS.domains(orgId, serverId, clientId),
+    queryKey: QUERY_KEYS.domains(orgId, serverId, clientId, effectiveFilters),
     queryFn: async () => {
       const result = await get<{ domains: Domain[] }>(
-        ENDPOINTS.DOMAINS.LIST(orgId!, serverId, clientId),
+        ENDPOINTS.DOMAINS.LIST(orgId!, serverId, clientId, effectiveFilters),
       )
       return result.domains
     },
@@ -526,6 +601,8 @@ export function useBulkImportDomains() {
     },
     onSuccess: (result, variables) => {
       invalidateDomainLists(queryClient, orgId)
+      invalidateInboxLists(queryClient, orgId)
+      invalidateMailboxLists(queryClient, orgId)
       invalidateInfrastructureCounts(queryClient, orgId, variables.serverId)
 
       const serverIds = new Set(
@@ -536,6 +613,29 @@ export function useBulkImportDomains() {
       serverIds.forEach((serverId) =>
         invalidateServerDetailQueries(queryClient, orgId, serverId),
       )
+    },
+  })
+}
+
+export function useBulkDomainOperation() {
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (data: BulkDomainOperationData) => {
+      return await post<BulkDomainOperationSummary>(
+        ENDPOINTS.DOMAINS.BULK(orgId!),
+        data,
+      )
+    },
+    onSuccess: () => {
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInboxLists(queryClient, orgId)
+      invalidateMailboxLists(queryClient, orgId)
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.workspaceClients(orgId),
+      })
     },
   })
 }
@@ -561,6 +661,8 @@ export function useUpdateDomain() {
     },
     onSuccess: (_, { domainId }) => {
       invalidateDomainLists(queryClient, orgId)
+      invalidateInboxLists(queryClient, orgId)
+      invalidateMailboxLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.domain(orgId, domainId),
       })
@@ -612,15 +714,41 @@ export function useInboxes(
   serverId?: string,
   domainId?: string,
   clientId?: string,
+  filters?: {
+    search?: string
+    limit?: number
+  },
 ) {
   const activeOrganization = useActiveOrganization()
   const orgId = activeOrganization?.data?.id
+  const queryFilters = filters
+    ? {
+        ...(filters.search ? { search: filters.search } : {}),
+        ...(filters.limit ? { limit: filters.limit } : {}),
+      }
+    : undefined
+  const effectiveFilters =
+    queryFilters && Object.keys(queryFilters).length > 0
+      ? queryFilters
+      : undefined
 
   return useQuery({
-    queryKey: QUERY_KEYS.inboxes(orgId, serverId, domainId, clientId),
+    queryKey: QUERY_KEYS.inboxes(
+      orgId,
+      serverId,
+      domainId,
+      clientId,
+      effectiveFilters,
+    ),
     queryFn: async () => {
       const result = await get<{ inboxes: Inbox[] }>(
-        ENDPOINTS.INBOXES.LIST(orgId!, serverId, domainId, clientId),
+        ENDPOINTS.INBOXES.LIST(
+          orgId!,
+          serverId,
+          domainId,
+          clientId,
+          effectiveFilters,
+        ),
       )
       return result.inboxes
     },

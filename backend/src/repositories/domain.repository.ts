@@ -8,6 +8,14 @@ import {
   omitNullClientId,
 } from './clientSchemaCompat'
 
+export type DomainWithInfrastructure = DBDomain & {
+  inboxCount: number
+  serverName: string | null
+  serverHostname: string | null
+  serverSshConfig: unknown | null
+  clientName: string | null
+}
+
 export const findAll = async (organizationId: string): Promise<DBDomain[]> => {
   return await db
     .selectFrom('domain')
@@ -116,6 +124,29 @@ export const update = async (
   }
 }
 
+export const updateClientByIds = async (
+  organizationId: string,
+  ids: string[],
+  clientId: string | null,
+): Promise<DBDomain[]> => {
+  if (ids.length === 0) return []
+
+  try {
+    return await db
+      .updateTable('domain')
+      .set(withTimestamps({ clientId }))
+      .where('organizationId', '=', organizationId)
+      .where('id', 'in', ids)
+      .returningAll()
+      .execute()
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      return []
+    }
+    throw error
+  }
+}
+
 export const remove = async (
   organizationId: string,
   id: string,
@@ -151,11 +182,31 @@ export const getDomainsWithInboxCount = async (
   organizationId: string,
   serverId?: string,
   clientId?: string,
-) => {
-  const buildQuery = (includeClientFilter: boolean) => {
-    let query = db
+  options?: {
+    search?: string
+    limit?: number
+  },
+): Promise<DomainWithInfrastructure[]> => {
+  const inboxCounts = db
+    .selectFrom('inbox')
+    .where('inbox.organizationId', '=', organizationId)
+    .select(['inbox.domainId', sql<number>`count(*)::int`.as('inbox_count')])
+    .groupBy('inbox.domainId')
+    .as('inbox_counts')
+
+  const buildQuery = (
+    includeClientFields: boolean,
+    includeClientFilter: boolean,
+  ) => {
+    let query: any = db
       .selectFrom('domain')
+      .innerJoin('server', 'domain.serverId', 'server.id')
+      .leftJoin(inboxCounts, 'inbox_counts.domainId', 'domain.id')
       .where('domain.organizationId', '=', organizationId)
+
+    if (includeClientFields) {
+      query = query.leftJoin('client', 'domain.clientId', 'client.id')
+    }
 
     if (serverId) {
       query = query.where('domain.serverId', '=', serverId)
@@ -165,42 +216,62 @@ export const getDomainsWithInboxCount = async (
       query = query.where('domain.clientId', '=', clientId)
     }
 
+    const search = options?.search?.trim()
+    if (search) {
+      const term = `%${search}%`
+      query = query.where((eb: any) =>
+        eb.or([
+          eb('domain.name', 'ilike', term),
+          eb('server.name', 'ilike', term),
+          eb('server.hostname', 'ilike', term),
+          eb('server.ipAddress', 'ilike', term),
+          ...(includeClientFields ? [eb('client.name', 'ilike', term)] : []),
+        ]),
+      )
+    }
+
+    if (options?.limit) {
+      query = query.limit(options.limit)
+    }
+
     return query
   }
 
-  let domains: DBDomain[]
+  let domains: DomainWithInfrastructure[]
 
   try {
-    domains = await buildQuery(true)
-      .selectAll()
-      .orderBy('createdAt', 'desc')
+    domains = await buildQuery(true, true)
+      .selectAll('domain')
+      .select([
+        'server.name as serverName',
+        'server.hostname as serverHostname',
+        'server.sshConfig as serverSshConfig',
+        'client.name as clientName',
+        sql<number>`coalesce(${sql.ref('inbox_counts.inbox_count')}, 0)`.as(
+          'inboxCount',
+        ),
+      ])
+      .orderBy('domain.createdAt', 'desc')
       .execute()
   } catch (error) {
-    if (clientId && isLegacyClientSchemaError(error)) {
-      domains = await buildQuery(false)
-        .selectAll()
-        .orderBy('createdAt', 'desc')
+    if (isLegacyClientSchemaError(error)) {
+      domains = await buildQuery(false, false)
+        .selectAll('domain')
+        .select([
+          'server.name as serverName',
+          'server.hostname as serverHostname',
+          'server.sshConfig as serverSshConfig',
+          sql<string | null>`null`.as('clientName'),
+          sql<number>`coalesce(${sql.ref('inbox_counts.inbox_count')}, 0)`.as(
+            'inboxCount',
+          ),
+        ])
+        .orderBy('domain.createdAt', 'desc')
         .execute()
     } else {
       throw error
     }
   }
 
-  const domainsWithCounts = await Promise.all(
-    domains.map(async (domain) => {
-      const inboxCount = await db
-        .selectFrom('inbox')
-        .where('organizationId', '=', organizationId)
-        .where('domainId', '=', domain.id)
-        .select(sql<number>`count(*)::int`.as('count'))
-        .executeTakeFirst()
-
-      return {
-        ...domain,
-        inboxCount: inboxCount?.count ?? 0,
-      }
-    }),
-  )
-
-  return domainsWithCounts
+  return domains
 }

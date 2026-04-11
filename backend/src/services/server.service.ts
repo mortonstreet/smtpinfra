@@ -25,6 +25,7 @@ import {
   UpdateDomainRequest,
   CreateInboxRequest,
   UpdateInboxRequest,
+  BulkDomainOperationRequest,
   BulkImportDomainsRequest,
   BulkImportInboxesRequest,
   BulkRegisterSmartleadRequest,
@@ -111,6 +112,10 @@ type InboxRecord = NonNullable<
 type ServerRecord = NonNullable<
   Awaited<ReturnType<typeof serverRepository.findById>>
 >
+type DomainRecord = NonNullable<
+  Awaited<ReturnType<typeof domainRepository.findById>>
+>
+type ClientRecord = Awaited<ReturnType<typeof clientRepository.findAll>>[number]
 
 interface ResolvedImapCredentials {
   host: string
@@ -127,6 +132,12 @@ export interface BulkDomainImportResult {
   status: CsvImportStatus
   detail: string
   provisioning?: DomainProvisionResult
+  inboxes?: {
+    created: number
+    skipped: number
+    failed: number
+    results: BulkInboxImportResult[]
+  }
 }
 
 export interface BulkInboxImportResult {
@@ -135,6 +146,10 @@ export interface BulkInboxImportResult {
   status: CsvImportStatus
   detail: string
   provisioning?: InboxProvisioningResult
+  connectionTest?: {
+    smtp: InboxConnectionProbeResult
+    imap: InboxConnectionProbeResult
+  }
 }
 
 export interface BulkSmartleadRegistrationResult {
@@ -160,6 +175,13 @@ function parseObject<T>(value: unknown): T | null {
 
 function parseSshConfig(value: unknown): ParsedSshConfig | null {
   return parseObject<ParsedSshConfig>(value)
+}
+
+function summarizeNameservers(value: unknown) {
+  const sshConfig = parseSshConfig(value)
+  const nameservers = sshConfig?.nameservers ?? []
+  if (nameservers.length === 0) return 'Platform defaults'
+  return nameservers.map((nameserver) => nameserver.host).join(', ')
 }
 
 function getStringValue(value: unknown): string | undefined {
@@ -486,6 +508,15 @@ const DOMAIN_IMPORT_COLUMNS = [
   'clientId',
   'client',
   'clientSlug',
+  'firstName',
+  'first',
+  'lastName',
+  'last',
+  'inboxFirstName',
+  'inboxLastName',
+  'displayName',
+  'fullName',
+  'senderName',
 ] as const
 
 const INBOX_IMPORT_COLUMNS = [
@@ -718,6 +749,145 @@ function buildDisplayName(row: CsvRow, localPart: string): string {
   return derived || localPart
 }
 
+const DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME = 'firstname'
+const DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME = 'lastname'
+
+function formatDisplayNameSegment(value: string): string {
+  return value
+    .replace(/[._-]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((part) => `${part.slice(0, 1).toUpperCase()}${part.slice(1)}`)
+    .join(' ')
+}
+
+function resolveBulkDomainInboxIdentity(
+  row: CsvRow,
+  data: {
+    inboxFirstName?: string
+    inboxLastName?: string
+  },
+) {
+  const rawFirstName =
+    pickField(row, ['inboxFirstName', 'firstName', 'first']) ??
+    data.inboxFirstName ??
+    DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME
+  const rawLastName =
+    pickField(row, ['inboxLastName', 'lastName', 'last']) ??
+    data.inboxLastName ??
+    DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME
+  const firstName =
+    sanitizeLocalPartSegment(rawFirstName) ||
+    DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME
+  const lastName =
+    sanitizeLocalPartSegment(rawLastName) || DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME
+  const explicitDisplayName = pickField(row, [
+    'displayName',
+    'senderName',
+    'fullName',
+  ])
+
+  return {
+    firstName,
+    lastName,
+    displayName:
+      explicitDisplayName ??
+      [
+        formatDisplayNameSegment(rawFirstName),
+        formatDisplayNameSegment(rawLastName),
+      ]
+        .filter(Boolean)
+        .join(' '),
+  }
+}
+
+function buildStandardBulkDomainLocalParts(
+  identity: ReturnType<typeof resolveBulkDomainInboxIdentity>,
+) {
+  const localParts = [
+    `${identity.firstName.slice(0, 1)}${identity.lastName}`,
+    [identity.firstName, identity.lastName].filter(Boolean).join('.'),
+    identity.firstName,
+    `${identity.firstName}${identity.lastName}`,
+  ].filter(Boolean)
+
+  return Array.from(new Set(localParts))
+}
+
+function formatCountLabel(
+  count: number,
+  singular: string,
+  plural = `${singular}s`,
+): string {
+  return `${count} ${count === 1 ? singular : plural}`
+}
+
+function appendInboxSummary(
+  detail: string,
+  inboxes?: BulkDomainImportResult['inboxes'],
+) {
+  if (!inboxes) return detail
+
+  const parts = [
+    inboxes.created > 0
+      ? `${formatCountLabel(inboxes.created, 'inbox', 'inboxes')} provisioned`
+      : undefined,
+    inboxes.skipped > 0
+      ? `${formatCountLabel(
+          inboxes.skipped,
+          'existing inbox',
+          'existing inboxes',
+        )} skipped`
+      : undefined,
+    inboxes.failed > 0
+      ? `${formatCountLabel(inboxes.failed, 'inbox', 'inboxes')} failed`
+      : undefined,
+  ].filter(Boolean)
+
+  return parts.length ? `${detail}; ${parts.join(', ')}` : detail
+}
+
+function summarizeInboxConnectionTest(result: {
+  smtp: InboxConnectionProbeResult
+  imap: InboxConnectionProbeResult
+}) {
+  if (result.smtp.success && result.imap.success) {
+    return 'SMTP and IMAP tested'
+  }
+
+  if (result.smtp.success && !result.imap.success) {
+    return `SMTP tested; IMAP failed: ${result.imap.error ?? 'unknown error'}`
+  }
+
+  if (!result.smtp.success && result.imap.success) {
+    return `IMAP tested; SMTP failed: ${result.smtp.error ?? 'unknown error'}`
+  }
+
+  return `SMTP failed: ${result.smtp.error ?? 'unknown error'}; IMAP failed: ${
+    result.imap.error ?? 'unknown error'
+  }`
+}
+
+async function testCreatedInboxConnection(
+  organizationId: string,
+  inboxId: string,
+) {
+  try {
+    const connectionTest = await testInboxConnection(organizationId, inboxId)
+    return {
+      connectionTest,
+      summary: summarizeInboxConnectionTest(connectionTest),
+    }
+  } catch (error) {
+    const summary =
+      error instanceof Error ? error.message : 'Connection test failed'
+    return {
+      connectionTest: undefined,
+      summary: `Connection test failed: ${summary}`,
+    }
+  }
+}
+
 function normalizeRef(value: string): string {
   return value.trim().toLowerCase()
 }
@@ -813,10 +983,18 @@ async function logServerConnectionSafe(
 }
 
 // Server operations
-export const getServers = async (organizationId: string, clientId?: string) => {
+export const getServers = async (
+  organizationId: string,
+  clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
+) => {
   return await serverRepository.getAllServersWithCounts(
     organizationId,
     clientId,
+    options,
   )
 }
 
@@ -1432,12 +1610,22 @@ export const getDomains = async (
   organizationId: string,
   serverId?: string,
   clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ) => {
-  return await domainRepository.getDomainsWithInboxCount(
+  const domains = await domainRepository.getDomainsWithInboxCount(
     organizationId,
     serverId,
     clientId,
+    options,
   )
+
+  return domains.map(({ serverSshConfig, ...domain }) => ({
+    ...domain,
+    nameserverSummary: summarizeNameservers(serverSshConfig),
+  }))
 }
 
 export const getDomain = async (organizationId: string, domainId: string) => {
@@ -1502,6 +1690,8 @@ export const completeDomainProvisioning = async (
 
   const dnsRecords = {
     ...(data.dnsRecords || {}),
+    a: result.dnsRecords.a ?? undefined,
+    nameservers: result.dnsRecords.nameservers,
     spf: result.dnsRecords.spf,
     dkim: result.dnsRecords.dkim
       ? {
@@ -1582,11 +1772,76 @@ export const updateDomain = async (
 ) => {
   const updateData: Record<string, unknown> = {}
 
+  if (data.clientId !== undefined) {
+    updateData.clientId = await ensureClientExists(
+      organizationId,
+      data.clientId ?? null,
+    )
+  }
+
   if (data.dnsRecords) {
     updateData.dnsRecords = data.dnsRecords
   }
 
-  return await domainRepository.update(organizationId, domainId, updateData)
+  const domain = await domainRepository.update(
+    organizationId,
+    domainId,
+    updateData,
+  )
+
+  if (domain && data.clientId !== undefined) {
+    await inboxRepository.updateClientByDomainIds(
+      organizationId,
+      [domainId],
+      updateData.clientId as string | null,
+    )
+  }
+
+  return domain
+}
+
+export const bulkDomainOperation = async (data: BulkDomainOperationRequest) => {
+  const domainIds = [...new Set(data.domainIds)]
+  const clientId =
+    data.action === 'assign_client'
+      ? await ensureClientExists(data.organizationId, data.clientId ?? null)
+      : null
+
+  const domains = await domainRepository.updateClientByIds(
+    data.organizationId,
+    domainIds,
+    clientId,
+  )
+  const updatedDomainIds = domains.map((domain) => domain.id)
+  const inboxesUpdated = await inboxRepository.updateClientByDomainIds(
+    data.organizationId,
+    updatedDomainIds,
+    clientId,
+  )
+
+  if (domains.length > 0) {
+    await createLogSafe({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message:
+        data.action === 'assign_client'
+          ? `Assigned ${domains.length} domain${domains.length === 1 ? '' : 's'} to client`
+          : `Cleared client assignment for ${domains.length} domain${domains.length === 1 ? '' : 's'}`,
+      metadata: {
+        domainIds: updatedDomainIds,
+        clientId,
+        inboxesUpdated,
+      },
+    })
+  }
+
+  return {
+    success: true,
+    updated: domains.length,
+    skipped: domainIds.length - domains.length,
+    inboxesUpdated,
+  }
 }
 
 export const deleteDomain = async (
@@ -1811,6 +2066,19 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
   let created = 0
   let skipped = 0
   let failed = 0
+  let inboxCreated = 0
+  let inboxSkipped = 0
+  let inboxFailed = 0
+  const autoCreateInboxes = data.autoCreateInboxes ?? true
+
+  const addInboxTotals = (
+    inboxes: BulkDomainImportResult['inboxes'] | undefined,
+  ) => {
+    if (!inboxes) return
+    inboxCreated += inboxes.created
+    inboxSkipped += inboxes.skipped
+    inboxFailed += inboxes.failed
+  }
 
   for (const { rowNumber, row: rawRow } of parsedRows) {
     try {
@@ -1852,13 +2120,52 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
 
       if (existing) {
         if (data.skipExisting) {
+          const existingDomain =
+            client &&
+            (existing as { clientId?: string | null }).clientId !== client.id
+              ? ((await domainRepository.update(
+                  data.organizationId,
+                  existing.id,
+                  {
+                    clientId: client.id,
+                  },
+                )) ?? existing)
+              : existing
+          if (client && existingDomain.id) {
+            await inboxRepository.updateClientByDomainIds(
+              data.organizationId,
+              [existingDomain.id],
+              client.id,
+            )
+          }
+
+          const existingServer = serverById.get(existing.serverId)
+          if (!existingServer) {
+            throw new Error(
+              `Server not found for existing domain ${domainName}`,
+            )
+          }
+
+          const inboxes = autoCreateInboxes
+            ? await createStandardInboxesForDomain({
+                organizationId: data.organizationId,
+                rowNumber,
+                row,
+                server: existingServer,
+                domain: existingDomain,
+                ...(client ? { client } : {}),
+                request: data,
+              })
+            : undefined
+          addInboxTotals(inboxes)
           skipped += 1
           results.push({
             rowNumber,
             domain: domainName,
-            serverId: existing.serverId,
+            serverId: existingDomain.serverId,
             status: 'skipped',
-            detail: 'Domain already exists',
+            detail: appendInboxSummary('Domain already exists', inboxes),
+            ...(inboxes ? { inboxes } : {}),
           })
           continue
         }
@@ -1866,24 +2173,38 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
         throw new Error('Domain already exists')
       }
 
-      if (data.waitForProvisioning) {
+      if (data.waitForProvisioning || autoCreateInboxes) {
         const { domain, provisioning } = await createDomainWithProvisioning({
           organizationId: data.organizationId,
           serverId: server.id,
           ...(client ? { clientId: client.id } : {}),
           name: domainName,
         })
+        const inboxes = autoCreateInboxes
+          ? await createStandardInboxesForDomain({
+              organizationId: data.organizationId,
+              rowNumber,
+              row,
+              server,
+              domain,
+              ...(client ? { client } : {}),
+              request: data,
+            })
+          : undefined
+        addInboxTotals(inboxes)
 
         created += 1
+        const detail = provisioning.success
+          ? 'Domain created and DNS provisioned'
+          : 'Domain created; provisioning reported warnings'
         results.push({
           rowNumber,
           domain: domain.name,
           serverId: domain.serverId,
           status: 'created',
-          detail: provisioning.success
-            ? 'Domain created and DNS provisioned'
-            : 'Domain created; provisioning reported warnings',
+          detail: appendInboxSummary(detail, inboxes),
           provisioning,
+          ...(inboxes ? { inboxes } : {}),
         })
         continue
       }
@@ -1914,10 +2235,13 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
   }
 
   return {
-    success: failed === 0,
+    success: failed === 0 && inboxFailed === 0,
     created,
     skipped,
     failed,
+    inboxCreated,
+    inboxSkipped,
+    inboxFailed,
     results,
   }
 }
@@ -1928,12 +2252,17 @@ export const getInboxes = async (
   serverId?: string,
   domainId?: string,
   clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ) => {
   return await inboxRepository.getInboxesWithDomainInfo(
     organizationId,
     serverId,
     domainId,
     clientId,
+    options,
   )
 }
 
@@ -1947,6 +2276,101 @@ const DEFAULT_INBOX_LIMITS = {
   minDelay: 60,
   maxDelay: 180,
 } as const
+
+async function createStandardInboxesForDomain(data: {
+  organizationId: string
+  rowNumber: number
+  row: CsvRow
+  server: ServerRecord
+  domain: DomainRecord
+  client?: ClientRecord
+  request: {
+    inboxFirstName?: string
+    inboxLastName?: string
+  }
+}) {
+  const identity = resolveBulkDomainInboxIdentity(data.row, data.request)
+  const results: BulkInboxImportResult[] = []
+  let created = 0
+  let skipped = 0
+  let failed = 0
+
+  for (const localPart of buildStandardBulkDomainLocalParts(identity)) {
+    const email = buildEmail(localPart, data.domain.name)
+    if (!email) {
+      failed += 1
+      results.push({
+        rowNumber: data.rowNumber,
+        status: 'failed',
+        detail: `Could not build email for ${data.domain.name}`,
+      })
+      continue
+    }
+
+    try {
+      const existing = await inboxRepository.findByEmail(
+        data.organizationId,
+        email,
+      )
+      if (existing) {
+        skipped += 1
+        results.push({
+          rowNumber: data.rowNumber,
+          email,
+          status: 'skipped',
+          detail: 'Inbox already exists',
+        })
+        continue
+      }
+
+      const { inbox, provisioning } = await createInboxWithProvisioning({
+        organizationId: data.organizationId,
+        serverId: data.server.id,
+        domainId: data.domain.id,
+        ...(data.client ? { clientId: data.client.id } : {}),
+        email,
+        displayName: identity.displayName || localPart,
+        sendingLimits: DEFAULT_INBOX_LIMITS,
+      })
+      const testResult = await testCreatedInboxConnection(
+        data.organizationId,
+        inbox.id,
+      )
+
+      created += 1
+      results.push({
+        rowNumber: data.rowNumber,
+        email: inbox.email,
+        status: 'created',
+        detail: `${
+          provisioning.success
+            ? 'Inbox created and provisioned'
+            : 'Inbox created; provisioning reported warnings'
+        }; ${testResult.summary}`,
+        provisioning,
+        ...(testResult.connectionTest
+          ? { connectionTest: testResult.connectionTest }
+          : {}),
+      })
+    } catch (error) {
+      failed += 1
+      results.push({
+        rowNumber: data.rowNumber,
+        email,
+        status: 'failed',
+        detail:
+          error instanceof Error ? error.message : 'Inbox provisioning failed',
+      })
+    }
+  }
+
+  return {
+    created,
+    skipped,
+    failed,
+    results,
+  }
+}
 
 export interface InboxProvisioningResult {
   success: boolean
@@ -2263,11 +2687,43 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     )
   }
 
-  const parsedRows = parseImportRows(
-    data.csvContent,
-    INBOX_IMPORT_COLUMNS,
-    mapHeaderlessInboxRow,
-  )
+  if (data.expandAcrossClientDomains && !data.useStandardNaming) {
+    throw new Error(
+      'Client-wide inbox provisioning uses the four standard naming types',
+    )
+  }
+
+  const clientDomains =
+    data.expandAcrossClientDomains && defaultClient
+      ? domains.filter(
+          (domain) =>
+            (domain as { clientId?: string | null }).clientId ===
+              defaultClient.id &&
+            (!defaultServer || domain.serverId === defaultServer.id),
+        )
+      : []
+
+  if (data.expandAcrossClientDomains && clientDomains.length === 0) {
+    throw new Error(
+      'No domains are assigned to this client. Assign domains to the client first.',
+    )
+  }
+
+  const parsedRows = data.csvContent.trim()
+    ? parseImportRows(
+        data.csvContent,
+        INBOX_IMPORT_COLUMNS,
+        mapHeaderlessInboxRow,
+      )
+    : [
+        {
+          rowNumber: 1,
+          row: {
+            firstName: data.inboxFirstName,
+            lastName: data.inboxLastName,
+          },
+        },
+      ]
 
   if (parsedRows.length === 0) {
     throw new Error('CSV has no data rows')
@@ -2282,15 +2738,89 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     try {
       const row = normalizeRow(rawRow)
       const rowEmail = pickField(row, ['email', 'emailAddress'])
+      const rowDomainRef =
+        pickField(row, ['domainId', 'domain', 'domainName']) ??
+        rowEmail?.split('@')[1] ??
+        defaultDomain?.name
+
+      if (data.useStandardNaming && !rowEmail) {
+        const targetDomains =
+          data.expandAcrossClientDomains && !rowDomainRef
+            ? clientDomains
+            : [resolveDomain(rowDomainRef)]
+
+        if (targetDomains.some((domain) => !domain)) {
+          throw new Error(
+            `Domain not found for reference ${rowDomainRef ?? '(missing)'}`,
+          )
+        }
+
+        for (const targetDomain of targetDomains) {
+          const domain = targetDomain!
+          const rowServerRef =
+            pickField(row, [
+              'serverId',
+              'server',
+              'serverHostname',
+              'hostname',
+            ]) ?? defaultServer?.id
+          const server =
+            (rowServerRef ? resolveServer(rowServerRef) : undefined) ??
+            serverById.get(domain.serverId)
+
+          if (!server) {
+            throw new Error(
+              `Server not found for reference ${rowServerRef ?? '(missing)'}`,
+            )
+          }
+
+          if (domain.serverId !== server.id) {
+            throw new Error(
+              `Domain ${domain.name} belongs to a different server than ${server.name}`,
+            )
+          }
+
+          const clientRef =
+            pickField(row, ['clientId', 'client', 'clientSlug']) ??
+            defaultClient?.id ??
+            (domain as { clientId?: string | null }).clientId ??
+            (server as { clientId?: string | null }).clientId ??
+            undefined
+          const client = clientRef ? resolveClient(clientRef) : undefined
+
+          if (clientRef && !client) {
+            throw new Error(`Client not found for reference ${clientRef}`)
+          }
+
+          const inboxes = await createStandardInboxesForDomain({
+            organizationId: data.organizationId,
+            rowNumber,
+            row,
+            server,
+            domain,
+            ...(client ? { client } : {}),
+            request: data,
+          })
+
+          created += inboxes.created
+          skipped += inboxes.skipped
+          failed += inboxes.failed
+          results.push(
+            ...inboxes.results.map((result) => ({
+              ...result,
+              detail: `${domain.name}: ${result.detail}`,
+            })),
+          )
+        }
+
+        continue
+      }
+
       const generatedLocalPart = buildLocalPartFromSchema(
         pickField(row, ['firstName', 'first']),
         pickField(row, ['lastName', 'last']),
         data.localPartSchema as LocalPartSchema,
       )
-      const rowDomainRef =
-        pickField(row, ['domainId', 'domain', 'domainName']) ??
-        rowEmail?.split('@')[1] ??
-        defaultDomain?.name
       const domain = resolveDomain(rowDomainRef)
 
       if (!domain) {
@@ -2417,16 +2947,25 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
             ),
           },
         })
+        const testResult = await testCreatedInboxConnection(
+          data.organizationId,
+          inbox.id,
+        )
 
         created += 1
         results.push({
           rowNumber,
           email: inbox.email,
           status: 'created',
-          detail: provisioning.success
-            ? 'Inbox created and provisioned'
-            : 'Inbox created; provisioning reported warnings',
+          detail: `${
+            provisioning.success
+              ? 'Inbox created and provisioned'
+              : 'Inbox created; provisioning reported warnings'
+          }; ${testResult.summary}`,
           provisioning,
+          ...(testResult.connectionTest
+            ? { connectionTest: testResult.connectionTest }
+            : {}),
         })
         continue
       }

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { X, Globe } from "lucide-react";
 import { useCreateDomain, useServers } from "@/hooks/api/useServers";
 import { useClients } from "@/hooks/api/useSettings";
+import { SearchSelect } from "@/components/ui/search-select";
 import { toast } from "sonner";
 
 interface AddDomainModalProps {
@@ -22,9 +23,16 @@ export default function AddDomainModal({
   const [domainName, setDomainName] = useState("");
   const [selectedServerId, setSelectedServerId] = useState(initialServerId || "");
   const [selectedClientId, setSelectedClientId] = useState(initialClientId || "");
+  const [selectedServerLabel, setSelectedServerLabel] = useState("");
+  const [selectedClientLabel, setSelectedClientLabel] = useState("");
+  const [serverSearch, setServerSearch] = useState("");
+  const [clientSearch, setClientSearch] = useState("");
   const createDomain = useCreateDomain();
-  const { data: servers, isLoading: serversLoading } = useServers();
-  const { data: clients } = useClients();
+  const { data: servers, isLoading: serversLoading } = useServers(undefined, {
+    search: serverSearch,
+    limit: 25,
+  });
+  const { data: clients, isLoading: clientsLoading } = useClients(clientSearch, 25);
 
   // Use initialServerId if provided, otherwise use local state
   const effectiveServerId = initialServerId || selectedServerId;
@@ -64,6 +72,10 @@ export default function AddDomainModal({
     setDomainName("");
     setSelectedServerId(initialServerId || "");
     setSelectedClientId(initialClientId || "");
+    setSelectedServerLabel("");
+    setSelectedClientLabel("");
+    setServerSearch("");
+    setClientSearch("");
     onClose();
   };
 
@@ -103,18 +115,24 @@ export default function AddDomainModal({
                   No servers available. Please add a server first.
                 </div>
               ) : (
-                <select
+                <SearchSelect
                   value={selectedServerId}
-                  onChange={(e) => setSelectedServerId(e.target.value)}
-                  className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                >
-                  <option value="">Select a server...</option>
-                  {servers.map((server) => (
-                    <option key={server.id} value={server.id}>
-                      {server.name} ({server.hostname})
-                    </option>
-                  ))}
-                </select>
+                  selectedLabel={selectedServerLabel}
+                  options={servers.map((server) => ({
+                    value: server.id,
+                    label: server.name,
+                    description: server.hostname,
+                  }))}
+                  onValueChange={(value, option) => {
+                    setSelectedServerId(value ?? "");
+                    setSelectedServerLabel(option?.label ?? "");
+                  }}
+                  searchValue={serverSearch}
+                  onSearchChange={setServerSearch}
+                  placeholder="Select a server..."
+                  searchPlaceholder="Search servers..."
+                  emptyMessage="No servers found"
+                />
               )}
             </div>
           )}
@@ -123,18 +141,26 @@ export default function AddDomainModal({
             <label className="block text-sm font-medium text-foreground mb-2">
               Client (Optional)
             </label>
-            <select
+            <SearchSelect
               value={selectedClientId}
-              onChange={(e) => setSelectedClientId(e.target.value)}
-              className="w-full px-3 py-2 bg-background border border-border rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-            >
-              <option value="">Inherit from server</option>
-              {clients?.map((client) => (
-                <option key={client.id} value={client.id}>
-                  {client.name}
-                </option>
-              ))}
-            </select>
+              selectedLabel={selectedClientLabel}
+              options={(clients ?? []).map((client) => ({
+                value: client.id,
+                label: client.name,
+                description: client.slug,
+              }))}
+              onValueChange={(value, option) => {
+                setSelectedClientId(value ?? "");
+                setSelectedClientLabel(option?.label ?? "");
+              }}
+              searchValue={clientSearch}
+              onSearchChange={setClientSearch}
+              placeholder="Inherit from server"
+              searchPlaceholder="Search clients..."
+              emptyMessage="No clients found"
+              allLabel="Inherit from server"
+              loading={clientsLoading}
+            />
             <p className="mt-2 text-xs text-muted-foreground">
               Leave blank to use the server’s default client assignment.
             </p>

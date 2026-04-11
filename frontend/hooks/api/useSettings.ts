@@ -87,14 +87,19 @@ export function useIntegrations() {
   });
 }
 
-export function useClients() {
+export function useClients(search?: string, limit?: number) {
   const { data: activeOrganization } = useActiveOrganization();
   const orgId = activeOrganization?.id;
+  const filters = {
+    ...(search ? { search } : {}),
+    ...(limit ? { limit } : {}),
+  };
+  const queryFilters = Object.keys(filters).length > 0 ? filters : undefined;
 
   return useQuery({
-    queryKey: QUERY_KEYS.workspaceClients(orgId),
+    queryKey: QUERY_KEYS.workspaceClients(orgId, queryFilters),
     queryFn: async () => {
-      const result = await get<ClientsResponse>(ENDPOINTS.WORKSPACES.CLIENTS.LIST(orgId!));
+      const result = await get<ClientsResponse>(ENDPOINTS.WORKSPACES.CLIENTS.LIST(orgId!, queryFilters));
       return result.clients;
     },
     enabled: !!orgId,

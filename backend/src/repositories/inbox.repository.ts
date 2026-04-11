@@ -129,10 +129,38 @@ export const update = async (
   }
 }
 
+export const updateClientByDomainIds = async (
+  organizationId: string,
+  domainIds: string[],
+  clientId: string | null,
+): Promise<number> => {
+  if (domainIds.length === 0) return 0
+
+  try {
+    const result = await db
+      .updateTable('inbox')
+      .set(withTimestamps({ clientId }))
+      .where('organizationId', '=', organizationId)
+      .where('domainId', 'in', domainIds)
+      .executeTakeFirst()
+
+    return Number(result.numUpdatedRows)
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      return 0
+    }
+    throw error
+  }
+}
+
 const getInboxesWithDomainInfoLegacy = async (
   organizationId: string,
   serverId?: string,
   domainId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ) => {
   let query = db
     .selectFrom('inbox')
@@ -146,6 +174,23 @@ const getInboxesWithDomainInfoLegacy = async (
 
   if (domainId) {
     query = query.where('inbox.domainId', '=', domainId)
+  }
+
+  const search = options?.search?.trim()
+  if (search) {
+    const term = `%${search}%`
+    query = query.where((eb) =>
+      eb.or([
+        eb('inbox.email', 'ilike', term),
+        eb('inbox.displayName', 'ilike', term),
+        eb('domain.name', 'ilike', term),
+        eb('server.name', 'ilike', term),
+      ]),
+    )
+  }
+
+  if (options?.limit) {
+    query = query.limit(options.limit)
   }
 
   return await query
@@ -167,7 +212,8 @@ const getInboxesWithDomainInfoLegacy = async (
       'server.name as serverName',
       sql<string | null>`null`.as('clientName'),
     ])
-    .orderBy('inbox.createdAt', 'desc')
+    .orderBy('domain.name', 'asc')
+    .orderBy('inbox.email', 'asc')
     .execute()
 }
 
@@ -222,6 +268,10 @@ export const getInboxesWithDomainInfo = async (
   serverId?: string,
   domainId?: string,
   clientId?: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
 ) => {
   try {
     let query = db
@@ -243,6 +293,24 @@ export const getInboxesWithDomainInfo = async (
       query = query.where('inbox.clientId', '=', clientId)
     }
 
+    const search = options?.search?.trim()
+    if (search) {
+      const term = `%${search}%`
+      query = query.where((eb) =>
+        eb.or([
+          eb('inbox.email', 'ilike', term),
+          eb('inbox.displayName', 'ilike', term),
+          eb('domain.name', 'ilike', term),
+          eb('server.name', 'ilike', term),
+          eb('client.name', 'ilike', term),
+        ]),
+      )
+    }
+
+    if (options?.limit) {
+      query = query.limit(options.limit)
+    }
+
     return await query
       .select([
         'inbox.id',
@@ -262,7 +330,8 @@ export const getInboxesWithDomainInfo = async (
         'server.name as serverName',
         'client.name as clientName',
       ])
-      .orderBy('inbox.createdAt', 'desc')
+      .orderBy('domain.name', 'asc')
+      .orderBy('inbox.email', 'asc')
       .execute()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
@@ -270,6 +339,7 @@ export const getInboxesWithDomainInfo = async (
         organizationId,
         serverId,
         domainId,
+        options,
       )
     }
     throw error
@@ -446,6 +516,7 @@ export const getMailboxesWithStats = async (
     createdAt: Date
     updatedAt: Date
     serverName: string
+    domainName: string
     clientName: string | null
     dailySent: number | string | bigint | null
     highestIssueSeverity: string | null
@@ -458,6 +529,7 @@ export const getMailboxesWithStats = async (
     inboxes = (await db
       .selectFrom('inbox')
       .innerJoin('server', 'inbox.serverId', 'server.id')
+      .innerJoin('domain', 'inbox.domainId', 'domain.id')
       .leftJoin('client', 'inbox.clientId', 'client.id')
       .leftJoin('inbox_daily_stats', (join) =>
         join
@@ -487,6 +559,7 @@ export const getMailboxesWithStats = async (
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name as serverName',
+        'domain.name as domainName',
         'client.name as clientName',
       ])
       .select((eb) => [
@@ -510,6 +583,7 @@ export const getMailboxesWithStats = async (
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name',
+        'domain.name',
         'client.name',
         'inbox_daily_stats.sentCount',
       ])
@@ -523,6 +597,7 @@ export const getMailboxesWithStats = async (
     inboxes = (await db
       .selectFrom('inbox')
       .innerJoin('server', 'inbox.serverId', 'server.id')
+      .innerJoin('domain', 'inbox.domainId', 'domain.id')
       .leftJoin('inbox_daily_stats', (join) =>
         join
           .onRef('inbox_daily_stats.inboxId', '=', 'inbox.id')
@@ -548,6 +623,7 @@ export const getMailboxesWithStats = async (
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name as serverName',
+        'domain.name as domainName',
         sql<string | null>`null`.as('clientName'),
       ])
       .select((eb) => [
@@ -570,6 +646,7 @@ export const getMailboxesWithStats = async (
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name',
+        'domain.name',
         'inbox_daily_stats.sentCount',
       ])
       .orderBy('inbox.createdAt', 'desc')
@@ -629,6 +706,7 @@ export const getMailboxesWithStats = async (
       createdAt: inbox.createdAt,
       updatedAt: inbox.updatedAt,
       serverName: inbox.serverName,
+      domainName: inbox.domainName,
       clientName: inbox.clientName as string | undefined,
       dailySent: Number(inbox.dailySent) || 0,
       dailyLimit: sendingLimits?.dailyLimit ?? 100,

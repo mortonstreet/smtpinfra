@@ -19,6 +19,8 @@ export interface ProvisionResult {
   dkimPublicKey: string | null
   steps: StepResult[]
   dnsRecords: {
+    a: { host: string; value: string } | null
+    nameservers: { host: string }[]
     spf: string
     dkim: { selector: string; publicKey: string; host: string } | null
     dmarc: string
@@ -330,6 +332,8 @@ export async function provisionDomain(
         { step: 'ssh_connect', success: false, error: 'Server not found' },
       ],
       dnsRecords: {
+        a: null,
+        nameservers: [],
         spf: '',
         dkim: null,
         dmarc: '',
@@ -351,6 +355,8 @@ export async function provisionDomain(
         },
       ],
       dnsRecords: {
+        a: null,
+        nameservers: [],
         spf: '',
         dkim: null,
         dmarc: '',
@@ -495,6 +501,11 @@ export async function provisionDomain(
     dkimPublicKey,
     steps,
     dnsRecords: {
+      a: { host: domainName, value: serverIp },
+      nameservers: (nameservers && nameservers.length > 0
+        ? nameservers
+        : ['ns1.smtpinfra.com', 'ns2.smtpinfra.com']
+      ).map((host) => ({ host })),
       spf: spfValue,
       dkim: dkimPublicKey
         ? {

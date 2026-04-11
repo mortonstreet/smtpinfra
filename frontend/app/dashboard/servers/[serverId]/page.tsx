@@ -48,6 +48,7 @@ import AddDomainModal from '@/components/servers/AddDomainModal'
 import AddInboxModal from '@/components/servers/AddInboxModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import BulkImportInboxesModal from '@/components/servers/BulkImportInboxesModal'
+import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
 
 type Tab = 'overview' | 'domains' | 'inboxes' | 'settings'
 
@@ -155,10 +156,12 @@ function StatusBadge({ status }: { status: string }) {
 
 function DomainRow({
   domain,
+  onViewDns,
   onVerify,
   onDelete,
 }: {
   domain: Domain
+  onViewDns: (domain: Domain) => void
   onVerify: (id: string) => void
   onDelete: (id: string) => void
 }) {
@@ -211,6 +214,13 @@ function DomainRow({
       </td>
       <td className="py-3 px-4">
         <div className="flex items-center gap-2 justify-end">
+          <button
+            onClick={() => onViewDns(domain)}
+            className="p-1.5 text-muted-foreground hover:text-primary hover:bg-muted rounded transition-colors"
+            title="View DNS records"
+          >
+            <Globe className="h-4 w-4" />
+          </button>
           <button
             onClick={() => onVerify(domain.id)}
             className="p-1.5 text-muted-foreground hover:text-primary hover:bg-muted rounded transition-colors"
@@ -310,6 +320,9 @@ export default function ServerDetailPage() {
   const [provisioningResult, setProvisioningResult] =
     useState<ServerProvisioningResult | null>(null)
   const [selectedLog, setSelectedLog] = useState<SelectedServerLog | null>(null)
+  const [selectedDnsDomain, setSelectedDnsDomain] = useState<Domain | null>(
+    null,
+  )
 
   const { data: server, isLoading } = useServer(serverId)
   const domainsQuery = useDomains(serverId)
@@ -689,7 +702,9 @@ export default function ServerDetailPage() {
                     isServerWarning ? 'text-amber-800' : 'text-destructive'
                   }`}
                 >
-                  {isServerWarning ? 'Last Stored Warning' : 'Last Stored Error'}
+                  {isServerWarning
+                    ? 'Last Stored Warning'
+                    : 'Last Stored Error'}
                 </h3>
                 <p
                   className={`mt-2 text-sm font-mono break-words ${
@@ -872,6 +887,7 @@ export default function ServerDetailPage() {
                     <DomainRow
                       key={domain.id}
                       domain={domain}
+                      onViewDns={setSelectedDnsDomain}
                       onVerify={handleVerifyDns}
                       onDelete={handleDeleteDomain}
                     />
@@ -1169,8 +1185,7 @@ export default function ServerDetailPage() {
                           port: cfg?.port ?? 22,
                           pdnsApiKey: cfg?.pdnsApiKey ?? '',
                           mailboxAddCommand: cfg?.mailboxAddCommand ?? '',
-                          mailboxRemoveCommand:
-                            cfg?.mailboxRemoveCommand ?? '',
+                          mailboxRemoveCommand: cfg?.mailboxRemoveCommand ?? '',
                           nameservers:
                             cfg?.nameservers && cfg.nameservers.length > 0
                               ? cfg.nameservers.map((nameserver) => ({
@@ -1392,8 +1407,7 @@ export default function ServerDetailPage() {
                                   port: sshForm.port,
                                   ...(sshForm.pdnsApiKey.trim()
                                     ? {
-                                        pdnsApiKey:
-                                          sshForm.pdnsApiKey.trim(),
+                                        pdnsApiKey: sshForm.pdnsApiKey.trim(),
                                       }
                                     : {}),
                                   ...(sshForm.mailboxAddCommand.trim()
@@ -1473,7 +1487,9 @@ export default function ServerDetailPage() {
                           PowerDNS key:
                         </span>
                         <span className="ml-2 text-foreground">
-                          {sshConfig?.pdnsApiKey ? 'Custom override set' : 'Using defaults'}
+                          {sshConfig?.pdnsApiKey
+                            ? 'Custom override set'
+                            : 'Using defaults'}
                         </span>
                       </div>
                       <div>
@@ -1601,6 +1617,12 @@ export default function ServerDetailPage() {
           isOpen={!!selectedLog}
           onClose={() => setSelectedLog(null)}
           logData={selectedLog}
+        />
+
+        <DnsRecordsModal
+          isOpen={!!selectedDnsDomain}
+          onClose={() => setSelectedDnsDomain(null)}
+          domain={selectedDnsDomain}
         />
       </div>
     </div>

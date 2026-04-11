@@ -3,14 +3,35 @@ import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBClient, InsertDBClient, UpdateDBClient } from '@shared/db/src/types'
 import { isLegacyClientSchemaError } from './clientSchemaCompat'
 
-export const findAll = async (organizationId: string): Promise<DBClient[]> => {
+export const findAll = async (
+  organizationId: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
+): Promise<DBClient[]> => {
   try {
-    return await db
+    let query = db
       .selectFrom('client')
       .where('organizationId', '=', organizationId)
-      .selectAll()
-      .orderBy('createdAt', 'desc')
-      .execute()
+
+    const search = options?.search?.trim()
+    if (search) {
+      const term = `%${search}%`
+      query = query.where((eb) =>
+        eb.or([
+          eb('name', 'ilike', term),
+          eb('slug', 'ilike', term),
+          eb('description', 'ilike', term),
+        ]),
+      )
+    }
+
+    if (options?.limit) {
+      query = query.limit(options.limit)
+    }
+
+    return await query.selectAll().orderBy('createdAt', 'desc').execute()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
       return []
@@ -93,8 +114,14 @@ export const remove = async (
   return result.numDeletedRows > 0n
 }
 
-export const getAllWithCounts = async (organizationId: string) => {
-  const clients = await findAll(organizationId)
+export const getAllWithCounts = async (
+  organizationId: string,
+  options?: {
+    search?: string
+    limit?: number
+  },
+) => {
+  const clients = await findAll(organizationId, options)
 
   try {
     return await Promise.all(

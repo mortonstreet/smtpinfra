@@ -43,6 +43,10 @@ export const listClientsController: AuthRequestHandler<
 > = async (req, res) => {
   const clients = await settingsService.listClients(
     req.validated.organizationId,
+    {
+      search: req.validated.search,
+      limit: req.validated.limit,
+    },
   )
   return res.json({ clients })
 }

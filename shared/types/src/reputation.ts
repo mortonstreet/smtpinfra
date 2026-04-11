@@ -9,6 +9,13 @@ export interface BlacklistStatus {
   listedSince?: Date
   delistUrl?: string
   checkedAt: Date
+  dnsbl?: string
+  lookupHost?: string
+  dnsAnswer?: 'listed' | 'not_listed' | 'error'
+  responseAddresses?: string[]
+  errorCode?: string
+  errorMessage?: string
+  queryDurationMs?: number
 }
 
 export interface BlacklistProvider {
@@ -19,11 +26,36 @@ export interface BlacklistProvider {
 }
 
 export const BLACKLIST_PROVIDERS: BlacklistProvider[] = [
-  { name: 'Spamhaus', code: 'spamhaus', dnsbl: 'zen.spamhaus.org', importance: 'critical' },
-  { name: 'Barracuda', code: 'barracuda', dnsbl: 'b.barracudacentral.org', importance: 'high' },
-  { name: 'SORBS', code: 'sorbs', dnsbl: 'dnsbl.sorbs.net', importance: 'medium' },
-  { name: 'SpamCop', code: 'spamcop', dnsbl: 'bl.spamcop.net', importance: 'medium' },
-  { name: 'UCEPROTECT', code: 'uceprotect', dnsbl: 'dnsbl-1.uceprotect.net', importance: 'low' },
+  {
+    name: 'Spamhaus',
+    code: 'spamhaus',
+    dnsbl: 'zen.spamhaus.org',
+    importance: 'critical',
+  },
+  {
+    name: 'Barracuda',
+    code: 'barracuda',
+    dnsbl: 'b.barracudacentral.org',
+    importance: 'high',
+  },
+  {
+    name: 'SORBS',
+    code: 'sorbs',
+    dnsbl: 'dnsbl.sorbs.net',
+    importance: 'medium',
+  },
+  {
+    name: 'SpamCop',
+    code: 'spamcop',
+    dnsbl: 'bl.spamcop.net',
+    importance: 'medium',
+  },
+  {
+    name: 'UCEPROTECT',
+    code: 'uceprotect',
+    dnsbl: 'dnsbl-1.uceprotect.net',
+    importance: 'low',
+  },
 ]
 
 // ==========================================
@@ -184,6 +216,10 @@ export interface ProviderDeliverabilityHistoryPoint {
 // Alert Types
 // ==========================================
 
-export type AlertType = 'blacklist_added' | 'score_drop' | 'warmup_issue' | 'auth_failure'
+export type AlertType =
+  | 'blacklist_added'
+  | 'score_drop'
+  | 'warmup_issue'
+  | 'auth_failure'
 export type AlertSeverity = 'critical' | 'warning' | 'info'
 export type ResourceType = 'ip' | 'domain' | 'inbox'

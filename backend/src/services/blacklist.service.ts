@@ -1,5 +1,6 @@
 import dns from 'dns'
 import { promisify } from 'util'
+import logger from '@/lib/logger'
 import {
   BLACKLIST_PROVIDERS,
   BlacklistStatus,
@@ -25,6 +26,18 @@ const checkBlacklist = async (
 ): Promise<BlacklistStatus> => {
   const reversedIp = reverseIp(ip)
   const lookupHost = `${reversedIp}.${provider.dnsbl}`
+  const startedAt = Date.now()
+
+  const baseStatus = (): Pick<
+    BlacklistStatus,
+    'provider' | 'checkedAt' | 'dnsbl' | 'lookupHost' | 'queryDurationMs'
+  > => ({
+    provider: provider.code,
+    checkedAt: new Date(),
+    dnsbl: provider.dnsbl,
+    lookupHost,
+    queryDurationMs: Date.now() - startedAt,
+  })
 
   try {
     const addresses = await dnsResolve4(lookupHost)
@@ -32,31 +45,74 @@ const checkBlacklist = async (
     // If we get a response, the IP is listed
     // Different return codes indicate different list types
     const listType = parseListType(provider.code, addresses)
-
-    return {
-      provider: provider.code,
+    const result: BlacklistStatus = {
+      ...baseStatus(),
       listed: true,
+      dnsAnswer: 'listed',
       listType,
       listedSince: undefined, // DNSBL doesn't provide this
       delistUrl: getDelistUrl(provider.code),
-      checkedAt: new Date(),
-    }
-  } catch (error) {
-    // NXDOMAIN means the IP is not listed
-    if ((error as NodeJS.ErrnoException).code === 'ENOTFOUND') {
-      return {
-        provider: provider.code,
-        listed: false,
-        checkedAt: new Date(),
-      }
+      responseAddresses: addresses,
     }
 
-    // Other errors (timeout, etc.) - treat as not listed but log
-    console.error(`Error checking ${provider.name} for ${ip}:`, error)
+    logger.debug(
+      {
+        ip,
+        provider: provider.code,
+        lookupHost,
+        responseAddresses: addresses,
+        listType,
+        queryDurationMs: result.queryDurationMs,
+      },
+      'Blacklist DNSBL lookup returned a listing',
+    )
+
+    return result
+  } catch (error) {
+    const dnsError = error as NodeJS.ErrnoException
+
+    // NXDOMAIN means the IP is not listed
+    if (dnsError.code === 'ENOTFOUND') {
+      const result: BlacklistStatus = {
+        ...baseStatus(),
+        listed: false,
+        dnsAnswer: 'not_listed',
+        responseAddresses: [],
+      }
+
+      logger.debug(
+        {
+          ip,
+          provider: provider.code,
+          lookupHost,
+          dnsAnswer: result.dnsAnswer,
+          queryDurationMs: result.queryDurationMs,
+        },
+        'Blacklist DNSBL lookup returned clean',
+      )
+
+      return result
+    }
+
+    // Other errors (timeout, etc.) are surfaced separately in the stored result.
+    logger.warn(
+      {
+        err: dnsError,
+        ip,
+        provider: provider.code,
+        lookupHost,
+        queryDurationMs: Date.now() - startedAt,
+      },
+      'Blacklist DNSBL lookup failed',
+    )
+
     return {
-      provider: provider.code,
+      ...baseStatus(),
       listed: false,
-      checkedAt: new Date(),
+      dnsAnswer: 'error',
+      responseAddresses: [],
+      errorCode: dnsError.code ?? 'UNKNOWN',
+      errorMessage: dnsError.message,
     }
   }
 }

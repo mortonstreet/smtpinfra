@@ -605,32 +605,32 @@ export default function ServerDetailPage() {
                 </h3>
                 <div className="space-y-2">
                   <button
-                    onClick={() => setIsAddDomainOpen(true)}
+                    onClick={() => setIsBulkDomainImportOpen(true)}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                   >
-                    <Plus className="h-4 w-4" />
-                    Add Domain
-                  </button>
-                  <button
-                    onClick={() => setIsAddInboxOpen(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Mail className="h-4 w-4" />
-                    Add Inbox
-                  </button>
-                  <button
-                    onClick={() => setIsBulkDomainImportOpen(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                  >
                     <Upload className="h-4 w-4" />
-                    Bulk Import Domains
+                    Import Domains
                   </button>
                   <button
                     onClick={() => setIsBulkInboxImportOpen(true)}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
                   >
                     <Upload className="h-4 w-4" />
-                    Bulk Import Inboxes
+                    Import Inboxes
+                  </button>
+                  <button
+                    onClick={() => setIsAddDomainOpen(true)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add One Domain
+                  </button>
+                  <button
+                    onClick={() => setIsAddInboxOpen(true)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                  >
+                    <Mail className="h-4 w-4" />
+                    Add One Inbox
                   </button>
                 </div>
               </div>
@@ -752,17 +752,17 @@ export default function ServerDetailPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setIsBulkDomainImportOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                 >
                   <Upload className="h-4 w-4" />
-                  Import
+                  Import domains
                 </button>
                 <button
                   onClick={() => setIsAddDomainOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
                 >
                   <Plus className="h-4 w-4" />
-                  Add Domain
+                  Add one
                 </button>
               </div>
             </div>
@@ -802,6 +802,13 @@ export default function ServerDetailPage() {
               <div className="p-8 text-center">
                 <Globe className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
                 <p className="text-muted-foreground">No domains yet</p>
+                <button
+                  onClick={() => setIsBulkDomainImportOpen(true)}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90"
+                >
+                  <Upload className="h-4 w-4" />
+                  Import domains
+                </button>
               </div>
             )}
           </div>
@@ -814,17 +821,17 @@ export default function ServerDetailPage() {
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setIsBulkInboxImportOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                 >
                   <Upload className="h-4 w-4" />
-                  Import
+                  Import inboxes
                 </button>
                 <button
                   onClick={() => setIsAddInboxOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
                 >
                   <Plus className="h-4 w-4" />
-                  Add Inbox
+                  Add one
                 </button>
               </div>
             </div>
@@ -860,6 +867,13 @@ export default function ServerDetailPage() {
               <div className="p-8 text-center">
                 <Mail className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
                 <p className="text-muted-foreground">No inboxes yet</p>
+                <button
+                  onClick={() => setIsBulkInboxImportOpen(true)}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90"
+                >
+                  <Upload className="h-4 w-4" />
+                  Import inboxes
+                </button>
               </div>
             )}
           </div>

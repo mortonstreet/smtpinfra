@@ -58,9 +58,6 @@ function DomainRow({ domain, serverName, clientName, nameserverSummary, onDelete
   return (
     <tr className="border-b border-border hover:bg-muted/30 transition-colors">
       <td className="py-3 px-4">
-        <input type="checkbox" className="rounded border-border" />
-      </td>
-      <td className="py-3 px-4">
         <div className="flex items-center gap-3">
           <Globe className="h-4 w-4 text-muted-foreground" />
           <Link
@@ -205,17 +202,17 @@ export default function DomainsPage() {
             </select>
             <button
               onClick={() => setIsBulkImportOpen(true)}
-              className="flex items-center gap-2 border border-border px-4 py-2 rounded-lg hover:bg-muted/50 transition-colors"
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
               <Upload className="h-4 w-4" />
-              Bulk Import
+              Import domains
             </button>
             <button
               onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
+              className="flex items-center gap-2 border border-border px-4 py-2 rounded-lg hover:bg-muted/50 transition-colors"
             >
               <Plus className="h-4 w-4" />
-              Add
+              Add one
             </button>
           </div>
         </div>
@@ -229,14 +226,14 @@ export default function DomainsPage() {
             <p className="text-muted-foreground mb-6">
               {selectedClientId
                 ? "Try a different client filter or add/import domains for this client."
-                : "Add your first domain to start setting up mailboxes"}
+                : "Import domains to start setting up mailboxes"}
             </p>
             <button
-              onClick={() => setIsAddModalOpen(true)}
+              onClick={() => setIsBulkImportOpen(true)}
               className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
-              <Plus className="h-4 w-4" />
-              Add Domain
+              <Upload className="h-4 w-4" />
+              Import domains
             </button>
           </div>
         ) : (
@@ -244,9 +241,6 @@ export default function DomainsPage() {
             <table className="w-full">
               <thead>
                 <tr className="border-b border-border bg-muted/30">
-                  <th className="py-3 px-4 text-left w-10">
-                    <input type="checkbox" className="rounded border-border" />
-                  </th>
                   <th className="py-3 px-4 text-left text-sm font-medium text-muted-foreground">
                     Domain
                   </th>

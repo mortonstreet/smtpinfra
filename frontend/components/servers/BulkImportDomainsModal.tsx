@@ -24,7 +24,7 @@ export default function BulkImportDomainsModal({
   const [selectedClientId, setSelectedClientId] = useState(clientId ?? "");
   const [csvContent, setCsvContent] = useState("");
   const [skipExisting, setSkipExisting] = useState(true);
-  const [waitForProvisioning, setWaitForProvisioning] = useState(false);
+  const [waitForProvisioning, setWaitForProvisioning] = useState(true);
   const [result, setResult] = useState<BulkDomainImportSummary | null>(null);
 
   const { data: servers } = useServers();
@@ -32,13 +32,13 @@ export default function BulkImportDomainsModal({
   const importDomains = useBulkImportDomains();
 
   const canSubmit = useMemo(() => {
-    return Boolean(csvContent.trim());
-  }, [csvContent]);
+    return Boolean(csvContent.trim() && (serverId || selectedServerId));
+  }, [csvContent, selectedServerId, serverId]);
 
   const handleClose = () => {
     setCsvContent("");
     setSkipExisting(true);
-    setWaitForProvisioning(false);
+    setWaitForProvisioning(true);
     setResult(null);
     setSelectedServerId(serverId ?? "");
     setSelectedClientId(clientId ?? "");
@@ -83,7 +83,7 @@ export default function BulkImportDomainsModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Bulk Import Domains"
-      subtitle="Paste CSV data or upload a file to create and provision domains in one run."
+      subtitle="Paste one domain per line. CSV headers still work when a row needs a server or client override."
       className="max-w-xl"
     >
       <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
@@ -103,36 +103,17 @@ export default function BulkImportDomainsModal({
               ))}
             </select>
             <p className="text-xs text-muted-foreground">
-              Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">server</code> or <code className="rounded bg-muted px-1 py-0.5">serverId</code> column.
+              Required for simple lists. CSV rows can still override this with a <code className="rounded bg-muted px-1 py-0.5">server</code> or <code className="rounded bg-muted px-1 py-0.5">serverId</code> column.
             </p>
           </div>
         )}
 
-        <div className="space-y-1.5">
-          <label className="text-sm font-medium text-foreground">Default client (optional)</label>
-          <select
-            value={selectedClientId}
-            onChange={(event) => setSelectedClientId(event.target.value)}
-            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-          >
-            <option value="">Inherit from server</option>
-            {clients?.map((client) => (
-              <option key={client.id} value={client.id}>
-                {client.name}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs text-muted-foreground">
-            Each row can override this with a <code className="rounded bg-muted px-1 py-0.5">client</code>, <code className="rounded bg-muted px-1 py-0.5">clientSlug</code>, or <code className="rounded bg-muted px-1 py-0.5">clientId</code> column.
-          </p>
-        </div>
-
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-sm font-medium text-foreground">CSV content</label>
+            <label className="text-sm font-medium text-foreground">Domains</label>
             <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted/50">
               <Upload className="h-4 w-4" />
-              Upload CSV
+              Upload file
               <input type="file" accept=".csv" className="hidden" onChange={handleFileChange} />
             </label>
           </div>
@@ -143,50 +124,76 @@ export default function BulkImportDomainsModal({
               setCsvContent(event.target.value);
               setResult(null);
             }}
-            rows={5}
-            placeholder={"domain\nalpha.example.com\nbeta.example.com"}
+            rows={7}
+            placeholder={"generaldevworks.com\nbuildwithgeneraldev.com\ngendevstudio.com"}
             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
           />
 
           <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            <p className="font-medium text-foreground">Supported columns</p>
-            <p className="mt-0.5">
-              <code className="rounded bg-muted px-1 py-0.5">domain</code> or <code className="rounded bg-muted px-1 py-0.5">name</code>, plus optional <code className="rounded bg-muted px-1 py-0.5">server</code>, <code className="rounded bg-muted px-1 py-0.5">serverId</code>, <code className="rounded bg-muted px-1 py-0.5">client</code>, <code className="rounded bg-muted px-1 py-0.5">clientSlug</code>, or <code className="rounded bg-muted px-1 py-0.5">clientId</code>.
+            <p>
+              One domain per line. DNS provisioning is on by default.
             </p>
           </div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
-            <input
-              type="checkbox"
-              checked={skipExisting}
-              onChange={(event) => setSkipExisting(event.target.checked)}
-              className="mt-0.5 rounded border-border"
-            />
-            <span>
-              <span className="font-medium text-foreground">Skip existing domains</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                Existing domains are reported as skipped instead of failing the import.
-              </span>
-            </span>
-          </label>
+        <details className="rounded-lg border border-border px-3 py-2 text-sm">
+          <summary className="cursor-pointer font-medium text-foreground">
+            Advanced options
+          </summary>
+          <div className="mt-3 space-y-4">
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground">Default client</label>
+              <select
+                value={selectedClientId}
+                onChange={(event) => setSelectedClientId(event.target.value)}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              >
+                <option value="">Inherit from server</option>
+                {clients?.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.name}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
-            <input
-              type="checkbox"
-              checked={waitForProvisioning}
-              onChange={(event) => setWaitForProvisioning(event.target.checked)}
-              className="mt-0.5 rounded border-border"
-            />
-            <span>
-              <span className="font-medium text-foreground">Wait for DNS provisioning</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">
-                Keep the request open until PowerDNS and DKIM setup finish.
-              </span>
-            </span>
-          </label>
-        </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={skipExisting}
+                  onChange={(event) => setSkipExisting(event.target.checked)}
+                  className="mt-0.5 rounded border-border"
+                />
+                <span>
+                  <span className="font-medium text-foreground">Skip existing</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Existing domains are reported as skipped.
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={waitForProvisioning}
+                  onChange={(event) => setWaitForProvisioning(event.target.checked)}
+                  className="mt-0.5 rounded border-border"
+                />
+                <span>
+                  <span className="font-medium text-foreground">Wait for DNS</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Keep this open until provisioning finishes.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <p className="text-xs text-muted-foreground">
+              CSV headers also work: <code className="rounded bg-muted px-1 py-0.5">domain</code>, <code className="rounded bg-muted px-1 py-0.5">server</code>, <code className="rounded bg-muted px-1 py-0.5">client</code>.
+            </p>
+          </div>
+        </details>
 
         {result && (
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
@@ -247,7 +254,7 @@ export default function BulkImportDomainsModal({
             className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FileSpreadsheet className="h-4 w-4" />
-            {importDomains.isPending ? "Importing..." : "Import domains"}
+            {importDomains.isPending ? "Provisioning..." : "Provision domains"}
           </button>
         </div>
       </div>

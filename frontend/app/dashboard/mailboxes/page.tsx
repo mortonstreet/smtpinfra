@@ -313,12 +313,26 @@ export default function MailboxesPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Email Accounts</h1>
+            <h1 className="text-2xl font-bold text-gray-900">Inboxes</h1>
             <p className="text-gray-500 mt-1">
-              Manage your mailboxes, warmup settings, and daily limits
+              Provision and manage mailbox credentials
             </p>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={() => setIsBulkImportOpen(true)}
+              className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+            >
+              <Upload className="h-4 w-4" />
+              Import inboxes
+            </button>
+            <button
+              onClick={() => setIsAddModalOpen(true)}
+              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Add one
+            </button>
             <button
               onClick={handleExport}
               disabled={!filteredMailboxes || filteredMailboxes.length === 0}
@@ -326,20 +340,6 @@ export default function MailboxesPage() {
             >
               <Download className="h-4 w-4" />
               Export
-            </button>
-            <button
-              onClick={() => setIsBulkImportOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
-            >
-              <Upload className="h-4 w-4" />
-              Bulk Import
-            </button>
-            <button
-              onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
-            >
-              <Plus className="h-4 w-4" />
-              Add Mailbox
             </button>
           </div>
         </div>
@@ -437,15 +437,15 @@ export default function MailboxesPage() {
             <p className="text-gray-500 mb-6">
               {searchQuery || statusFilter !== "all" || warmupFilter !== "all" || clientFilter !== "all"
                 ? "Try adjusting your search or filters"
-                : "Add your first mailbox to start sending emails"}
+                : "Import inboxes to start sending emails"}
             </p>
             {!searchQuery && statusFilter === "all" && warmupFilter === "all" && clientFilter === "all" && (
               <button
-                onClick={() => setIsAddModalOpen(true)}
+                onClick={() => setIsBulkImportOpen(true)}
                 className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
               >
-                <Plus className="h-4 w-4" />
-                Add Mailbox
+                <Upload className="h-4 w-4" />
+                Import inboxes
               </button>
             )}
           </div>

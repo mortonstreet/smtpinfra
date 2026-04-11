@@ -52,6 +52,11 @@ type LocalPartSchema =
   | 'f.last'
   | 'firstl'
 
+type ParsedImportRow = {
+  rowNumber: number
+  row: Record<string, unknown>
+}
+
 type ParsedSshConfig = {
   host?: string
   port?: number
@@ -144,6 +149,180 @@ function pickField(row: CsvRow, keys: string[]): string | undefined {
     if (value) return value
   }
   return undefined
+}
+
+const DOMAIN_IMPORT_COLUMNS = [
+  'domain',
+  'domainName',
+  'name',
+  'serverId',
+  'server',
+  'serverHostname',
+  'hostname',
+  'clientId',
+  'client',
+  'clientSlug',
+] as const
+
+const INBOX_IMPORT_COLUMNS = [
+  'email',
+  'emailAddress',
+  'firstName',
+  'first',
+  'lastName',
+  'last',
+  'localPart',
+  'mailbox',
+  'alias',
+  'domainId',
+  'domain',
+  'domainName',
+  'serverId',
+  'server',
+  'serverHostname',
+  'hostname',
+  'clientId',
+  'client',
+  'clientSlug',
+  'displayName',
+  'name',
+  'fullName',
+  'smtpUsername',
+  'username',
+  'smtpPassword',
+  'password',
+  'dailyLimit',
+  'hourlyLimit',
+  'minDelay',
+  'maxDelay',
+] as const
+
+function parseImportRecords(csvContent: string): string[][] {
+  return (
+    parse(csvContent, {
+      bom: true,
+      relax_column_count: true,
+      skip_empty_lines: true,
+      trim: true,
+    }) as unknown[][]
+  )
+    .map((row) => row.map((value) => String(value ?? '').trim()))
+    .filter((row) => row.some(Boolean))
+}
+
+function isHeaderRow(row: string[], knownColumns: readonly string[]) {
+  const knownColumnSet = new Set(knownColumns.map(normalizeKey))
+  return row.some((value) => knownColumnSet.has(normalizeKey(value)))
+}
+
+function parseImportRows(
+  csvContent: string,
+  knownColumns: readonly string[],
+  mapHeaderlessRow: (values: string[]) => Record<string, unknown>,
+): ParsedImportRow[] {
+  const records = parseImportRecords(csvContent)
+
+  if (records.length === 0) {
+    throw new Error('CSV has no data rows')
+  }
+
+  if (isHeaderRow(records[0], knownColumns)) {
+    const headers = records[0].map(normalizeKey)
+    const rows = records.slice(1).map((values, index) => ({
+      rowNumber: index + 2,
+      row: Object.fromEntries(
+        headers.map((header, headerIndex) => [
+          header,
+          values[headerIndex] ?? '',
+        ]),
+      ),
+    }))
+
+    if (rows.length === 0) {
+      throw new Error('CSV has no data rows')
+    }
+
+    return rows
+  }
+
+  return records.map((values, index) => ({
+    rowNumber: index + 1,
+    row: mapHeaderlessRow(values),
+  }))
+}
+
+function mapHeaderlessDomainRow(values: string[]): Record<string, unknown> {
+  const [domain, server, client] = values
+
+  return {
+    domain,
+    ...(server ? { server } : {}),
+    ...(client ? { client } : {}),
+  }
+}
+
+function looksLikeDomain(value: string | undefined) {
+  return Boolean(
+    value && value.includes('.') && !value.includes('@') && !/\s/.test(value),
+  )
+}
+
+function mapHeaderlessInboxRow(values: string[]): Record<string, unknown> {
+  const [firstValue, secondValue, thirdValue, fourthValue] = values
+
+  if (!firstValue) return {}
+
+  if (firstValue.includes('@')) {
+    return {
+      email: firstValue,
+      ...(secondValue ? { displayName: secondValue } : {}),
+    }
+  }
+
+  if (values.length === 1) {
+    const nameParts = firstValue.split(/\s+/).filter(Boolean)
+    if (nameParts.length > 1) {
+      return {
+        firstName: nameParts[0],
+        lastName: nameParts.slice(1).join(' '),
+      }
+    }
+
+    return { localPart: firstValue }
+  }
+
+  if (looksLikeDomain(secondValue)) {
+    const nameParts = firstValue.split(/\s+/).filter(Boolean)
+    if (nameParts.length > 1) {
+      return {
+        firstName: nameParts[0],
+        lastName: nameParts.slice(1).join(' '),
+        domain: secondValue,
+        ...(thirdValue ? { displayName: thirdValue } : {}),
+      }
+    }
+
+    return {
+      localPart: firstValue,
+      domain: secondValue,
+      ...(thirdValue ? { displayName: thirdValue } : {}),
+    }
+  }
+
+  if (looksLikeDomain(thirdValue)) {
+    return {
+      firstName: firstValue,
+      lastName: secondValue,
+      domain: thirdValue,
+      ...(fourthValue ? { displayName: fourthValue } : {}),
+    }
+  }
+
+  return {
+    firstName: firstValue,
+    lastName: secondValue,
+    ...(thirdValue ? { domain: thirdValue } : {}),
+  }
 }
 
 function parsePositiveInt(value: string | undefined, fallback: number): number {
@@ -1210,11 +1389,11 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
     throw new Error(`Client not found for clientId ${data.clientId}`)
   }
 
-  const parsedRows = parse(data.csvContent, {
-    columns: true,
-    skip_empty_lines: true,
-    trim: true,
-  }) as Record<string, unknown>[]
+  const parsedRows = parseImportRows(
+    data.csvContent,
+    DOMAIN_IMPORT_COLUMNS,
+    mapHeaderlessDomainRow,
+  )
 
   if (parsedRows.length === 0) {
     throw new Error('CSV has no data rows')
@@ -1225,9 +1404,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
   let skipped = 0
   let failed = 0
 
-  for (const [index, rawRow] of parsedRows.entries()) {
-    const rowNumber = index + 2
-
+  for (const { rowNumber, row: rawRow } of parsedRows) {
     try {
       const row = normalizeRow(rawRow)
       const domainName = pickField(row, ['domain', 'domainName', 'name'])
@@ -1678,11 +1855,11 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     )
   }
 
-  const parsedRows = parse(data.csvContent, {
-    columns: true,
-    skip_empty_lines: true,
-    trim: true,
-  }) as Record<string, unknown>[]
+  const parsedRows = parseImportRows(
+    data.csvContent,
+    INBOX_IMPORT_COLUMNS,
+    mapHeaderlessInboxRow,
+  )
 
   if (parsedRows.length === 0) {
     throw new Error('CSV has no data rows')
@@ -1693,9 +1870,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
   let skipped = 0
   let failed = 0
 
-  for (const [index, rawRow] of parsedRows.entries()) {
-    const rowNumber = index + 2
-
+  for (const { rowNumber, row: rawRow } of parsedRows) {
     try {
       const row = normalizeRow(rawRow)
       const rowEmail = pickField(row, ['email', 'emailAddress'])

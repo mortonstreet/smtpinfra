@@ -468,8 +468,8 @@ export function useBulkImportDomains() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({ queryKey: ['domains', orgId] })
+      queryClient.invalidateQueries({ queryKey: ['servers', orgId] })
     },
   })
 }
@@ -620,12 +620,12 @@ export function useBulkImportInboxes() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: ['inboxes', orgId] })
+      queryClient.invalidateQueries({ queryKey: ['servers', orgId] })
+      queryClient.invalidateQueries({ queryKey: ['domains', orgId] })
+      queryClient.invalidateQueries({ queryKey: ['mailboxes', orgId] })
       queryClient.invalidateQueries({
-        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+        queryKey: ['mailboxes', 'stats', orgId],
       })
     },
   })

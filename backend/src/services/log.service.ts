@@ -352,6 +352,18 @@ export const exportLogs = async (
     }
   }
 
+  const escapeCsvValue = (value: unknown) => {
+    if (value === null || value === undefined) return ''
+
+    const str =
+      typeof value === 'object' ? JSON.stringify(value) : String(value)
+    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`
+    }
+
+    return str
+  }
+
   const headers = Object.keys(data[0] as object)
   const csvRows = [
     headers.join(','),
@@ -359,14 +371,7 @@ export const exportLogs = async (
       headers
         .map((header) => {
           const value = (row as Record<string, unknown>)[header]
-          if (value === null || value === undefined) return ''
-          if (typeof value === 'object') return JSON.stringify(value)
-          const str = String(value)
-          // Escape quotes and wrap in quotes if contains comma
-          if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-            return `"${str.replace(/"/g, '""')}"`
-          }
-          return str
+          return escapeCsvValue(value)
         })
         .join(','),
     ),

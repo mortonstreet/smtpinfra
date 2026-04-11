@@ -2,7 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { get, del } from '@/lib/api';
-import { QUERY_KEYS, ENDPOINTS } from '@/lib/config';
+import { QUERY_KEYS, ENDPOINTS, env } from '@/lib/config';
 import {
   LogsResponse,
   EmailSendLogsResponse,
@@ -279,7 +279,7 @@ export function useExportLogs(orgId: string | undefined) {
       }
 
       // Fetch as blob for file download
-      const response = await fetch(url, {
+      const response = await fetch(`${env.API_URL.toString()}${url}`, {
         credentials: 'include',
       });
 

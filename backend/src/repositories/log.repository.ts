@@ -49,10 +49,7 @@ export const findLogs = async (
   organizationId: string,
   options: GetLogsRequest,
 ) => {
-  let query = db
-    .selectFrom('log')
-    .where('organizationId', '=', organizationId)
-    .orderBy('createdAt', 'desc')
+  let query = db.selectFrom('log').where('organizationId', '=', organizationId)
 
   if (options.level) {
     query = query.where('level', '=', options.level)
@@ -84,6 +81,7 @@ export const findLogs = async (
   // Get paginated data
   const data = await query
     .selectAll()
+    .orderBy('createdAt', 'desc')
     .limit(options.limit)
     .offset((options.page - 1) * options.limit)
     .execute()
@@ -140,7 +138,6 @@ export const findEmailSendLogs = async (
   let query = db
     .selectFrom('email_send_log')
     .where('organizationId', '=', organizationId)
-    .orderBy('createdAt', 'desc')
 
   if (options.status) {
     query = query.where('status', '=', options.status)
@@ -185,6 +182,7 @@ export const findEmailSendLogs = async (
   // Get paginated data
   const data = await query
     .selectAll()
+    .orderBy('createdAt', 'desc')
     .limit(options.limit)
     .offset((options.page - 1) * options.limit)
     .execute()
@@ -244,7 +242,6 @@ export const findServerConnectionLogs = async (
     let query = db
       .selectFrom('server_connection_log')
       .where('organizationId', '=', organizationId)
-      .orderBy('createdAt', 'desc')
 
     if (options.serverId) {
       query = query.where('serverId', '=', options.serverId)
@@ -276,6 +273,7 @@ export const findServerConnectionLogs = async (
     // Get paginated data
     const data = await query
       .selectAll()
+      .orderBy('createdAt', 'desc')
       .limit(options.limit)
       .offset((options.page - 1) * options.limit)
       .execute()
@@ -355,7 +353,6 @@ export const findBounceLogs = async (
   let query = db
     .selectFrom('bounce_log')
     .where('organizationId', '=', organizationId)
-    .orderBy('createdAt', 'desc')
 
   if (options.inboxId) {
     query = query.where('inboxId', '=', options.inboxId)
@@ -392,6 +389,7 @@ export const findBounceLogs = async (
   // Get paginated data
   const data = await query
     .selectAll()
+    .orderBy('createdAt', 'desc')
     .limit(options.limit)
     .offset((options.page - 1) * options.limit)
     .execute()

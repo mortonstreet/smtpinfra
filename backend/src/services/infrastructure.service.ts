@@ -379,6 +379,48 @@ export const publishPlatformARecord = async (
   ])
 }
 
+export const setHetznerReverseDnsForIp = async (
+  organizationId: string,
+  ipAddress: string,
+  hostname: string,
+) => {
+  const provider = await infrastructureRepository.findActiveProvider(
+    organizationId,
+    'hetzner',
+  )
+  if (!provider) {
+    return {
+      success: false,
+      skipped: true,
+      error: 'No active Hetzner provider is configured',
+    }
+  }
+
+  const apiKey = decryptSecret(provider.encryptedApiKey)
+  const hetznerServer = await hetzner.findServerByIpv4(apiKey, ipAddress)
+  if (!hetznerServer) {
+    return {
+      success: false,
+      skipped: true,
+      error: `No Hetzner server found with IPv4 ${ipAddress}`,
+    }
+  }
+
+  const action = await hetzner.changeDnsPtr(
+    apiKey,
+    hetznerServer.id,
+    ipAddress,
+    hostname,
+  )
+
+  return {
+    success: true,
+    skipped: false,
+    hetznerServerId: hetznerServer.id,
+    action,
+  }
+}
+
 export const ensureClientDnsNamespace = async (
   organizationId: string,
   clientId: string,

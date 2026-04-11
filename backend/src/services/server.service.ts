@@ -12,6 +12,10 @@ import {
   provisionDomain as provisionDomainDns,
   deprovisionDomain as deprovisionDomainDns,
 } from '@/services/dns-provision.service'
+import {
+  publishPlatformARecord,
+  setHetznerReverseDnsForIp,
+} from '@/services/infrastructure.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -29,6 +33,7 @@ import {
   BulkImportDomainsRequest,
   BulkImportInboxesRequest,
   BulkRegisterSmartleadRequest,
+  BootstrapExistingServerRequest,
 } from '@shared/types/src/requests/servers'
 import * as smtpSendService from '@/services/smtp-send.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
@@ -88,6 +93,30 @@ export interface ServerProvisioningTestResult {
   }
   nameservers: Array<{ host: string; ip?: string }>
   steps: ServerProvisioningTestStep[]
+}
+
+export interface ServerBootstrapStep {
+  step:
+    | 'ssh'
+    | 'sudo'
+    | 'platform_dns'
+    | 'reverse_dns'
+    | 'mail_bootstrap'
+    | 'provisioning_test'
+  success: boolean
+  detail?: string
+  error?: string
+}
+
+export interface ServerBootstrapResult {
+  success: boolean
+  target: {
+    host: string
+    port: number
+  }
+  steps: ServerBootstrapStep[]
+  server?: Awaited<ReturnType<typeof serverRepository.findById>>
+  provisioning?: ServerProvisioningTestResult
 }
 
 interface LocalSmtpProbeResult {
@@ -1036,6 +1065,146 @@ async function logServerConnectionSafe(
   }
 }
 
+function buildExistingServerBootstrapScript(hostname: string): string {
+  const fqdn = hostname.trim().toLowerCase().replace(/\.+$/, '')
+  const shortHostname = fqdn.split('.')[0]
+
+  return `set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+
+hostnamectl set-hostname '${shortHostname}' || true
+grep -q '^127.0.1.1' /etc/hosts && sed -i 's/^127.0.1.1.*/127.0.1.1 ${fqdn} ${shortHostname}/' /etc/hosts || printf '127.0.1.1 %s %s\\n' '${fqdn}' '${shortHostname}' >> /etc/hosts
+
+printf 'postfix postfix/mailname string ${fqdn}\\npostfix postfix/main_mailer_type string Internet Site\\n' | debconf-set-selections
+apt-get update
+apt-get install -y postfix postfix-pcre dovecot-core dovecot-imapd dovecot-lmtpd opendkim opendkim-tools openssl ufw
+
+groupadd -g 5000 vmail 2>/dev/null || true
+id -u vmail >/dev/null 2>&1 || useradd -u 5000 -g vmail -s /usr/sbin/nologin -d /var/mail/vhosts vmail
+install -d -m 0750 -o vmail -g vmail /var/mail/vhosts
+install -d /etc/postfix/virtual
+touch /etc/postfix/virtual/domains /etc/postfix/virtual/mailboxes /etc/dovecot/users
+chown root:dovecot /etc/dovecot/users
+chmod 0640 /etc/dovecot/users
+
+cat > /usr/local/bin/dovecot-add-mailbox <<'SMTPINFRA_ADD_MAILBOX'
+#!/usr/bin/env bash
+set -euo pipefail
+email="$1"
+local_part="\${email%@*}"
+domain="\${email#*@}"
+password="$(openssl rand -base64 18 | tr -d '\\n')"
+hash="$(doveadm pw -s SHA512-CRYPT -p "$password")"
+install -d -m 0750 -o vmail -g vmail "/var/mail/vhosts/$domain/$local_part"
+touch /etc/dovecot/users
+grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
+printf '%s:%s::::::\\n' "$email" "$hash" >> /etc/dovecot/users.tmp
+mv /etc/dovecot/users.tmp /etc/dovecot/users
+chown root:dovecot /etc/dovecot/users
+chmod 0640 /etc/dovecot/users
+mkdir -p /etc/postfix/virtual
+touch /etc/postfix/virtual/domains /etc/postfix/virtual/mailboxes
+grep -qxF "$domain OK" /etc/postfix/virtual/domains || printf '%s OK\\n' "$domain" >> /etc/postfix/virtual/domains
+grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
+printf '%s %s/%s/\\n' "$email" "$domain" "$local_part" >> /etc/postfix/virtual/mailboxes.tmp
+mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+postmap /etc/postfix/virtual/domains
+postmap /etc/postfix/virtual/mailboxes
+systemctl reload postfix || true
+systemctl reload dovecot || true
+printf 'PROVISIONED_PASS:%s\\n' "$password"
+SMTPINFRA_ADD_MAILBOX
+chmod 0755 /usr/local/bin/dovecot-add-mailbox
+
+cat > /usr/local/bin/dovecot-remove-mailbox <<'SMTPINFRA_REMOVE_MAILBOX'
+#!/usr/bin/env bash
+set -euo pipefail
+email="$1"
+local_part="\${email%@*}"
+domain="\${email#*@}"
+if [ -f /etc/dovecot/users ]; then
+  grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
+  mv /etc/dovecot/users.tmp /etc/dovecot/users
+fi
+if [ -f /etc/postfix/virtual/mailboxes ]; then
+  grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
+  mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+  postmap /etc/postfix/virtual/mailboxes || true
+fi
+if [ -d "/var/mail/vhosts/$domain/$local_part" ]; then
+  mv "/var/mail/vhosts/$domain/$local_part" "/var/mail/vhosts/$domain/$local_part.archived.$(date +%s)"
+fi
+systemctl reload postfix || true
+systemctl reload dovecot || true
+SMTPINFRA_REMOVE_MAILBOX
+chmod 0755 /usr/local/bin/dovecot-remove-mailbox
+
+cat > /etc/dovecot/conf.d/99-smtpinfra-auth.conf <<'SMTPINFRA_DOVECOT_AUTH'
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+SMTPINFRA_DOVECOT_AUTH
+
+cat > /etc/dovecot/conf.d/auth-passwdfile.conf.ext <<'SMTPINFRA_DOVECOT_PASSDB'
+passdb {
+  driver = passwd-file
+  args = scheme=SHA512-CRYPT username_format=%u /etc/dovecot/users
+}
+userdb {
+  driver = static
+  args = uid=vmail gid=vmail home=/var/mail/vhosts/%d/%n
+}
+SMTPINFRA_DOVECOT_PASSDB
+
+grep -qxF '!include auth-passwdfile.conf.ext' /etc/dovecot/conf.d/10-auth.conf || printf '\\n!include auth-passwdfile.conf.ext\\n' >> /etc/dovecot/conf.d/10-auth.conf
+grep -q '^mail_location =' /etc/dovecot/conf.d/10-mail.conf && sed -i 's#^mail_location =.*#mail_location = maildir:/var/mail/vhosts/%d/%n#' /etc/dovecot/conf.d/10-mail.conf || printf '\\nmail_location = maildir:/var/mail/vhosts/%%d/%%n\\n' >> /etc/dovecot/conf.d/10-mail.conf
+
+touch /etc/opendkim/signing.table /etc/opendkim/key.table /etc/opendkim/trusted.hosts
+chown -R opendkim:opendkim /etc/opendkim
+grep -q '^Socket' /etc/opendkim.conf && sed -i 's#^Socket.*#Socket inet:8891@localhost#' /etc/opendkim.conf || printf '\\nSocket inet:8891@localhost\\n' >> /etc/opendkim.conf
+grep -q '^KeyTable' /etc/opendkim.conf && sed -i 's#^KeyTable.*#KeyTable refile:/etc/opendkim/key.table#' /etc/opendkim.conf || printf '\\nKeyTable refile:/etc/opendkim/key.table\\n' >> /etc/opendkim.conf
+grep -q '^SigningTable' /etc/opendkim.conf && sed -i 's#^SigningTable.*#SigningTable refile:/etc/opendkim/signing.table#' /etc/opendkim.conf || printf '\\nSigningTable refile:/etc/opendkim/signing.table\\n' >> /etc/opendkim.conf
+grep -q '^ExternalIgnoreList' /etc/opendkim.conf && sed -i 's#^ExternalIgnoreList.*#ExternalIgnoreList refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nExternalIgnoreList refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
+grep -q '^InternalHosts' /etc/opendkim.conf && sed -i 's#^InternalHosts.*#InternalHosts refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nInternalHosts refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
+
+postconf -e "myhostname = ${fqdn}"
+postconf -e "virtual_mailbox_domains = hash:/etc/postfix/virtual/domains"
+postconf -e "virtual_mailbox_base = /var/mail/vhosts"
+postconf -e "virtual_mailbox_maps = hash:/etc/postfix/virtual/mailboxes"
+postconf -e "virtual_uid_maps = static:5000"
+postconf -e "virtual_gid_maps = static:5000"
+postconf -e "smtpd_sasl_type = dovecot"
+postconf -e "smtpd_sasl_path = private/auth"
+postconf -e "smtpd_sasl_auth_enable = yes"
+postconf -e "smtpd_recipient_restrictions = permit_sasl_authenticated,reject_unauth_destination"
+postconf -e "milter_default_action = accept"
+postconf -e "milter_protocol = 6"
+postconf -e "smtpd_milters = inet:127.0.0.1:8891"
+postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"
+postconf -M submission/inet="submission inet n - y - - smtpd"
+postconf -P "submission/inet/syslog_name=postfix/submission"
+postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
+postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
+postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+
+postmap /etc/postfix/virtual/domains
+postmap /etc/postfix/virtual/mailboxes
+systemctl enable postfix dovecot opendkim
+systemctl restart postfix dovecot opendkim
+
+ufw allow 22/tcp
+ufw allow 25/tcp
+ufw allow 465/tcp
+ufw allow 587/tcp
+ufw allow 993/tcp
+ufw --force enable
+`
+}
+
 // Server operations
 export const getServers = async (
   organizationId: string,
@@ -1684,6 +1853,251 @@ export const testServerProvisioning = async (
     target,
     nameservers,
     steps,
+  })
+}
+
+export const bootstrapExistingServer = async (
+  data: BootstrapExistingServerRequest,
+): Promise<ServerBootstrapResult> => {
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const target = {
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
+    port: sshConfig?.port ?? 22,
+  }
+  const steps: ServerBootstrapStep[] = []
+
+  const finalize = async (
+    result: Omit<ServerBootstrapResult, 'success' | 'target' | 'steps'> & {
+      success?: boolean
+    } = {},
+  ): Promise<ServerBootstrapResult> => {
+    const blockingSteps = steps.filter((step) =>
+      ['ssh', 'sudo', 'mail_bootstrap', 'provisioning_test'].includes(
+        step.step,
+      ),
+    )
+    const success =
+      result.success ??
+      (blockingSteps.length > 0 && blockingSteps.every((step) => step.success))
+    const errorMessage = steps
+      .filter((step) => !step.success)
+      .map((step) => `${step.step}: ${step.error ?? step.detail ?? 'failed'}`)
+      .join(' | ')
+
+    await logServerConnectionSafe(data.organizationId, {
+      serverId: data.serverId,
+      connectionType: 'bootstrap',
+      status: success ? 'success' : 'failed',
+      errorMessage: errorMessage || undefined,
+      metadata: {
+        target,
+        steps,
+        provisioning: result.provisioning,
+      },
+    })
+
+    if (!success) {
+      await serverRepository.updateStatus(
+        data.organizationId,
+        data.serverId,
+        'error',
+        errorMessage || 'Server bootstrap failed',
+      )
+    }
+
+    return {
+      success,
+      target,
+      steps,
+      ...result,
+    }
+  }
+
+  if (!config.ssh.provisionPrivateKey) {
+    steps.push({
+      step: 'ssh',
+      success: false,
+      error:
+        'SSH_PROVISION_PRIVATE_KEY is not configured in the backend environment',
+    })
+    return finalize()
+  }
+
+  try {
+    const whoami = await execSsh(target, 'whoami')
+    steps.push({
+      step: 'ssh',
+      success: whoami.code === 0,
+      detail: whoami.stdout.trim() || 'connected',
+      ...(whoami.code !== 0
+        ? { error: whoami.stderr || 'SSH connection failed' }
+        : {}),
+    })
+    if (whoami.code !== 0) return finalize()
+  } catch (error) {
+    steps.push({
+      step: 'ssh',
+      success: false,
+      error: error instanceof Error ? error.message : 'SSH connection failed',
+    })
+    return finalize()
+  }
+
+  try {
+    const sudo = await execSsh(target, 'sudo -n true')
+    steps.push({
+      step: 'sudo',
+      success: sudo.code === 0,
+      detail: sudo.code === 0 ? 'Passwordless sudo available' : undefined,
+      ...(sudo.code !== 0
+        ? { error: sudo.stderr || 'Passwordless sudo is required' }
+        : {}),
+    })
+    if (sudo.code !== 0) return finalize()
+  } catch (error) {
+    steps.push({
+      step: 'sudo',
+      success: false,
+      error: error instanceof Error ? error.message : 'Sudo check failed',
+    })
+    return finalize()
+  }
+
+  if (data.publishPlatformDns) {
+    const dnsSteps = await publishPlatformARecord(
+      data.organizationId,
+      server.hostname,
+      server.ipAddress,
+    )
+    const failures = dnsSteps.filter((step) => !step.success)
+    steps.push({
+      step: 'platform_dns',
+      success: failures.length === 0,
+      detail:
+        failures.length === 0
+          ? `${server.hostname} A ${server.ipAddress} published`
+          : undefined,
+      ...(failures.length > 0
+        ? {
+            error: failures
+              .map((step) =>
+                step.target ? `${step.target}: ${step.error}` : step.error,
+              )
+              .filter(Boolean)
+              .join('; '),
+          }
+        : {}),
+    })
+  }
+
+  if (data.setReverseDns) {
+    try {
+      const ptr = await setHetznerReverseDnsForIp(
+        data.organizationId,
+        server.ipAddress,
+        server.hostname,
+      )
+      steps.push({
+        step: 'reverse_dns',
+        success: ptr.success,
+        detail: ptr.success
+          ? `${server.ipAddress} PTR ${server.hostname}`
+          : ptr.skipped
+            ? 'Skipped'
+            : undefined,
+        ...(!ptr.success ? { error: ptr.error } : {}),
+      })
+    } catch (error) {
+      steps.push({
+        step: 'reverse_dns',
+        success: false,
+        error: error instanceof Error ? error.message : 'Reverse DNS failed',
+      })
+    }
+  }
+
+  if (data.installMailStack) {
+    const script = buildExistingServerBootstrapScript(server.hostname)
+    const encodedScript = Buffer.from(script).toString('base64')
+    const result = await execSsh(
+      target,
+      `printf '%s' '${encodedScript}' | base64 -d | sudo -n bash`,
+    )
+    steps.push({
+      step: 'mail_bootstrap',
+      success: result.code === 0,
+      detail:
+        result.code === 0
+          ? 'Postfix, Dovecot, OpenDKIM, firewall rules, and mailbox scripts installed'
+          : undefined,
+      ...(result.code !== 0
+        ? {
+            error:
+              result.stderr ||
+              result.stdout ||
+              'Mail server bootstrap script failed',
+          }
+        : {}),
+    })
+
+    if (result.code !== 0) return finalize()
+
+    const nextSshConfig = {
+      ...(sshConfig ?? {}),
+      host: sshConfig?.host ?? server.ipAddress,
+      port: sshConfig?.port ?? 22,
+      mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
+      mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
+    }
+    const currentSmtpConfig = parseRecordObject(server.smtpConfig)
+
+    await serverRepository.update(data.organizationId, data.serverId, {
+      provider: server.provider ?? 'hetzner',
+      smtpConfig: {
+        ...currentSmtpConfig,
+        host: server.hostname,
+        port: 587,
+        secure: false,
+        tls: true,
+      },
+      sshConfig: nextSshConfig,
+    })
+  }
+
+  let provisioning: ServerProvisioningTestResult | undefined
+  if (data.runProvisioningTest) {
+    provisioning = await testServerProvisioning(
+      data.organizationId,
+      data.serverId,
+    )
+    steps.push({
+      step: 'provisioning_test',
+      success: provisioning.success,
+      detail: provisioning.success
+        ? 'Mailbox provisioning checks passed'
+        : undefined,
+      ...(provisioning.success
+        ? {}
+        : { error: summarizeProvisioningSteps(provisioning.steps) }),
+    })
+  }
+
+  const updatedServer = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+
+  return finalize({
+    server: updatedServer,
+    provisioning,
   })
 }
 

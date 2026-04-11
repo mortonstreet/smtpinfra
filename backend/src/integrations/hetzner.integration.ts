@@ -48,6 +48,20 @@ export interface HetznerCreateServerResponse {
   root_password?: string
 }
 
+interface HetznerListServersResponse {
+  servers: HetznerServer[]
+  meta?: {
+    pagination?: {
+      page?: number
+      per_page?: number
+      previous_page?: number | null
+      next_page?: number | null
+      last_page?: number
+      total_entries?: number
+    }
+  }
+}
+
 interface HetznerApiErrorResponse {
   error?: {
     code?: string
@@ -138,6 +152,30 @@ export async function changeDnsPtr(
 
 export function getPrimaryIpv4(server: HetznerServer): string | null {
   return server.public_net?.ipv4?.ip ?? null
+}
+
+export async function findServerByIpv4(
+  apiKey: string,
+  ipAddress: string,
+): Promise<HetznerServer | null> {
+  let page = 1
+
+  while (page <= 20) {
+    const response = await apiRequest<HetznerListServersResponse>(
+      apiKey,
+      `/servers?per_page=50&page=${page}`,
+    )
+    const match = response.servers.find(
+      (server) => getPrimaryIpv4(server) === ipAddress,
+    )
+    if (match) return match
+
+    const nextPage = response.meta?.pagination?.next_page
+    if (!nextPage) return null
+    page = nextPage
+  }
+
+  return null
 }
 
 export async function createMailFirewall(

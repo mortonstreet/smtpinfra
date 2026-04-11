@@ -271,6 +271,8 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/servers/${serverId}/test`,
     TEST_PROVISIONING: (orgId: string, serverId: string) =>
       `/infrastructure/${orgId}/servers/${serverId}/provisioning-test`,
+    BOOTSTRAP: (orgId: string, serverId: string) =>
+      `/infrastructure/${orgId}/servers/${serverId}/bootstrap`,
   },
   DOMAINS: {
     LIST: (

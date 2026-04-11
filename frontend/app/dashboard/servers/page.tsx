@@ -10,11 +10,13 @@ import {
   Trash2,
   Settings,
   RefreshCw,
+  Wrench,
 } from 'lucide-react'
 import {
   useServers,
   useDeleteServer,
   useTestServerConnection,
+  useBootstrapServer,
   type Server as ServerType,
 } from '@/hooks/api/useServers'
 import { useClients } from '@/hooks/api/useSettings'
@@ -63,11 +65,13 @@ function ServerCard({
   clientName,
   onDelete,
   onTest,
+  onBootstrap,
 }: {
   server: ServerType
   clientName?: string
   onDelete: (id: string) => void
   onTest: (id: string) => void
+  onBootstrap: (id: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const hasWarningStatus =
@@ -123,6 +127,16 @@ function ServerCard({
                 <Settings className="h-4 w-4" />
                 Configure
               </Link>
+              <button
+                onClick={() => {
+                  onBootstrap(server.id)
+                  setMenuOpen(false)
+                }}
+                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+              >
+                <Wrench className="h-4 w-4" />
+                Bootstrap
+              </button>
               <button
                 onClick={() => {
                   onDelete(server.id)
@@ -199,6 +213,7 @@ export default function ServersPage() {
   const { data: clients } = useClients()
   const deleteServer = useDeleteServer()
   const testConnection = useTestServerConnection()
+  const bootstrapServer = useBootstrapServer()
   const clientMap = new Map(
     clients?.map((client) => [client.id, client.name]) ?? [],
   )
@@ -232,6 +247,41 @@ export default function ServersPage() {
       }
     } catch {
       toast.error('Failed to test connection')
+    }
+  }
+
+  const handleBootstrap = async (serverId: string) => {
+    if (
+      !confirm(
+        'Bootstrap this VPS for mailbox provisioning? This installs and configures Postfix, Dovecot, OpenDKIM, firewall rules, platform DNS, and Hetzner PTR when credentials are configured.',
+      )
+    ) {
+      return
+    }
+
+    try {
+      const result = await bootstrapServer.mutateAsync(serverId)
+      const failedStep = result.steps.find((step) => !step.success)
+      if (result.success) {
+        if (failedStep) {
+          toast.warning(
+            failedStep.error
+              ? `Server is provisioning-ready, but needs attention: ${failedStep.error}`
+              : 'Server is provisioning-ready, but DNS/PTR needs attention',
+          )
+        } else {
+          toast.success('Server bootstrapped and provisioning checks passed')
+        }
+        return
+      }
+
+      toast.warning(
+        failedStep?.error
+          ? `Bootstrap finished with warnings: ${failedStep.error}`
+          : 'Bootstrap finished with warnings',
+      )
+    } catch {
+      toast.error('Failed to bootstrap server')
     }
   }
 
@@ -317,6 +367,7 @@ export default function ServersPage() {
                 }
                 onDelete={handleDelete}
                 onTest={handleTest}
+                onBootstrap={handleBootstrap}
               />
             ))}
           </div>

@@ -13,6 +13,7 @@ import {
   DeleteServerRequestSchema,
   TestServerConnectionRequestSchema,
   TestServerProvisioningRequestSchema,
+  BootstrapExistingServerRequestSchema,
   GetDomainsRequestSchema,
   GetDomainRequestSchema,
   CreateDomainRequestSchema,
@@ -47,6 +48,7 @@ import {
   deleteServerController,
   testServerConnectionController,
   testServerProvisioningController,
+  bootstrapExistingServerController,
   getDomainsController,
   getDomainController,
   createDomainController,
@@ -132,6 +134,14 @@ router.post(
   validateAndMerge(TestServerProvisioningRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(testServerProvisioningController),
+)
+
+router.post(
+  '/:organizationId/servers/:serverId/bootstrap',
+  withBetterAuth,
+  validateAndMerge(BootstrapExistingServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(bootstrapExistingServerController),
 )
 
 // Domain routes

@@ -102,6 +102,15 @@ export const TestServerProvisioningRequestSchema = z.object({
   serverId: z.string(),
 })
 
+export const BootstrapExistingServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  publishPlatformDns: z.boolean().default(true),
+  setReverseDns: z.boolean().default(true),
+  installMailStack: z.boolean().default(true),
+  runProvisioningTest: z.boolean().default(true),
+})
+
 // Domain schemas
 export const GetDomainsRequestSchema = z.object({
   organizationId: z.string(),
@@ -413,6 +422,9 @@ export type TestServerConnectionRequest = z.infer<
 >
 export type TestServerProvisioningRequest = z.infer<
   typeof TestServerProvisioningRequestSchema
+>
+export type BootstrapExistingServerRequest = z.infer<
+  typeof BootstrapExistingServerRequestSchema
 >
 export type GetDomainsRequest = z.infer<typeof GetDomainsRequestSchema>
 export type GetDomainRequest = z.infer<typeof GetDomainRequestSchema>

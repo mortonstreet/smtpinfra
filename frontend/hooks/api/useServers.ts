@@ -66,6 +66,30 @@ export interface ServerProvisioningResult {
   steps: ServerProvisioningStep[]
 }
 
+export interface ServerBootstrapStep {
+  step:
+    | 'ssh'
+    | 'sudo'
+    | 'platform_dns'
+    | 'reverse_dns'
+    | 'mail_bootstrap'
+    | 'provisioning_test'
+  success: boolean
+  detail?: string
+  error?: string
+}
+
+export interface ServerBootstrapResult {
+  success: boolean
+  target: {
+    host: string
+    port: number
+  }
+  steps: ServerBootstrapStep[]
+  server?: Server
+  provisioning?: ServerProvisioningResult
+}
+
 export interface ServerConnectionTestResult {
   server: Server
   connected: boolean
@@ -508,6 +532,24 @@ export function useTestServerProvisioning() {
     mutationFn: async (serverId: string) => {
       return await post<ServerProvisioningResult>(
         ENDPOINTS.SERVERS.TEST_PROVISIONING(orgId!, serverId),
+      )
+    },
+    onSuccess: (_, serverId) => {
+      invalidateInfrastructureCounts(queryClient, orgId, serverId)
+      queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
+    },
+  })
+}
+
+export function useBootstrapServer() {
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (serverId: string) => {
+      return await post<ServerBootstrapResult>(
+        ENDPOINTS.SERVERS.BOOTSTRAP(orgId!, serverId),
       )
     },
     onSuccess: (_, serverId) => {

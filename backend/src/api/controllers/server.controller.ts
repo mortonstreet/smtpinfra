@@ -9,6 +9,7 @@ import {
   DeleteServerRequest,
   TestServerConnectionRequest,
   TestServerProvisioningRequest,
+  BootstrapExistingServerRequest,
   GetDomainsRequest,
   GetDomainRequest,
   CreateDomainRequest,
@@ -145,6 +146,20 @@ export const testServerProvisioningController: AuthRequestHandler<
       req.validated.organizationId,
       req.validated.serverId,
     )
+    return res.json(result)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Server not found') {
+      return res.status(404).json({ error: 'Server not found' })
+    }
+    throw error
+  }
+}
+
+export const bootstrapExistingServerController: AuthRequestHandler<
+  BootstrapExistingServerRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.bootstrapExistingServer(req.validated)
     return res.json(result)
   } catch (error) {
     if (error instanceof Error && error.message === 'Server not found') {

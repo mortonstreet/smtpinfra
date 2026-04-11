@@ -177,33 +177,8 @@ export const getServerWithCounts = async (
   const server = await findById(organizationId, id)
   if (!server) return undefined
 
-  const [ipCount, domainCount, inboxCount] = await Promise.all([
-    db
-      .selectFrom('ip_address')
-      .where('organizationId', '=', organizationId)
-      .where('serverId', '=', id)
-      .select(sql<number>`count(*)::int`.as('count'))
-      .executeTakeFirst(),
-    db
-      .selectFrom('domain')
-      .where('organizationId', '=', organizationId)
-      .where('serverId', '=', id)
-      .select(sql<number>`count(*)::int`.as('count'))
-      .executeTakeFirst(),
-    db
-      .selectFrom('inbox')
-      .where('organizationId', '=', organizationId)
-      .where('serverId', '=', id)
-      .select(sql<number>`count(*)::int`.as('count'))
-      .executeTakeFirst(),
-  ])
-
-  return {
-    ...server,
-    ipCount: ipCount?.count ?? 0,
-    domainCount: domainCount?.count ?? 0,
-    inboxCount: inboxCount?.count ?? 0,
-  }
+  const [serverWithCounts] = await addServerCounts(organizationId, [server])
+  return serverWithCounts
 }
 
 export const getAllServersWithCounts = async (
@@ -216,37 +191,57 @@ export const getAllServersWithCounts = async (
 ) => {
   const servers = await findAll(organizationId, clientId, options)
 
-  const serversWithCounts = await Promise.all(
-    servers.map(async (server) => {
-      const [ipCount, domainCount, inboxCount] = await Promise.all([
-        db
-          .selectFrom('ip_address')
-          .where('organizationId', '=', organizationId)
-          .where('serverId', '=', server.id)
-          .select(sql<number>`count(*)::int`.as('count'))
-          .executeTakeFirst(),
-        db
-          .selectFrom('domain')
-          .where('organizationId', '=', organizationId)
-          .where('serverId', '=', server.id)
-          .select(sql<number>`count(*)::int`.as('count'))
-          .executeTakeFirst(),
-        db
-          .selectFrom('inbox')
-          .where('organizationId', '=', organizationId)
-          .where('serverId', '=', server.id)
-          .select(sql<number>`count(*)::int`.as('count'))
-          .executeTakeFirst(),
-      ])
+  return addServerCounts(organizationId, servers)
+}
 
-      return {
-        ...server,
-        ipCount: ipCount?.count ?? 0,
-        domainCount: domainCount?.count ?? 0,
-        inboxCount: inboxCount?.count ?? 0,
-      }
-    }),
-  )
+type ServerCountRow = {
+  serverId: string
+  count: number
+}
 
-  return serversWithCounts
+const toCountMap = (rows: ServerCountRow[]) =>
+  new Map(rows.map((row) => [row.serverId, row.count]))
+
+const addServerCounts = async <T extends DBServer>(
+  organizationId: string,
+  servers: T[],
+) => {
+  if (servers.length === 0) return []
+
+  const serverIds = servers.map((server) => server.id)
+
+  const ipCounts = await db
+    .selectFrom('ip_address')
+    .where('organizationId', '=', organizationId)
+    .where('serverId', 'in', serverIds)
+    .select(['serverId', sql<number>`count(*)::int`.as('count')])
+    .groupBy('serverId')
+    .execute()
+
+  const domainCounts = await db
+    .selectFrom('domain')
+    .where('organizationId', '=', organizationId)
+    .where('serverId', 'in', serverIds)
+    .select(['serverId', sql<number>`count(*)::int`.as('count')])
+    .groupBy('serverId')
+    .execute()
+
+  const inboxCounts = await db
+    .selectFrom('inbox')
+    .where('organizationId', '=', organizationId)
+    .where('serverId', 'in', serverIds)
+    .select(['serverId', sql<number>`count(*)::int`.as('count')])
+    .groupBy('serverId')
+    .execute()
+
+  const ipCountMap = toCountMap(ipCounts)
+  const domainCountMap = toCountMap(domainCounts)
+  const inboxCountMap = toCountMap(inboxCounts)
+
+  return servers.map((server) => ({
+    ...server,
+    ipCount: ipCountMap.get(server.id) ?? 0,
+    domainCount: domainCountMap.get(server.id) ?? 0,
+    inboxCount: inboxCountMap.get(server.id) ?? 0,
+  }))
 }

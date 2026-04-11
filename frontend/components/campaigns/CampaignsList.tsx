@@ -132,7 +132,7 @@ export function CampaignsList({ organizationId }: CampaignsListProps) {
                     <td className="px-4 py-4">
                       <Link
                         href={`/dashboard/campaigns/${campaign.id}`}
-                        className="font-medium text-foreground hover:text-neutral-600"
+                        className="font-medium text-foreground hover:text-muted-foreground"
                       >
                         {campaign.name}
                       </Link>

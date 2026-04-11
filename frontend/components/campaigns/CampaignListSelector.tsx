@@ -93,7 +93,7 @@ export function CampaignListSelector({
               <h3 className="text-lg font-semibold">Select Lead List</h3>
               <button
                 onClick={() => setShowSelector(false)}
-                className="text-muted-foreground hover:text-gray-600"
+                className="text-muted-foreground hover:text-foreground"
               >
                 ✕
               </button>
@@ -108,10 +108,10 @@ export function CampaignListSelector({
                     key={list.id}
                     onClick={() => handleSelect(list.id)}
                     disabled={assignList.isPending}
-                    className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-gray-50 ${
+                    className={`w-full rounded-md border p-3 text-left transition-colors hover:bg-muted/50 ${
                       list.id === currentListId
-                        ? 'border-neutral-900 bg-neutral-100'
-                        : 'border-gray-200'
+                        ? 'border-primary bg-muted'
+                        : 'border-border'
                     }`}
                   >
                     <div className="flex items-center justify-between">
@@ -122,7 +122,7 @@ export function CampaignListSelector({
                         </p>
                       </div>
                       {list.id === currentListId && (
-                        <span className="text-sm text-neutral-600 font-medium">Current</span>
+                        <span className="text-sm text-muted-foreground font-medium">Current</span>
                       )}
                     </div>
                   </button>

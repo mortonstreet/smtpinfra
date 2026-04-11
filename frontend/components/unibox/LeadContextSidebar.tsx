@@ -40,8 +40,8 @@ interface LeadContextSidebarProps {
 }
 
 const STATUS_COLORS: Record<LeadStatus, string> = {
-  new: 'bg-gray-500',
-  contacted: 'bg-neutral-700',
+  new: 'bg-muted-foreground',
+  contacted: 'bg-primary',
   opened: 'bg-yellow-500',
   clicked: 'bg-orange-500',
   replied: 'bg-green-500',

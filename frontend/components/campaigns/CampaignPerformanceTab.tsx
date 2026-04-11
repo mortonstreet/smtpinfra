@@ -17,7 +17,7 @@ interface MetricCardProps {
 
 function MetricCard({ label, value, subValue, color = 'gray' }: MetricCardProps) {
   const colorClasses = {
-    neutral: 'border-neutral-200 bg-neutral-50',
+    neutral: 'border-border bg-muted/50',
     green: 'border-green-200 bg-green-50',
     amber: 'border-amber-200 bg-amber-50',
     red: 'border-red-200 bg-red-50',

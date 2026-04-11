@@ -191,7 +191,7 @@ export function SequencesStep({ sequences, onChange }: SequencesStepProps) {
         </div>
 
         {/* Right Panel - Email Editor */}
-        <div className="flex-1 rounded-lg border bg-white p-6">
+        <div className="flex-1 rounded-lg border bg-card p-6">
           {currentSequence && (
             <>
               {/* Delay Settings */}
@@ -236,7 +236,7 @@ export function SequencesStep({ sequences, onChange }: SequencesStepProps) {
                       className={cn(
                         'flex items-center gap-2 rounded-md px-3 py-1.5 text-sm font-medium transition-colors',
                         selectedVariant === v.label
-                          ? 'bg-white text-foreground shadow-sm'
+                          ? 'bg-card text-foreground shadow-sm'
                           : 'text-muted-foreground hover:text-foreground'
                       )}
                     >

@@ -19,14 +19,14 @@ export function ReplyClassificationBadge({
   > = {
     positive: {
       label: 'Positive',
-      bgColor: 'bg-green-100',
+      bgColor: 'bg-green-500/10',
       textColor: 'text-green-700',
       icon: '+',
     },
     negative: {
       label: 'Negative',
-      bgColor: 'bg-red-100',
-      textColor: 'text-red-700',
+      bgColor: 'bg-destructive/10',
+      textColor: 'text-destructive',
       icon: '-',
     },
     neutral: {
@@ -37,7 +37,7 @@ export function ReplyClassificationBadge({
     },
     ooo: {
       label: 'OOO',
-      bgColor: 'bg-blue-100',
+      bgColor: 'bg-blue-500/10',
       textColor: 'text-blue-700',
       icon: '!',
     },

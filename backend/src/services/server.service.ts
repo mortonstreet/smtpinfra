@@ -5,7 +5,7 @@ import * as clientRepository from '@/repositories/client.repository'
 import {
   provisionMailbox,
   deprovisionMailbox,
-  resolveMailboxProvisioningCommands,
+  ensureMailboxProvisioningCommands,
   describeMailboxCommandLookup,
 } from '@/services/provision.service'
 import {
@@ -1720,10 +1720,57 @@ export const testServerProvisioning = async (
     })
   }
 
-  const mailboxCommands = await resolveMailboxProvisioningCommands(
+  try {
+    const sudo = await execSsh(target, 'sudo -n true')
+    steps.push({
+      step: 'sudo',
+      success: sudo.code === 0,
+      detail: sudo.code === 0 ? 'Passwordless sudo available' : undefined,
+      ...(sudo.code !== 0
+        ? { error: sudo.stderr || 'Passwordless sudo is required' }
+        : {}),
+    })
+
+    if (sudo.code !== 0) {
+      return finalizeProvisioningResult({
+        success: false,
+        target,
+        nameservers,
+        steps,
+      })
+    }
+  } catch (error) {
+    steps.push({
+      step: 'sudo',
+      success: false,
+      error: error instanceof Error ? error.message : 'Sudo check failed',
+    })
+    return finalizeProvisioningResult({
+      success: false,
+      target,
+      nameservers,
+      steps,
+    })
+  }
+
+  const mailboxCommands = await ensureMailboxProvisioningCommands(
     target,
     sshConfig,
   )
+
+  if (
+    mailboxCommands.repaired &&
+    mailboxCommands.addCommand &&
+    mailboxCommands.removeCommand
+  ) {
+    await serverRepository.update(organizationId, serverId, {
+      sshConfig: {
+        ...(sshConfig ?? {}),
+        mailboxAddCommand: mailboxCommands.addCommand,
+        mailboxRemoveCommand: mailboxCommands.removeCommand,
+      },
+    })
+  }
 
   const checks: Array<{
     step: ServerProvisioningTestStep['step']
@@ -1731,17 +1778,14 @@ export const testServerProvisioning = async (
     detail: string
   }> = [
     {
-      step: 'sudo',
-      command: 'sudo -n true',
-      detail: 'Passwordless sudo available',
-    },
-    {
       step: 'mailbox_add_script',
       command: mailboxCommands.addCommand
         ? `test -x ${mailboxCommands.addCommand}`
         : '',
       detail: mailboxCommands.addCommand
-        ? `${mailboxCommands.addCommand} is executable`
+        ? `${mailboxCommands.addCommand} is executable${
+            mailboxCommands.repaired ? ' (installed/updated)' : ''
+          }`
         : '',
     },
     {
@@ -1750,7 +1794,9 @@ export const testServerProvisioning = async (
         ? `test -x ${mailboxCommands.removeCommand}`
         : '',
       detail: mailboxCommands.removeCommand
-        ? `${mailboxCommands.removeCommand} is executable`
+        ? `${mailboxCommands.removeCommand} is executable${
+            mailboxCommands.repaired ? ' (installed/updated)' : ''
+          }`
         : '',
     },
   ]
@@ -1763,7 +1809,11 @@ export const testServerProvisioning = async (
         error: `Could not locate mailbox add script. Checked: ${describeMailboxCommandLookup(
           sshConfig,
           'add',
-        )}`,
+        )}${
+          mailboxCommands.repairError
+            ? `. Repair failed: ${mailboxCommands.repairError}`
+            : ''
+        }`,
       })
       continue
     }
@@ -1778,7 +1828,11 @@ export const testServerProvisioning = async (
         error: `Could not locate mailbox remove script. Checked: ${describeMailboxCommandLookup(
           sshConfig,
           'remove',
-        )}`,
+        )}${
+          mailboxCommands.repairError
+            ? `. Repair failed: ${mailboxCommands.repairError}`
+            : ''
+        }`,
       })
       continue
     }

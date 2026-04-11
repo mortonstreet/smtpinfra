@@ -17,12 +17,14 @@ import {
   CheckCircle,
   XCircle,
   Clock,
+  Wrench,
 } from 'lucide-react'
 import {
   useServer,
   useDeleteServer,
   useTestServerConnection,
   useTestServerProvisioning,
+  useBootstrapServer,
   useDomains,
   useInboxes,
   useDeleteDomain,
@@ -113,7 +115,11 @@ function StatusBadge({ status }: { status: string }) {
       label: 'Disconnected',
       icon: XCircle,
     },
-    error: { color: 'bg-destructive/10 text-destructive', label: 'Error', icon: XCircle },
+    error: {
+      color: 'bg-destructive/10 text-destructive',
+      label: 'Error',
+      icon: XCircle,
+    },
     warning: {
       color: 'bg-amber-500/10 text-amber-700',
       label: 'Warning',
@@ -353,6 +359,7 @@ export default function ServerDetailPage() {
   const deleteServer = useDeleteServer()
   const testConnection = useTestServerConnection()
   const testProvisioning = useTestServerProvisioning()
+  const bootstrapServer = useBootstrapServer()
   const deleteDomain = useDeleteDomain()
   const verifyDns = useVerifyDomainDns()
   const deleteInbox = useDeleteInbox()
@@ -394,6 +401,45 @@ export default function ServerDetailPage() {
       toast.error(
         error instanceof Error ? error.message : 'Failed to test provisioning',
       )
+    }
+  }
+
+  const handleBootstrap = async () => {
+    if (
+      !confirm(
+        'Repair mailbox provisioning on this server? This installs or refreshes Postfix, Dovecot, OpenDKIM, firewall rules, DNS/PTR settings when available, and the mailbox helper scripts.',
+      )
+    ) {
+      return
+    }
+
+    try {
+      const result = await bootstrapServer.mutateAsync(serverId)
+      if (result.provisioning) {
+        setProvisioningResult(result.provisioning)
+      }
+
+      const failedStep = result.steps.find((step) => !step.success)
+      if (result.success) {
+        if (failedStep) {
+          toast.warning(
+            failedStep.error
+              ? `Server repaired, but needs attention: ${failedStep.error}`
+              : 'Server repaired, but DNS/PTR needs attention',
+          )
+        } else {
+          toast.success('Server repaired and provisioning checks passed')
+        }
+        return
+      }
+
+      toast.warning(
+        failedStep?.error
+          ? `Repair finished with warnings: ${failedStep.error}`
+          : 'Repair finished with warnings',
+      )
+    } catch {
+      toast.error('Failed to repair server provisioning')
     }
   }
 
@@ -515,7 +561,7 @@ export default function ServerDetailPage() {
             Back to servers
           </Link>
 
-          <div className="flex items-start justify-between">
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-center gap-4">
               <div className="p-3 bg-primary/10 rounded-xl">
                 <Server className="h-8 w-8 text-primary" />
@@ -527,7 +573,7 @@ export default function ServerDetailPage() {
                 <p className="text-muted-foreground">{server.hostname}</p>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <StatusBadge status={server.status} />
               <button
                 onClick={handleTestConnection}
@@ -548,6 +594,16 @@ export default function ServerDetailPage() {
                   className={`h-4 w-4 ${testProvisioning.isPending ? 'animate-spin' : ''}`}
                 />
                 Test Provisioning
+              </button>
+              <button
+                onClick={handleBootstrap}
+                disabled={bootstrapServer.isPending}
+                className="flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:opacity-50"
+              >
+                <Wrench
+                  className={`h-4 w-4 ${bootstrapServer.isPending ? 'animate-spin' : ''}`}
+                />
+                Repair
               </button>
             </div>
           </div>

@@ -13,7 +13,20 @@ export default function Providers({ children }: { children: React.ReactNode }) {
           queries: {
             staleTime: 60 * 1000,
             gcTime: 5 * 60 * 1000,
-            retry: 1,
+            retry: (failureCount, error) => {
+              const message =
+                error instanceof Error ? error.message.toLowerCase() : ''
+
+              if (
+                message.includes('max clients') ||
+                message.includes('too many connections') ||
+                message.includes('remaining connection slots')
+              ) {
+                return false
+              }
+
+              return failureCount < 1
+            },
           },
         },
       }),
@@ -22,7 +35,7 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   return (
     <QueryClientProvider client={queryClient}>
       <PusherProvider>
-      {children}
+        {children}
       </PusherProvider>
       <ReactQueryDevtools initialIsOpen={false} />
     </QueryClientProvider>

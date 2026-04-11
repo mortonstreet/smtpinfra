@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBClient, InsertDBClient, UpdateDBClient } from '@shared/db/src/types'
 import { isLegacyClientSchemaError } from './clientSchemaCompat'
@@ -122,39 +123,45 @@ export const getAllWithCounts = async (
   },
 ) => {
   const clients = await findAll(organizationId, options)
+  if (clients.length === 0) return []
+
+  const clientIds = clients.map((client) => client.id)
 
   try {
-    return await Promise.all(
-      clients.map(async (client) => {
-        const [serverCount, domainCount, inboxCount] = await Promise.all([
-          db
-            .selectFrom('server')
-            .where('organizationId', '=', organizationId)
-            .where('clientId', '=', client.id)
-            .select(({ fn }) => fn.count<number>('id').as('count'))
-            .executeTakeFirst(),
-          db
-            .selectFrom('domain')
-            .where('organizationId', '=', organizationId)
-            .where('clientId', '=', client.id)
-            .select(({ fn }) => fn.count<number>('id').as('count'))
-            .executeTakeFirst(),
-          db
-            .selectFrom('inbox')
-            .where('organizationId', '=', organizationId)
-            .where('clientId', '=', client.id)
-            .select(({ fn }) => fn.count<number>('id').as('count'))
-            .executeTakeFirst(),
-        ])
+    const serverCounts = await db
+      .selectFrom('server')
+      .where('organizationId', '=', organizationId)
+      .where('clientId', 'in', clientIds)
+      .select(['clientId', sql<number>`count(*)::int`.as('count')])
+      .groupBy('clientId')
+      .execute()
 
-        return {
-          ...client,
-          serverCount: serverCount?.count ?? 0,
-          domainCount: domainCount?.count ?? 0,
-          inboxCount: inboxCount?.count ?? 0,
-        }
-      }),
-    )
+    const domainCounts = await db
+      .selectFrom('domain')
+      .where('organizationId', '=', organizationId)
+      .where('clientId', 'in', clientIds)
+      .select(['clientId', sql<number>`count(*)::int`.as('count')])
+      .groupBy('clientId')
+      .execute()
+
+    const inboxCounts = await db
+      .selectFrom('inbox')
+      .where('organizationId', '=', organizationId)
+      .where('clientId', 'in', clientIds)
+      .select(['clientId', sql<number>`count(*)::int`.as('count')])
+      .groupBy('clientId')
+      .execute()
+
+    const serverCountMap = toClientCountMap(serverCounts)
+    const domainCountMap = toClientCountMap(domainCounts)
+    const inboxCountMap = toClientCountMap(inboxCounts)
+
+    return clients.map((client) => ({
+      ...client,
+      serverCount: serverCountMap.get(client.id) ?? 0,
+      domainCount: domainCountMap.get(client.id) ?? 0,
+      inboxCount: inboxCountMap.get(client.id) ?? 0,
+    }))
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
       return clients.map((client) => ({
@@ -167,3 +174,17 @@ export const getAllWithCounts = async (
     throw error
   }
 }
+
+type ClientCountRow = {
+  clientId: string | null
+  count: number
+}
+
+const toClientCountMap = (rows: ClientCountRow[]) =>
+  new Map(
+    rows
+      .filter((row): row is ClientCountRow & { clientId: string } =>
+        Boolean(row.clientId),
+      )
+      .map((row) => [row.clientId, row.count]),
+  )

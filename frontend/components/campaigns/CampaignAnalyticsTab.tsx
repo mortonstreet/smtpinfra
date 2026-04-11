@@ -139,7 +139,7 @@ export function CampaignAnalyticsTab({ campaignId }: CampaignAnalyticsTabProps) 
         </div>
         <div className="rounded-lg border bg-card p-6">
           <p className="text-sm font-medium text-muted-foreground">Reply Rate</p>
-          <p className="mt-2 text-3xl font-bold text-neutral-900">
+          <p className="mt-2 text-3xl font-bold text-foreground">
             {reachMetrics && reachMetrics.totalReach > 0
               ? `${((reachMetrics.replyReach / reachMetrics.totalReach) * 100).toFixed(1)}%`
               : '0%'}

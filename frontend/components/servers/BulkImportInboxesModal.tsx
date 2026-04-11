@@ -13,6 +13,13 @@ import {
 } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   useBulkImportInboxes,
   useServers,
   type BulkInboxImportSummary,
@@ -69,11 +76,7 @@ function DnsRecordRow({
   )
 }
 
-function DomainResultCard({
-  result,
-}: {
-  result: BulkInboxImportDomainResult
-}) {
+function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
   const [expanded, setExpanded] = useState(false)
 
   const statusIcon =
@@ -85,8 +88,7 @@ function DomainResultCard({
       <XCircle className="h-4 w-4 text-red-500" />
     )
 
-  const dnsOk =
-    result.dnsSteps?.every((step) => step.success) ?? false
+  const dnsOk = result.dnsSteps?.every((step) => step.success) ?? false
 
   return (
     <div className="rounded-lg border border-border">
@@ -147,9 +149,7 @@ function DomainResultCard({
 
           {result.dnsRecords && (
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-foreground">
-                DNS Records
-              </p>
+              <p className="text-xs font-medium text-foreground">DNS Records</p>
               <div className="space-y-1 rounded-lg bg-muted/30 p-2">
                 {result.dnsRecords.a && (
                   <DnsRecordRow
@@ -315,8 +315,25 @@ export default function BulkImportInboxesModal({
 
       setResult(response)
       const totalInboxes = response.inboxes.created
+      const totalDomains = response.domains.created + response.domains.skipped
+      const totalFailed = response.domains.failed + response.inboxes.failed
+
+      if (totalFailed > 0) {
+        const message =
+          totalInboxes > 0
+            ? `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`
+            : `Import failed with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`
+
+        if (totalInboxes > 0) {
+          toast.warning(message)
+        } else {
+          toast.error(message)
+        }
+        return
+      }
+
       toast.success(
-        `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${response.domains.created + response.domains.skipped} domain${response.domains.created + response.domains.skipped === 1 ? '' : 's'}`,
+        `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}`,
       )
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Import failed')
@@ -339,18 +356,27 @@ export default function BulkImportInboxesModal({
                 <label className="text-sm font-medium text-foreground">
                   Server
                 </label>
-                <select
-                  value={selectedServerId}
-                  onChange={(event) => setSelectedServerId(event.target.value)}
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                <Select
+                  value={selectedServerId || undefined}
+                  onValueChange={setSelectedServerId}
+                  disabled={!servers || servers.length === 0}
                 >
-                  <option value="">Select a server...</option>
-                  {servers?.map((server) => (
-                    <option key={server.id} value={server.id}>
-                      {server.name} ({server.hostname})
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger className="rounded-lg">
+                    <SelectValue placeholder="Select a server..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {servers?.map((server) => (
+                      <SelectItem key={server.id} value={server.id}>
+                        {server.name} ({server.hostname})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {servers && servers.length === 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Add a server before importing inboxes.
+                  </p>
+                )}
               </div>
             )}
 

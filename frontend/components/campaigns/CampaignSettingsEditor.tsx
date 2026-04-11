@@ -30,7 +30,7 @@ export function CampaignSettingsEditor({
             onClick={() => onChange({ ...settings, sendingProvider: 'native' })}
             className={`flex flex-col items-start gap-1.5 rounded-lg border-2 p-4 text-left transition-colors ${
               provider === 'native'
-                ? 'border-neutral-900 bg-neutral-50'
+                ? 'border-primary bg-muted/50'
                 : 'border-border hover:border-border'
             } disabled:cursor-not-allowed disabled:opacity-60`}
           >

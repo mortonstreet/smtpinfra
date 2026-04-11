@@ -23,7 +23,7 @@ export function CampaignProgressCircle({
   const offset = circumference - (normalizedProgress / 100) * circumference;
 
   const colorClasses = {
-    primary: 'text-neutral-900',
+    primary: 'text-primary',
     green: 'text-green-500',
     amber: 'text-amber-500',
     red: 'text-red-500',

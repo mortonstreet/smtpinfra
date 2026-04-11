@@ -53,6 +53,17 @@ export const summarizeProvisioningFailure = (
     return fallback
   }
 
+  const missingMailboxScripts = failedSteps.some(
+    (step) =>
+      (step.step === 'mailbox_add_script' ||
+        step.step === 'mailbox_remove_script') &&
+      (step.error || '').toLowerCase().includes('could not locate'),
+  )
+
+  if (missingMailboxScripts) {
+    return 'Mailbox helper scripts are missing. Run Repair on this server, then test provisioning again.'
+  }
+
   return failedSteps
     .slice(0, 2)
     .map((step) => {

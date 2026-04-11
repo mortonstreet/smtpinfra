@@ -15,14 +15,23 @@ type ResolvedMailboxCommands = {
   removeCommand: string | null
 }
 
+type EnsuredMailboxCommands = ResolvedMailboxCommands & {
+  repaired: boolean
+  repairError?: string
+}
+
+export const DEFAULT_MAILBOX_ADD_COMMAND = '/usr/local/bin/dovecot-add-mailbox'
+export const DEFAULT_MAILBOX_REMOVE_COMMAND =
+  '/usr/local/bin/dovecot-remove-mailbox'
+
 const DEFAULT_MAILBOX_ADD_COMMAND_CANDIDATES = [
-  '/usr/local/bin/dovecot-add-mailbox',
+  DEFAULT_MAILBOX_ADD_COMMAND,
   '/usr/bin/dovecot-add-mailbox',
   'dovecot-add-mailbox',
 ]
 
 const DEFAULT_MAILBOX_REMOVE_COMMAND_CANDIDATES = [
-  '/usr/local/bin/dovecot-remove-mailbox',
+  DEFAULT_MAILBOX_REMOVE_COMMAND,
   '/usr/bin/dovecot-remove-mailbox',
   'dovecot-remove-mailbox',
 ]
@@ -107,6 +116,149 @@ export function describeMailboxCommandLookup(
   return getMailboxCommandCandidates(sshConfig, action).join(', ')
 }
 
+function buildMailboxCommandRepairScript(): string {
+  return `set -euo pipefail
+
+install -d /usr/local/bin
+install -d /etc/dovecot /etc/dovecot/conf.d /etc/postfix/virtual
+
+groupadd -g 5000 vmail 2>/dev/null || true
+id -u vmail >/dev/null 2>&1 || useradd -u 5000 -g vmail -s /usr/sbin/nologin -d /var/mail/vhosts vmail
+install -d -m 0750 -o vmail -g vmail /var/mail/vhosts
+touch /etc/postfix/virtual/domains /etc/postfix/virtual/mailboxes /etc/dovecot/users
+
+dovecot_group=root
+if getent group dovecot >/dev/null 2>&1; then
+  dovecot_group=dovecot
+fi
+chown root:"$dovecot_group" /etc/dovecot/users
+chmod 0640 /etc/dovecot/users
+
+cat > ${DEFAULT_MAILBOX_ADD_COMMAND} <<'SMTPINFRA_ADD_MAILBOX'
+#!/usr/bin/env bash
+set -euo pipefail
+email="$1"
+local_part="\${email%@*}"
+domain="\${email#*@}"
+password="$(openssl rand -base64 18 | tr -d '\\n')"
+hash="$(doveadm pw -s SHA512-CRYPT -p "$password")"
+install -d -m 0750 -o vmail -g vmail "/var/mail/vhosts/$domain/$local_part"
+touch /etc/dovecot/users
+grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
+printf '%s:%s::::::\\n' "$email" "$hash" >> /etc/dovecot/users.tmp
+mv /etc/dovecot/users.tmp /etc/dovecot/users
+if getent group dovecot >/dev/null 2>&1; then
+  chown root:dovecot /etc/dovecot/users
+else
+  chown root:root /etc/dovecot/users
+fi
+chmod 0640 /etc/dovecot/users
+mkdir -p /etc/postfix/virtual
+touch /etc/postfix/virtual/domains /etc/postfix/virtual/mailboxes
+grep -qxF "$domain OK" /etc/postfix/virtual/domains || printf '%s OK\\n' "$domain" >> /etc/postfix/virtual/domains
+grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
+printf '%s %s/%s/\\n' "$email" "$domain" "$local_part" >> /etc/postfix/virtual/mailboxes.tmp
+mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+postmap /etc/postfix/virtual/domains
+postmap /etc/postfix/virtual/mailboxes
+systemctl reload postfix || true
+systemctl reload dovecot || true
+printf 'PROVISIONED_PASS:%s\\n' "$password"
+SMTPINFRA_ADD_MAILBOX
+chmod 0755 ${DEFAULT_MAILBOX_ADD_COMMAND}
+
+cat > ${DEFAULT_MAILBOX_REMOVE_COMMAND} <<'SMTPINFRA_REMOVE_MAILBOX'
+#!/usr/bin/env bash
+set -euo pipefail
+email="$1"
+local_part="\${email%@*}"
+domain="\${email#*@}"
+if [ -f /etc/dovecot/users ]; then
+  grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
+  mv /etc/dovecot/users.tmp /etc/dovecot/users
+  if getent group dovecot >/dev/null 2>&1; then
+    chown root:dovecot /etc/dovecot/users
+  else
+    chown root:root /etc/dovecot/users
+  fi
+  chmod 0640 /etc/dovecot/users
+fi
+if [ -f /etc/postfix/virtual/mailboxes ]; then
+  grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
+  mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+  postmap /etc/postfix/virtual/mailboxes || true
+fi
+if [ -d "/var/mail/vhosts/$domain/$local_part" ]; then
+  mv "/var/mail/vhosts/$domain/$local_part" "/var/mail/vhosts/$domain/$local_part.archived.$(date +%s)"
+fi
+systemctl reload postfix || true
+systemctl reload dovecot || true
+SMTPINFRA_REMOVE_MAILBOX
+chmod 0755 ${DEFAULT_MAILBOX_REMOVE_COMMAND}
+
+if [ -f /etc/dovecot/conf.d/10-auth.conf ]; then
+  grep -qxF '!include auth-passwdfile.conf.ext' /etc/dovecot/conf.d/10-auth.conf || printf '\\n!include auth-passwdfile.conf.ext\\n' >> /etc/dovecot/conf.d/10-auth.conf
+fi
+
+cat > /etc/dovecot/conf.d/auth-passwdfile.conf.ext <<'SMTPINFRA_DOVECOT_PASSDB'
+passdb {
+  driver = passwd-file
+  args = scheme=SHA512-CRYPT username_format=%u /etc/dovecot/users
+}
+userdb {
+  driver = static
+  args = uid=vmail gid=vmail home=/var/mail/vhosts/%d/%n
+}
+SMTPINFRA_DOVECOT_PASSDB
+
+if [ -f /etc/dovecot/conf.d/10-mail.conf ]; then
+  sed -i 's#^mail_location =.*#mail_location = maildir:/var/mail/vhosts/%d/%n#' /etc/dovecot/conf.d/10-mail.conf || true
+fi
+
+printf 'MAILBOX_COMMANDS_REPAIRED\\n'
+`
+}
+
+export async function ensureMailboxProvisioningCommands(
+  target: SshTarget,
+  sshConfig: ServerSshConfig | null,
+): Promise<EnsuredMailboxCommands> {
+  const initial = await resolveMailboxProvisioningCommands(target, sshConfig)
+  if (initial.addCommand && initial.removeCommand) {
+    return { ...initial, repaired: false }
+  }
+
+  const repairScript = buildMailboxCommandRepairScript()
+  const encodedScript = Buffer.from(repairScript).toString('base64')
+  const repairResult = await execSsh(
+    target,
+    `printf '%s' '${encodedScript}' | base64 -d | sudo -n bash`,
+  )
+
+  if (repairResult.code !== 0) {
+    return {
+      ...initial,
+      repaired: false,
+      repairError:
+        repairResult.stderr ||
+        repairResult.stdout ||
+        'Could not install mailbox provisioning scripts',
+    }
+  }
+
+  const repaired = await resolveMailboxProvisioningCommands(target, sshConfig)
+  return {
+    ...repaired,
+    repaired: Boolean(repaired.addCommand && repaired.removeCommand),
+    ...(!repaired.addCommand || !repaired.removeCommand
+      ? {
+          repairError:
+            'Mailbox script repair completed but scripts are still not executable',
+        }
+      : {}),
+  }
+}
+
 /**
  * Get the SSH connection target for a server.
  * Falls back to server.hostname if sshConfig.host is not set.
@@ -164,7 +316,7 @@ export async function provisionMailbox(
     'Provisioning IMAP mailbox',
   )
 
-  const commands = await resolveMailboxProvisioningCommands(
+  const commands = await ensureMailboxProvisioningCommands(
     target,
     target.sshConfig,
   )
@@ -174,6 +326,7 @@ export async function provisionMailbox(
         serverId,
         email,
         candidates: describeMailboxCommandLookup(target.sshConfig, 'add'),
+        repairError: commands.repairError,
       },
       'Mailbox provisioning script could not be located',
     )
@@ -226,7 +379,7 @@ export async function deprovisionMailbox(
     'Deprovisioning IMAP mailbox',
   )
 
-  const commands = await resolveMailboxProvisioningCommands(
+  const commands = await ensureMailboxProvisioningCommands(
     target,
     target.sshConfig,
   )
@@ -236,6 +389,7 @@ export async function deprovisionMailbox(
         serverId,
         email,
         candidates: describeMailboxCommandLookup(target.sshConfig, 'remove'),
+        repairError: commands.repairError,
       },
       'Mailbox deprovisioning script could not be located',
     )

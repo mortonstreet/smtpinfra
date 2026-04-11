@@ -101,7 +101,7 @@ export function SpintaxEditor({
         <button
           type="button"
           onClick={insertSpintax}
-          className="rounded bg-neutral-100 px-2 py-0.5 text-xs text-neutral-700 ring-1 ring-neutral-300 hover:bg-neutral-200"
+          className="rounded bg-muted px-2 py-0.5 text-xs text-foreground ring-1 ring-border hover:bg-muted"
         >
           + Spintax
         </button>
@@ -152,7 +152,7 @@ export function SpintaxEditor({
               <h3 className="text-lg font-semibold">Preview</h3>
               <button
                 onClick={() => setShowPreview(false)}
-                className="text-muted-foreground hover:text-muted-foreground"
+                className="text-muted-foreground hover:text-foreground"
               >
                 ✕
               </button>

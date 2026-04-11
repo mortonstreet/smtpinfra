@@ -29,7 +29,7 @@ export function WizardNavigation({
   const isLastStep = currentStep === 'review';
 
   return (
-    <footer className="border-t bg-white">
+    <footer className="border-t bg-card">
       <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between">
           {/* Back button */}

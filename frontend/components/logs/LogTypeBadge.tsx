@@ -10,7 +10,7 @@ const TYPE_CONFIG: Record<string, { label: string; color: string }> = {
   dns: { label: "DNS", color: "bg-green-500/10 text-green-600 border-green-500/20" },
   warmup: { label: "Warmup", color: "bg-orange-500/10 text-orange-600 border-orange-500/20" },
   campaign: { label: "Campaign", color: "bg-indigo-500/10 text-indigo-600 border-indigo-500/20" },
-  system: { label: "System", color: "bg-gray-500/10 text-gray-600 border-gray-500/20" },
+  system: { label: "System", color: "bg-muted text-muted-foreground border-border" },
 };
 
 export function LogTypeBadge({ type }: LogTypeBadgeProps) {

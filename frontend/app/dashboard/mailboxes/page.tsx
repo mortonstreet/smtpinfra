@@ -39,10 +39,10 @@ function StatsCard({
   subtext?: string
 }) {
   return (
-    <div className="rounded-lg border bg-white p-4">
-      <p className="text-sm text-gray-500">{label}</p>
-      <p className="text-2xl font-semibold text-gray-900">{value}</p>
-      {subtext && <p className="text-xs text-gray-400 mt-1">{subtext}</p>}
+    <div className="rounded-lg border border-border bg-card p-4">
+      <p className="text-sm text-muted-foreground">{label}</p>
+      <p className="text-2xl font-semibold text-foreground">{value}</p>
+      {subtext && <p className="text-xs text-muted-foreground mt-1">{subtext}</p>}
     </div>
   )
 }
@@ -378,44 +378,42 @@ export default function MailboxesPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen p-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 w-48 bg-gray-200 rounded"></div>
-            <div className="grid grid-cols-4 gap-4">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-24 bg-gray-200 rounded-lg"></div>
-              ))}
-            </div>
-            <div className="h-96 bg-gray-200 rounded-xl"></div>
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 w-48 bg-muted rounded"></div>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-24 bg-muted rounded-lg"></div>
+            ))}
           </div>
+          <div className="h-96 bg-muted rounded-xl"></div>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6">
-      <div className="max-w-7xl mx-auto space-y-6">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+      <div className="space-y-6">
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-gray-900">Inboxes</h1>
-            <p className="text-gray-500 mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">Inboxes</h1>
+            <p className="text-sm text-muted-foreground mt-1">
               Provision and manage mailbox credentials
             </p>
           </div>
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsBulkImportOpen(true)}
-              className="flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+              className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
               <Upload className="h-4 w-4" />
               Import inboxes
             </button>
             <button
               onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors"
+              className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors"
             >
               <Plus className="h-4 w-4" />
               Add one
@@ -423,7 +421,7 @@ export default function MailboxesPage() {
             <button
               onClick={handleExport}
               disabled={!filteredMailboxes || filteredMailboxes.length === 0}
-              className="flex items-center gap-2 px-4 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download className="h-4 w-4" />
               Export
@@ -459,21 +457,21 @@ export default function MailboxesPage() {
         {/* Filters */}
         <div className="flex items-center gap-4">
           <div className="relative flex-1 max-w-md">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-gray-400" />
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
               type="text"
               placeholder="Search mailboxes..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-neutral-500 focus:border-transparent"
+              className="w-full pl-10 pr-4 py-2 border border-border rounded-lg bg-background text-sm outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
           <div className="flex items-center gap-2">
-            <Filter className="h-4 w-4 text-gray-400" />
+            <Filter className="h-4 w-4 text-muted-foreground" />
             <select
               value={clientFilter}
               onChange={(e) => setClientFilter(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="all">All Clients</option>
               {clients?.map((client) => (
@@ -485,7 +483,7 @@ export default function MailboxesPage() {
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="all">All Status</option>
               <option value="active">Active</option>
@@ -495,7 +493,7 @@ export default function MailboxesPage() {
             <select
               value={warmupFilter}
               onChange={(e) => setWarmupFilter(e.target.value)}
-              className="border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500"
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="all">All Warmup</option>
               <option value="enabled">Warmup Enabled</option>
@@ -517,9 +515,9 @@ export default function MailboxesPage() {
 
         {/* Table */}
         {!tableData || tableData.length === 0 ? (
-          <div className="text-center py-16 bg-white border border-gray-200 rounded-xl">
-            <Mail className="h-12 w-12 text-gray-400 mx-auto mb-4" />
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
+          <div className="text-center py-16 bg-card border border-border rounded-xl">
+            <Mail className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
+            <h3 className="text-lg font-semibold text-foreground mb-2">
               {searchQuery ||
               statusFilter !== 'all' ||
               warmupFilter !== 'all' ||
@@ -527,7 +525,7 @@ export default function MailboxesPage() {
                 ? 'No mailboxes match your filters'
                 : 'No mailboxes yet'}
             </h3>
-            <p className="text-gray-500 mb-6">
+            <p className="text-muted-foreground mb-6">
               {searchQuery ||
               statusFilter !== 'all' ||
               warmupFilter !== 'all' ||
@@ -541,7 +539,7 @@ export default function MailboxesPage() {
               clientFilter === 'all' && (
                 <button
                   onClick={() => setIsBulkImportOpen(true)}
-                  className="inline-flex items-center gap-2 bg-neutral-900 text-white px-4 py-2 rounded-lg hover:bg-neutral-800 transition-colors"
+                  className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
                 >
                   <Upload className="h-4 w-4" />
                   Import inboxes
@@ -637,7 +635,7 @@ export default function MailboxesPage() {
           contextLabel={dnsMailbox?.email}
           isLoading={isDnsDomainLoading}
         />
+        </div>
       </div>
-    </div>
   )
 }

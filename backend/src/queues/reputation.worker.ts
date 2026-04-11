@@ -8,6 +8,7 @@ import { db } from '@/lib/db'
 import * as blacklistService from '@/services/blacklist.service'
 import * as reputationScoreService from '@/services/reputation-score.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
+import * as reputationService from '@/services/reputation.service'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as settingsService from '@/services/settings.service'
@@ -230,65 +231,19 @@ async function processAllBlacklistChecks(organizationId?: string) {
 async function processDomainDnsCheck(organizationId: string, domainId: string) {
   logger.info({ organizationId, domainId }, 'Processing domain DNS check')
 
-  const domain = await reputationRepository.findDomainById(
+  const result = await reputationService.triggerDnsCheck(
     organizationId,
     domainId,
   )
-  if (!domain) {
+  if (!result) {
     logger.warn({ domainId }, 'Domain not found')
     return
   }
 
-  // Get DNS status from domain record
-  const dnsStatus = domain.dnsStatus as {
-    spf?: { valid?: boolean; verified?: boolean }
-    dkim?: { valid?: boolean; verified?: boolean }
-    dmarc?: { valid?: boolean; verified?: boolean }
-  }
-
-  const spfValid = dnsStatus?.spf?.valid ?? dnsStatus?.spf?.verified ?? false
-  const dkimValid = dnsStatus?.dkim?.valid ?? dnsStatus?.dkim?.verified ?? false
-  const dmarcValid =
-    dnsStatus?.dmarc?.valid ?? dnsStatus?.dmarc?.verified ?? false
-
-  const authStatus = {
-    spf: {
-      valid: spfValid,
-      issues: spfValid ? [] : ['SPF record not found or invalid'],
-    },
-    dkim: {
-      valid: dkimValid,
-      issues: dkimValid ? [] : ['DKIM record not found or invalid'],
-    },
-    dmarc: {
-      valid: dmarcValid,
-      issues: dmarcValid ? [] : ['DMARC record not found or invalid'],
-    },
-  }
-
-  // Store domain health
-  await reputationRepository.createDomainHealth({
-    domainId,
-    authStatus,
-    metrics: {},
-    checkedAt: new Date(),
-  })
-
-  // Check for auth failures
-  const authScore = reputationScoreService.calculateDomainAuthScore(authStatus)
-  if (authScore < 100) {
-    await reputationRepository.createAlert({
-      organizationId,
-      type: 'auth_failure',
-      severity: authScore === 0 ? 'critical' : 'warning',
-      resourceType: 'domain',
-      resourceId: domainId,
-      message: `Domain ${domain.name} has authentication issues (${authScore}% valid)`,
-      details: { authStatus },
-    })
-  }
-
-  logger.info({ domain: domain.name, authScore }, 'Domain DNS check completed')
+  logger.info(
+    { domain: result.name, authScore: result.authScore },
+    'Domain DNS check completed',
+  )
 }
 
 /**

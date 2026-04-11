@@ -101,7 +101,7 @@ export default function InboxImapModal({
                 type="checkbox"
                 checked={form.secure}
                 onChange={(e) => set("secure", e.target.checked)}
-                className="h-4 w-4 rounded border-gray-300"
+                className="h-4 w-4 rounded border-border"
               />
               <label htmlFor="tls" className="text-sm font-medium">Use TLS/SSL</label>
             </div>

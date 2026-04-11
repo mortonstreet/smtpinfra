@@ -283,48 +283,17 @@ export const DeleteInboxRequestSchema = z.object({
   inboxId: z.string(),
 })
 
-export const BulkImportInboxesRequestSchema = z
-  .object({
-    organizationId: z.string(),
-    csvContent: z.string().default(''),
-    serverId: z.string().optional(),
-    domainId: z.string().optional(),
-    clientId: z.string().optional(),
-    localPartSchema: z
-      .enum([
-        'first',
-        'firstlast',
-        'first.last',
-        'first_last',
-        'f.last',
-        'firstl',
-      ])
-      .default('first.last'),
-    useStandardNaming: z.boolean().default(false),
-    expandAcrossClientDomains: z.boolean().default(false),
-    inboxFirstName: z.string().trim().min(1).default('firstname'),
-    inboxLastName: z.string().trim().min(1).default('lastname'),
-    skipExisting: z.boolean().default(true),
-    waitForProvisioning: z.boolean().default(true),
-  })
-  .superRefine((data, ctx) => {
-    if (!data.csvContent.trim() && !data.expandAcrossClientDomains) {
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          'csvContent is required unless provisioning across client domains',
-        path: ['csvContent'],
-      })
-    }
-
-    if (data.expandAcrossClientDomains && !data.clientId) {
-      ctx.addIssue({
-        code: 'custom',
-        message: 'clientId is required when provisioning by client domains',
-        path: ['clientId'],
-      })
-    }
-  })
+export const BulkImportInboxesRequestSchema = z.object({
+  organizationId: z.string(),
+  domains: z
+    .string()
+    .min(1, 'At least one domain is required'),
+  serverId: z.string().min(1, 'Server is required'),
+  clientId: z.string().optional(),
+  firstName: z.string().trim().min(1).default('firstname'),
+  lastName: z.string().trim().min(1).default('lastname'),
+  skipExisting: z.boolean().default(true),
+})
 
 // Warmup management schemas
 export const ConfigureWarmupRequestSchema = z.object({

@@ -22,11 +22,11 @@ export function BlacklistStatusBadge({
     return (
       <span
         className={cn(
-          "inline-flex items-center gap-1.5 text-red-600",
+          "inline-flex items-center gap-1.5 text-destructive",
           sizeClasses[size]
         )}
       >
-        <span className="h-2 w-2 rounded-full bg-red-500" />
+        <span className="h-2 w-2 rounded-full bg-destructive" />
         <span>Listed{provider ? ` (${provider})` : ""}</span>
       </span>
     );

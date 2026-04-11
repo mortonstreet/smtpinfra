@@ -16,6 +16,7 @@ import Link from 'next/link'
 import AddDomainModal from '@/components/servers/AddDomainModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
+import { getDomainDnsStatusSummary } from '@/lib/domain-dns-status'
 import { SearchSelect } from '@/components/ui/search-select'
 import {
   useBulkDomainOperation,
@@ -39,39 +40,21 @@ function useDebouncedValue<T>(value: T, delay: number) {
 }
 
 function DnsStatusBadge({ domain }: { domain: Domain }) {
-  const dnsStatus =
-    typeof domain.dnsStatus === 'string'
-      ? JSON.parse(domain.dnsStatus)
-      : domain.dnsStatus
-
-  const statusValues =
-    dnsStatus && typeof dnsStatus === 'object'
-      ? Object.values(dnsStatus as Record<string, unknown>)
-      : []
-  const isVerified =
-    !!domain.verifiedAt ||
-    (statusValues.length > 0 &&
-      statusValues.every(
-        (value) =>
-          typeof value === 'object' &&
-          value !== null &&
-          'verified' in value &&
-          (value as { verified?: boolean }).verified === true,
-      ))
-
-  if (isVerified) {
-    return (
-      <span className="inline-flex items-center gap-1 text-xs text-green-600">
-        <CheckCircle className="h-3.5 w-3.5" />
-        Verified
-      </span>
-    )
-  }
+  const status = getDomainDnsStatusSummary(domain.dnsStatus, domain.verifiedAt)
+  const isVerified = status.state === 'verified'
+  const isFailure =
+    status.state === 'provision_failed' || status.state === 'public_dns_failed'
+  const Icon = isVerified ? CheckCircle : AlertCircle
+  const colorClass = isVerified
+    ? 'text-green-600'
+    : isFailure
+      ? 'text-red-600'
+      : 'text-amber-600'
 
   return (
-    <span className="inline-flex items-center gap-1 text-xs text-amber-600">
-      <AlertCircle className="h-3.5 w-3.5" />
-      Pending DNS
+    <span className={`inline-flex items-center gap-1 text-xs ${colorClass}`}>
+      <Icon className="h-3.5 w-3.5" />
+      {status.label}
     </span>
   )
 }
@@ -95,7 +78,7 @@ function DomainRow({
   const clientLabel = domain.clientName ?? '-'
 
   return (
-    <tr className="border-b border-border transition-colors hover:bg-muted/30">
+    <tr className="border-b border-border transition-colors hover:bg-muted/50">
       <td className="w-10 px-4 py-3">
         <input
           type="checkbox"
@@ -343,23 +326,21 @@ export default function DomainsPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen p-6">
-        <div className="mx-auto max-w-7xl">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 w-48 rounded bg-muted"></div>
-            <div className="h-64 rounded-xl bg-muted"></div>
-          </div>
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 w-48 rounded bg-muted"></div>
+          <div className="h-64 rounded-xl bg-muted"></div>
         </div>
       </div>
     )
   }
 
   return (
-    <div className="min-h-screen p-6">
-      <div className="mx-auto max-w-7xl">
-        <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+      <div className="space-y-6">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-foreground">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
               Domains ({domains?.length ?? 0})
             </h1>
             <p className="mt-1 text-sm text-muted-foreground">
@@ -538,7 +519,7 @@ export default function DomainsPage() {
             <div className="overflow-x-auto">
               <table className="w-full min-w-[980px]">
                 <thead>
-                  <tr className="border-b border-border bg-muted/30">
+                  <tr className="border-b border-border bg-muted/50">
                     <th className="w-10 px-4 py-3 text-left">
                       <input
                         type="checkbox"
@@ -550,22 +531,22 @@ export default function DomainsPage() {
                         className="rounded border-border"
                       />
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Domain
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Server
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Client
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Status
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Nameservers
                     </th>
-                    <th className="px-4 py-3 text-left text-sm font-medium text-muted-foreground">
+                    <th className="px-4 py-3 text-left text-xs font-medium text-muted-foreground uppercase tracking-wider">
                       Mailboxes
                     </th>
                     <th className="w-10 px-4 py-3"></th>
@@ -607,7 +588,7 @@ export default function DomainsPage() {
           onClose={() => setSelectedDnsDomain(null)}
           domain={selectedDnsDomain}
         />
+        </div>
       </div>
-    </div>
   )
 }

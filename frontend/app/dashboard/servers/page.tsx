@@ -30,12 +30,12 @@ import AddServerModal from '@/components/servers/AddServerModal'
 
 function StatusBadge({ status }: { status: string }) {
   const statusConfig: Record<string, { color: string; label: string }> = {
-    connected: { color: 'bg-green-100 text-green-800', label: 'Connected' },
-    disconnected: { color: 'bg-gray-100 text-gray-800', label: 'Disconnected' },
-    error: { color: 'bg-red-100 text-red-800', label: 'Error' },
-    warning: { color: 'bg-amber-100 text-amber-800', label: 'Warning' },
-    degraded: { color: 'bg-amber-100 text-amber-800', label: 'Warning' },
-    checking: { color: 'bg-yellow-100 text-yellow-800', label: 'Checking...' },
+    connected: { color: 'bg-green-500/10 text-green-700', label: 'Connected' },
+    disconnected: { color: 'bg-muted text-muted-foreground', label: 'Disconnected' },
+    error: { color: 'bg-destructive/10 text-destructive', label: 'Error' },
+    warning: { color: 'bg-amber-500/10 text-amber-700', label: 'Warning' },
+    degraded: { color: 'bg-amber-500/10 text-amber-700', label: 'Warning' },
+    checking: { color: 'bg-amber-500/10 text-amber-700', label: 'Checking...' },
   }
 
   const config = statusConfig[status] || statusConfig.disconnected
@@ -287,15 +287,13 @@ export default function ServersPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen p-6">
-        <div className="max-w-7xl mx-auto">
-          <div className="animate-pulse space-y-4">
-            <div className="h-8 w-48 bg-muted rounded"></div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="h-48 bg-muted rounded-xl"></div>
-              ))}
-            </div>
+      <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+        <div className="animate-pulse space-y-4">
+          <div className="h-8 w-48 bg-muted rounded"></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="h-48 bg-muted rounded-xl"></div>
+            ))}
           </div>
         </div>
       </div>
@@ -303,12 +301,12 @@ export default function ServersPage() {
   }
 
   return (
-    <div className="min-h-screen p-6">
-      <div className="max-w-7xl mx-auto">
-        <div className="flex items-center justify-between mb-8">
+    <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
+      <div className="space-y-6">
+        <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Servers</h1>
-            <p className="text-muted-foreground mt-1">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">Servers</h1>
+            <p className="text-muted-foreground mt-1 text-sm">
               Manage your SMTP servers, domains, and inboxes
             </p>
           </div>
@@ -383,3 +381,4 @@ export default function ServersPage() {
     </div>
   )
 }
+

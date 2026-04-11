@@ -54,12 +54,12 @@ function ClientRow({
           className={`inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium ${
             client.hasSmartleadApiKey && client.smartleadIsActive
               ? "bg-green-100 text-green-700"
-              : "bg-gray-100 text-gray-500"
+              : "bg-muted text-muted-foreground"
           }`}
         >
           <span
             className={`h-2 w-2 rounded-full ${
-              client.hasSmartleadApiKey && client.smartleadIsActive ? "bg-green-500" : "bg-gray-400"
+              client.hasSmartleadApiKey && client.smartleadIsActive ? "bg-green-500" : "bg-muted-foreground"
             }`}
           />
           {client.hasSmartleadApiKey && client.smartleadIsActive

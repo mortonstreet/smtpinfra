@@ -185,7 +185,7 @@ export function SetupStep({ data, onChange, campaignId, organizationId }: SetupS
                   type="checkbox"
                   checked={data.selectedInboxIds.includes(inbox.id)}
                   onChange={() => toggleInbox(inbox.id)}
-                  className="h-4 w-4 rounded border-gray-300"
+                  className="h-4 w-4 rounded border-border"
                 />
                 <div>
                   <p className="font-medium">{inbox.email}</p>

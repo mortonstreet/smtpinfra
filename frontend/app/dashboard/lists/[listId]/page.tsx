@@ -74,7 +74,7 @@ const STATUS_COLORS: Record<LeadStatus, { bg: string; text: string; border: stri
   clicked: { bg: "bg-purple-500/10", text: "text-purple-600", border: "border-purple-500/20" },
   replied: { bg: "bg-emerald-500/10", text: "text-emerald-600", border: "border-emerald-500/20" },
   bounced: { bg: "bg-red-500/10", text: "text-red-600", border: "border-red-500/20" },
-  unsubscribed: { bg: "bg-gray-500/10", text: "text-gray-600", border: "border-gray-500/20" },
+  unsubscribed: { bg: "bg-muted", text: "text-muted-foreground", border: "border-border" },
   blocked: { bg: "bg-red-500/10", text: "text-red-600", border: "border-red-500/20" },
 };
 

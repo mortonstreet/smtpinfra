@@ -53,12 +53,12 @@ export function CampaignScheduleEditor({
     <div className="space-y-6">
       {/* Timezone */}
       <div>
-        <label className="mb-2 block text-sm font-medium text-gray-700">Timezone</label>
+        <label className="mb-2 block text-sm font-medium text-foreground">Timezone</label>
         <select
           value={schedule.timezone || 'America/New_York'}
           onChange={(e) => onChange({ ...schedule, timezone: e.target.value })}
           disabled={disabled}
-          className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+          className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm focus:border-primary focus:outline-none focus:ring-1 focus:ring-ring"
         >
           {TIMEZONES.map((tz) => (
             <option key={tz} value={tz}>
@@ -70,7 +70,7 @@ export function CampaignScheduleEditor({
 
       {/* Sending Days */}
       <div>
-        <label className="mb-2 block text-sm font-medium text-gray-700">Sending Days</label>
+        <label className="mb-2 block text-sm font-medium text-foreground">Sending Days</label>
         <div className="flex gap-2">
           {DAYS_OF_WEEK.map((day) => (
             <button
@@ -80,8 +80,8 @@ export function CampaignScheduleEditor({
               disabled={disabled}
               className={`flex h-10 w-10 items-center justify-center rounded-md text-sm font-medium transition-colors ${
                 (schedule.sendingDays || []).includes(day.value)
-                  ? 'bg-neutral-900 text-white'
-                  : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                  ? 'bg-primary text-white'
+                  : 'bg-muted text-foreground hover:bg-muted'
               }`}
             >
               {day.label}
@@ -92,10 +92,10 @@ export function CampaignScheduleEditor({
 
       {/* Sending Window */}
       <div>
-        <label className="mb-2 block text-sm font-medium text-gray-700">Sending Window</label>
+        <label className="mb-2 block text-sm font-medium text-foreground">Sending Window</label>
         <div className="flex items-center gap-4">
           <div className="flex items-center gap-2">
-            <label className="text-sm text-gray-500">From</label>
+            <label className="text-sm text-muted-foreground">From</label>
             <Input
               type="time"
               value={schedule.sendingWindow?.start || '09:00'}
@@ -110,7 +110,7 @@ export function CampaignScheduleEditor({
             />
           </div>
           <div className="flex items-center gap-2">
-            <label className="text-sm text-gray-500">To</label>
+            <label className="text-sm text-muted-foreground">To</label>
             <Input
               type="time"
               value={schedule.sendingWindow?.end || '17:00'}
@@ -125,7 +125,7 @@ export function CampaignScheduleEditor({
             />
           </div>
         </div>
-        <p className="mt-1 text-xs text-gray-500">
+        <p className="mt-1 text-xs text-muted-foreground">
           Emails will only be sent during this time window in the selected timezone.
         </p>
       </div>

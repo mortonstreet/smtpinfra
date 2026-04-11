@@ -61,22 +61,22 @@ export function ReminderModal({ isOpen, onClose, onSetReminder, threadSubject }:
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-      <div className="w-full max-w-md rounded-lg bg-white shadow-xl">
+      <div className="w-full max-w-md rounded-lg bg-card shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b px-4 py-3">
           <div className="flex items-center gap-2">
-            <Bell className="h-5 w-5 text-gray-500" />
-            <h3 className="font-semibold text-gray-900">Set Reminder</h3>
+            <Bell className="h-5 w-5 text-muted-foreground" />
+            <h3 className="font-semibold text-foreground">Set Reminder</h3>
           </div>
-          <button onClick={onClose} className="rounded p-1 hover:bg-gray-100">
-            <X className="h-5 w-5 text-gray-500" />
+          <button onClick={onClose} className="rounded p-1 hover:bg-muted">
+            <X className="h-5 w-5 text-muted-foreground" />
           </button>
         </div>
 
         {/* Content */}
         <div className="p-4">
           {threadSubject && (
-            <p className="mb-4 text-sm text-gray-600">
+            <p className="mb-4 text-sm text-muted-foreground">
               Remind me about &ldquo;{threadSubject.substring(0, 50)}
               {threadSubject.length > 50 ? '...' : ''}&rdquo;
             </p>
@@ -84,7 +84,7 @@ export function ReminderModal({ isOpen, onClose, onSetReminder, threadSubject }:
 
           {/* Note */}
           <div className="mb-4">
-            <label className="mb-1 block text-sm font-medium text-gray-700">
+            <label className="mb-1 block text-sm font-medium text-foreground">
               Reminder note (optional)
             </label>
             <Input
@@ -100,10 +100,10 @@ export function ReminderModal({ isOpen, onClose, onSetReminder, threadSubject }:
               <button
                 key={index}
                 onClick={() => handleQuickOption(option)}
-                className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm hover:bg-gray-50"
+                className="flex w-full items-center justify-between rounded-md px-3 py-2 text-sm hover:bg-muted/50"
               >
-                <span className="font-medium text-gray-900">{option.label}</span>
-                <span className="text-gray-500">
+                <span className="font-medium text-foreground">{option.label}</span>
+                <span className="text-muted-foreground">
                   {getReminderDate(option).toLocaleDateString('en-US', {
                     weekday: 'short',
                     month: 'short',
@@ -118,20 +118,20 @@ export function ReminderModal({ isOpen, onClose, onSetReminder, threadSubject }:
 
           {/* Custom Date/Time */}
           <div className="mt-4 border-t pt-4">
-            <p className="mb-2 text-sm font-medium text-gray-700">Pick date and time</p>
+            <p className="mb-2 text-sm font-medium text-foreground">Pick date and time</p>
             <div className="flex gap-2">
               <input
                 type="date"
                 value={customDate}
                 onChange={(e) => setCustomDate(e.target.value)}
                 min={new Date().toISOString().split('T')[0]}
-                className="flex-1 rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                className="flex-1 rounded-md border border-border px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
               />
               <input
                 type="time"
                 value={customTime}
                 onChange={(e) => setCustomTime(e.target.value)}
-                className="rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus:ring-1 focus:ring-neutral-900"
+                className="rounded-md border border-border px-3 py-2 text-sm focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring"
               />
             </div>
             <Button

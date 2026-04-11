@@ -51,18 +51,18 @@ export function SendEmailModal({
       <DialogTitle className="sr-only">Send Email</DialogTitle>
       <div className="p-6">
         <div className="flex items-center gap-3 mb-6">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-neutral-100">
-            <Send className="h-5 w-5 text-neutral-600" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-muted">
+            <Send className="h-5 w-5 text-muted-foreground" />
           </div>
           <div>
-            <h2 className="text-lg font-semibold text-gray-900">Send Email</h2>
-            <p className="text-sm text-gray-500">From: {fromEmail}</p>
+            <h2 className="text-lg font-semibold text-foreground">Send Email</h2>
+            <p className="text-sm text-muted-foreground">From: {fromEmail}</p>
           </div>
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-sm font-medium text-foreground mb-1">
               To
             </label>
             <input
@@ -72,12 +72,12 @@ export function SendEmailModal({
               placeholder="recipient@example.com, another@example.com"
               required
               disabled={isLoading}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:opacity-50"
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-sm font-medium text-foreground mb-1">
               Subject
             </label>
             <input
@@ -87,12 +87,12 @@ export function SendEmailModal({
               placeholder="Email subject"
               required
               disabled={isLoading}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:opacity-50"
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">
+            <label className="block text-sm font-medium text-foreground mb-1">
               Message
             </label>
             <textarea
@@ -102,7 +102,7 @@ export function SendEmailModal({
               required
               rows={8}
               disabled={isLoading}
-              className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-neutral-500 disabled:opacity-50 resize-none"
+              className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-50 resize-none"
             />
           </div>
 
@@ -121,7 +121,7 @@ export function SendEmailModal({
             >
               {isLoading ? (
                 <>
-                  <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent inline-block" />
+                  <span className="mr-2 h-4 w-4 animate-spin rounded-full border-2 border-primary-foreground border-t-transparent inline-block" />
                   Sending...
                 </>
               ) : (

@@ -14,7 +14,7 @@ export default function CampaignsPage() {
   if (!organization?.id) {
     return (
       <Page title="Campaigns" subtitle="Select an organization to view campaigns">
-        <div className="rounded-lg border border-dashed p-8 text-center text-gray-500">
+        <div className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">
           No organization selected
         </div>
       </Page>

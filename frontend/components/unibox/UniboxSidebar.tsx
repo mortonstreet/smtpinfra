@@ -100,12 +100,12 @@ export function UniboxSidebar({
   ];
 
   return (
-    <div className="flex h-full w-52 flex-col border-r bg-gray-50/50">
+    <div className="flex h-full w-52 flex-col border-r bg-muted/50">
       {/* FOR ME Section */}
       <div className="flex-1 overflow-y-auto py-2">
         <button
           onClick={() => setForMeExpanded(!forMeExpanded)}
-          className="flex w-full items-center gap-1.5 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700"
+          className="flex w-full items-center gap-1.5 px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
         >
           {forMeExpanded ? (
             <ChevronDown className="h-3 w-3" />
@@ -125,7 +125,7 @@ export function UniboxSidebar({
                   'flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-sm transition-colors',
                   selectedView === category.id
                     ? 'bg-violet-600 text-white'
-                    : 'text-gray-700 hover:bg-gray-100',
+                    : 'text-foreground hover:bg-muted',
                 )}
               >
                 <span
@@ -133,7 +133,7 @@ export function UniboxSidebar({
                     'flex-shrink-0',
                     selectedView === category.id
                       ? 'text-white'
-                      : 'text-gray-400',
+                      : 'text-muted-foreground',
                   )}
                 >
                   {category.icon}
@@ -145,7 +145,7 @@ export function UniboxSidebar({
                       'rounded-full px-1.5 py-0.5 text-xs font-medium min-w-[20px] text-center',
                       selectedView === category.id
                         ? 'bg-white/20 text-white'
-                        : 'bg-gray-200 text-gray-600',
+                        : 'bg-muted text-muted-foreground',
                     )}
                   >
                     {category.count}
@@ -160,7 +160,7 @@ export function UniboxSidebar({
         <div className="mt-4">
           <div
             onClick={() => setViewsExpanded(!viewsExpanded)}
-            className="flex w-full cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500 hover:text-gray-700"
+            className="flex w-full cursor-pointer items-center justify-between px-4 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground hover:text-foreground"
           >
             <div className="flex items-center gap-1.5">
               {viewsExpanded ? (
@@ -174,7 +174,7 @@ export function UniboxSidebar({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 text-gray-400 hover:text-gray-600"
+                className="h-5 w-5 text-muted-foreground hover:text-muted-foreground"
                 onClick={(e) => {
                   e.stopPropagation();
                 }}
@@ -184,7 +184,7 @@ export function UniboxSidebar({
               <Button
                 variant="ghost"
                 size="icon"
-                className="h-5 w-5 text-gray-400 hover:text-gray-600"
+                className="h-5 w-5 text-muted-foreground hover:text-muted-foreground"
                 onClick={(e) => {
                   e.stopPropagation();
                 }}
@@ -196,7 +196,7 @@ export function UniboxSidebar({
 
           {viewsExpanded && (
             <div className="px-4 py-2">
-              <p className="text-xs text-gray-500 leading-relaxed">
+              <p className="text-xs text-muted-foreground leading-relaxed">
                 Apply and save filters as views to organise and manage your inbox.
               </p>
             </div>

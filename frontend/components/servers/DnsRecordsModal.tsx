@@ -1,6 +1,19 @@
 'use client'
 
-import { AlertCircle, CheckCircle, Copy } from 'lucide-react'
+import { useState } from 'react'
+import {
+  AlertCircle,
+  CheckCircle,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Globe,
+  Mail,
+  Server,
+  Shield,
+  ShieldCheck,
+  FileText,
+} from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import type { Domain } from '@/hooks/api/useServers'
 import { toast } from 'sonner'
@@ -66,6 +79,159 @@ function verificationFor(status: DnsStatusPayload, key: string) {
   }
 }
 
+const RECORD_META: Record<
+  string,
+  { icon: React.ElementType; label: string; color: string; bg: string }
+> = {
+  NS: {
+    icon: Globe,
+    label: 'Nameserver',
+    color: 'text-violet-600',
+    bg: 'bg-violet-50 border-violet-100',
+  },
+  A: {
+    icon: Server,
+    label: 'Address',
+    color: 'text-blue-600',
+    bg: 'bg-blue-50 border-blue-100',
+  },
+  MX: {
+    icon: Mail,
+    label: 'Mail Exchange',
+    color: 'text-rose-600',
+    bg: 'bg-rose-50 border-rose-100',
+  },
+  SPF: {
+    icon: Shield,
+    label: 'SPF',
+    color: 'text-emerald-600',
+    bg: 'bg-emerald-50 border-emerald-100',
+  },
+  DKIM: {
+    icon: ShieldCheck,
+    label: 'DKIM',
+    color: 'text-amber-600',
+    bg: 'bg-amber-50 border-amber-100',
+  },
+  DMARC: {
+    icon: FileText,
+    label: 'DMARC',
+    color: 'text-cyan-600',
+    bg: 'bg-cyan-50 border-cyan-100',
+  },
+}
+
+function RecordTypeBadge({ recordType }: { recordType: string }) {
+  const meta = RECORD_META[recordType] || {
+    icon: Globe,
+    label: recordType,
+    color: 'text-neutral-600',
+    bg: 'bg-neutral-50 border-neutral-100',
+  }
+  const Icon = meta.icon
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs font-semibold ${meta.color} ${meta.bg}`}
+    >
+      <Icon className="h-3 w-3" />
+      {recordType}
+    </span>
+  )
+}
+
+function TruncatedValue({
+  value,
+  maxLength = 64,
+}: {
+  value: string
+  maxLength?: number
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const isLong = value.length > maxLength
+
+  const copyRecord = async () => {
+    await navigator.clipboard.writeText(value)
+    toast.success('Value copied to clipboard')
+  }
+
+  return (
+    <div className="group/val relative min-w-0">
+      <div className="flex items-start gap-2">
+        <div
+          className={`min-w-0 flex-1 rounded-md bg-muted/60 px-3 py-2 font-mono text-xs leading-relaxed text-foreground/80 ${
+            !expanded && isLong ? 'line-clamp-2' : ''
+          }`}
+          style={{ wordBreak: 'break-all' }}
+        >
+          {value}
+        </div>
+        <button
+          type="button"
+          onClick={copyRecord}
+          className="mt-1.5 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-0 transition-all hover:bg-muted hover:text-foreground group-hover/val:opacity-100"
+          title="Copy value"
+        >
+          <Copy className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      {isLong && (
+        <button
+          type="button"
+          onClick={() => setExpanded(!expanded)}
+          className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+        >
+          {expanded ? (
+            <>
+              <ChevronUp className="h-3 w-3" /> Collapse
+            </>
+          ) : (
+            <>
+              <ChevronDown className="h-3 w-3" /> Show full value
+            </>
+          )}
+        </button>
+      )}
+    </div>
+  )
+}
+
+function VerificationBadge({
+  verification,
+}: {
+  verification: {
+    verified?: boolean
+    error?: string
+    checkedAt?: string
+  } | null
+}) {
+  if (!verification) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+        Generated
+      </span>
+    )
+  }
+
+  if (verification.verified) {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
+        <CheckCircle className="h-3 w-3" />
+        Verified
+      </span>
+    )
+  }
+
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700"
+      title={verification.error}
+    >
+      <AlertCircle className="h-3 w-3" />
+      Pending
+    </span>
+  )
+}
+
 export default function DnsRecordsModal({
   isOpen,
   onClose,
@@ -84,34 +250,47 @@ export default function DnsRecordsModal({
       }>)
     : []
 
-  const rows = domain
+  type RecordRow = {
+    type: string
+    displayType: string
+    host: string
+    value: string
+    statusKey?: string
+  }
+
+  const rows: RecordRow[] = domain
     ? [
         ...(records.nameservers?.map((nameserver) => ({
           type: 'NS',
+          displayType: 'NS',
           host: domain.name,
           value: nameserver.host ?? '',
           statusKey: undefined,
         })) ?? []),
         {
           type: 'A',
+          displayType: 'A',
           host: records.a?.host || domain.name,
           value: records.a?.value || 'Not stored yet',
           statusKey: undefined,
         },
         ...(records.mx?.map((mx) => ({
           type: 'MX',
+          displayType: 'MX',
           host: domain.name,
           value: `${mx.priority ?? 10} ${mx.host ?? ''}`.trim(),
           statusKey: undefined,
         })) ?? []),
         {
           type: 'TXT',
+          displayType: 'SPF',
           host: domain.name,
           value: records.spf || 'SPF not stored yet',
           statusKey: 'spf',
         },
         {
           type: 'TXT',
+          displayType: 'DKIM',
           host: fqdn(records.dkim?.host, domain.name),
           value: records.dkim?.publicKey
             ? `v=DKIM1; h=sha256; k=rsa; p=${records.dkim.publicKey}`
@@ -120,17 +299,13 @@ export default function DnsRecordsModal({
         },
         {
           type: 'TXT',
+          displayType: 'DMARC',
           host: `_dmarc.${domain.name}`,
           value: records.dmarc || 'DMARC not stored yet',
           statusKey: 'dmarc',
         },
       ]
     : []
-
-  const copyRecord = async (value: string) => {
-    await navigator.clipboard.writeText(value)
-    toast.success('Record copied')
-  }
 
   return (
     <Modal
@@ -139,44 +314,45 @@ export default function DnsRecordsModal({
       title={domain ? `DNS records for ${domain.name}` : 'DNS records'}
       subtitle={
         contextLabel
-          ? `Mapped from ${contextLabel} to the domain PowerDNS zone.`
-          : 'Generated PowerDNS zone records for this domain.'
+          ? `Mapped from ${contextLabel} to the shared DNS zone.`
+          : 'Generated shared DNS records for this domain.'
       }
-      className="max-w-4xl"
+      className="max-w-2xl"
     >
-      <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
+      <div className="max-h-[calc(100vh-12rem)] space-y-5 overflow-y-auto pr-1">
         {isLoading ? (
-          <div className="rounded-lg border border-border p-6 text-sm text-muted-foreground">
+          <div className="rounded-lg border border-border p-8 text-center text-sm text-muted-foreground">
             Loading DNS records...
           </div>
         ) : !domain ? (
-          <div className="rounded-lg border border-border p-6 text-sm text-muted-foreground">
+          <div className="rounded-lg border border-border p-8 text-center text-sm text-muted-foreground">
             Select a domain or inbox to inspect DNS.
           </div>
         ) : (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="rounded-lg border border-border p-3">
-                <p className="text-xs uppercase text-muted-foreground">
+            {/* Domain metadata strip */}
+            <div className="grid grid-cols-3 gap-px overflow-hidden rounded-lg border border-border bg-border">
+              <div className="bg-card px-4 py-3">
+                <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
                   Client
                 </p>
-                <p className="mt-1 text-sm font-medium text-foreground">
+                <p className="mt-1 truncate text-sm font-semibold text-foreground">
                   {domain.clientName || 'Unassigned'}
                 </p>
               </div>
-              <div className="rounded-lg border border-border p-3">
-                <p className="text-xs uppercase text-muted-foreground">
+              <div className="bg-card px-4 py-3">
+                <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
                   Server
                 </p>
-                <p className="mt-1 text-sm font-medium text-foreground">
+                <p className="mt-1 truncate text-sm font-semibold text-foreground">
                   {domain.serverName || domain.serverId}
                 </p>
               </div>
-              <div className="rounded-lg border border-border p-3">
-                <p className="text-xs uppercase text-muted-foreground">
+              <div className="bg-card px-4 py-3">
+                <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
                   Nameservers
                 </p>
-                <p className="mt-1 text-sm font-medium text-foreground">
+                <p className="mt-1 truncate text-sm font-semibold text-foreground">
                   {domain.nameserverSummary ||
                     records.nameservers
                       ?.map((nameserver) => nameserver.host)
@@ -187,107 +363,81 @@ export default function DnsRecordsModal({
               </div>
             </div>
 
-            <div className="overflow-hidden rounded-lg border border-border">
-              <table className="w-full">
-                <thead className="bg-muted/40">
-                  <tr>
-                    <th className="px-3 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
-                      Type
-                    </th>
-                    <th className="px-3 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
-                      Host
-                    </th>
-                    <th className="px-3 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
-                      Value
-                    </th>
-                    <th className="px-3 py-2 text-left text-xs font-medium uppercase text-muted-foreground">
-                      Check
-                    </th>
-                    <th className="px-3 py-2 text-right text-xs font-medium uppercase text-muted-foreground">
-                      Copy
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, index) => {
-                    const verification = row.statusKey
-                      ? verificationFor(status, row.statusKey)
-                      : null
-                    return (
-                      <tr
-                        key={`${row.type}-${row.host}-${index}`}
-                        className="border-t border-border align-top"
-                      >
-                        <td className="px-3 py-3 text-sm font-medium text-foreground">
-                          {row.type}
-                        </td>
-                        <td className="px-3 py-3 font-mono text-xs text-foreground">
+            {/* DNS record cards */}
+            <div className="space-y-2">
+              {rows.map((row, index) => {
+                const verification = row.statusKey
+                  ? verificationFor(status, row.statusKey)
+                  : null
+                return (
+                  <div
+                    key={`${row.type}-${row.host}-${index}`}
+                    className="group rounded-lg border border-border bg-card transition-colors hover:border-border/80"
+                  >
+                    {/* Record header */}
+                    <div className="flex items-center justify-between border-b border-border/50 px-4 py-2.5">
+                      <div className="flex items-center gap-3">
+                        <RecordTypeBadge recordType={row.displayType} />
+                        <span className="font-mono text-xs text-muted-foreground">
+                          {row.type !== row.displayType ? `${row.type} record` : ''}
+                        </span>
+                      </div>
+                      <VerificationBadge verification={verification} />
+                    </div>
+
+                    {/* Record body */}
+                    <div className="space-y-3 px-4 py-3">
+                      <div>
+                        <p className="mb-1 text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+                          Host
+                        </p>
+                        <p className="font-mono text-sm text-foreground">
                           {row.host}
-                        </td>
-                        <td className="max-w-xl px-3 py-3 font-mono text-xs text-muted-foreground">
-                          <span className="break-all">{row.value}</span>
-                        </td>
-                        <td className="px-3 py-3">
-                          {verification ? (
-                            verification.verified ? (
-                              <span className="inline-flex items-center gap-1 text-xs text-green-700">
-                                <CheckCircle className="h-3.5 w-3.5" />
-                                Verified
-                              </span>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 text-xs text-amber-700"
-                                title={verification.error}
-                              >
-                                <AlertCircle className="h-3.5 w-3.5" />
-                                Pending
-                              </span>
-                            )
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              Generated
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-3 py-3 text-right">
-                          <button
-                            type="button"
-                            onClick={() => copyRecord(row.value)}
-                            className="inline-flex rounded border border-border p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            title="Copy value"
-                          >
-                            <Copy className="h-3.5 w-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
+                        </p>
+                      </div>
+                      <div>
+                        <p className="mb-1 text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+                          Value
+                        </p>
+                        <TruncatedValue value={row.value} />
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
 
+            {/* Provisioning steps */}
             {provisionSteps.length > 0 && (
-              <div className="rounded-lg border border-border p-3">
-                <p className="mb-2 text-sm font-medium text-foreground">
-                  Provisioning
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
+              <div className="rounded-lg border border-border bg-card">
+                <div className="border-b border-border/50 px-4 py-2.5">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-foreground">
+                    Provisioning
+                  </p>
+                </div>
+                <div className="grid gap-px bg-border sm:grid-cols-2">
                   {provisionSteps.map((step, index) => (
                     <div
                       key={`${step.step}-${index}`}
-                      className="flex items-start justify-between gap-3 rounded border border-border px-3 py-2 text-sm"
+                      className="flex items-center justify-between bg-card px-4 py-2.5 text-sm"
                     >
-                      <span className="text-foreground">
+                      <span className="capitalize text-foreground">
                         {step.step?.replaceAll('_', ' ') || 'step'}
                       </span>
-                      <span
-                        className={
-                          step.success ? 'text-green-700' : 'text-red-700'
-                        }
-                        title={step.error || step.detail}
-                      >
-                        {step.success ? 'OK' : 'Failed'}
-                      </span>
+                      {step.success ? (
+                        <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600">
+                          <CheckCircle className="h-3.5 w-3.5" />
+                          OK
+                        </span>
+                      ) : (
+                        <span
+                          className="inline-flex items-center gap-1 text-xs font-medium text-red-600"
+                          title={step.error || step.detail}
+                        >
+                          <AlertCircle className="h-3.5 w-3.5" />
+                          Failed
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>

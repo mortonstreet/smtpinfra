@@ -19,9 +19,9 @@ function getStatusColor(status: string) {
     case "warming":
       return "bg-yellow-500";
     case "paused":
-      return "bg-gray-400";
+      return "bg-muted-foreground";
     default:
-      return "bg-gray-300";
+      return "bg-border";
   }
 }
 
@@ -38,7 +38,7 @@ export function WarmupOverviewList({ inboxes, isLoading }: WarmupOverviewListPro
         <CardContent className="p-6">
           <div className="animate-pulse space-y-4">
             {[...Array(3)].map((_, i) => (
-              <div key={i} className="h-16 bg-gray-100 rounded" />
+              <div key={i} className="h-16 bg-muted rounded" />
             ))}
           </div>
         </CardContent>

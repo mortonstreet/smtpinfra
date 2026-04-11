@@ -317,7 +317,7 @@ export function ImportLeadsStep({ data, onChange, organizationId }: ImportLeadsS
               type="checkbox"
               checked={!data.importSettings.skipBlockedEmails}
               onChange={(e) => updateSettings({ skipBlockedEmails: !e.target.checked })}
-              className="h-4 w-4 rounded border-gray-300"
+              className="h-4 w-4 rounded border-border"
             />
             <div>
               <span className="text-sm font-medium">Import even if in global blocklist</span>
@@ -332,7 +332,7 @@ export function ImportLeadsStep({ data, onChange, organizationId }: ImportLeadsS
               type="checkbox"
               checked={!data.importSettings.skipUnsubscribedEmails}
               onChange={(e) => updateSettings({ skipUnsubscribedEmails: !e.target.checked })}
-              className="h-4 w-4 rounded border-gray-300"
+              className="h-4 w-4 rounded border-border"
             />
             <div>
               <span className="text-sm font-medium">Import even if unsubscribed</span>
@@ -347,7 +347,7 @@ export function ImportLeadsStep({ data, onChange, organizationId }: ImportLeadsS
               type="checkbox"
               checked={!data.importSettings.skipDuplicatesWithinList}
               onChange={(e) => updateSettings({ skipDuplicatesWithinList: !e.target.checked })}
-              className="h-4 w-4 rounded border-gray-300"
+              className="h-4 w-4 rounded border-border"
             />
             <div>
               <span className="text-sm font-medium">Import even if bounced</span>
@@ -362,7 +362,7 @@ export function ImportLeadsStep({ data, onChange, organizationId }: ImportLeadsS
               type="checkbox"
               checked={data.importSettings.skipDuplicatesGlobally}
               onChange={(e) => updateSettings({ skipDuplicatesGlobally: e.target.checked })}
-              className="h-4 w-4 rounded border-gray-300"
+              className="h-4 w-4 rounded border-border"
             />
             <div>
               <span className="text-sm font-medium">Ignore leads in another campaign</span>

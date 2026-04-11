@@ -10,14 +10,14 @@ interface DomainHealthListProps {
   domains: DomainHealthWithDetails[] | undefined;
   isLoading?: boolean;
   onCheckDns?: (domainId: string) => void;
-  isCheckingDns?: boolean;
+  checkingDnsIds?: readonly string[];
 }
 
 export function DomainHealthList({
   domains,
   isLoading,
   onCheckDns,
-  isCheckingDns,
+  checkingDnsIds = [],
 }: DomainHealthListProps) {
   if (isLoading) {
     return (
@@ -25,7 +25,7 @@ export function DomainHealthList({
         <CardContent className="p-6">
           <div className="animate-pulse space-y-4">
             {[...Array(3)].map((_, i) => (
-              <div key={i} className="h-16 bg-gray-100 rounded" />
+              <div key={i} className="h-16 bg-muted rounded" />
             ))}
           </div>
         </CardContent>
@@ -76,6 +76,7 @@ export function DomainHealthList({
               {domains.map((domain) => {
                 const auth = domain.authStatus as AuthenticationStatus;
                 const neverChecked = !domain.id;
+                const isCheckingDomain = checkingDnsIds.includes(domain.domainId);
                 return (
                   <tr
                     key={domain.domainId}
@@ -120,9 +121,9 @@ export function DomainHealthList({
                             variant="outline"
                             size="sm"
                             onClick={() => onCheckDns(domain.domainId)}
-                            disabled={isCheckingDns}
+                            disabled={isCheckingDomain}
                           >
-                            Verify
+                            {isCheckingDomain ? "Verifying..." : "Verify"}
                           </Button>
                         )}
                         <Link href={`/dashboard/reputation/domains/${domain.domainId}`}>

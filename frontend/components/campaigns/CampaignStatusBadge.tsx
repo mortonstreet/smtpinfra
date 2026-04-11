@@ -13,38 +13,38 @@ const statusConfig: Record<
 > = {
   draft: {
     label: 'Draft',
-    color: 'text-gray-600',
-    bgColor: 'bg-gray-100',
+    color: 'text-muted-foreground',
+    bgColor: 'bg-muted',
     icon: '',
   },
   scheduled: {
     label: 'Scheduled',
-    color: 'text-neutral-600',
-    bgColor: 'bg-neutral-100',
+    color: 'text-muted-foreground',
+    bgColor: 'bg-muted',
     icon: '',
   },
   active: {
     label: 'Active',
-    color: 'text-green-600',
-    bgColor: 'bg-green-100',
+    color: 'text-green-700',
+    bgColor: 'bg-green-500/10',
     icon: '',
   },
   paused: {
     label: 'Paused',
-    color: 'text-amber-600',
-    bgColor: 'bg-amber-100',
+    color: 'text-amber-700',
+    bgColor: 'bg-amber-500/10',
     icon: '',
   },
   completed: {
     label: 'Completed',
-    color: 'text-neutral-600',
-    bgColor: 'bg-neutral-100',
+    color: 'text-muted-foreground',
+    bgColor: 'bg-muted',
     icon: '',
   },
   failed: {
     label: 'Failed',
-    color: 'text-red-600',
-    bgColor: 'bg-red-100',
+    color: 'text-destructive',
+    bgColor: 'bg-destructive/10',
     icon: '',
   },
 };
@@ -65,9 +65,9 @@ export function CampaignStatusBadge({
         className={`h-1.5 w-1.5 rounded-full ${
           status === 'active' ? 'bg-green-500 animate-pulse' :
           status === 'paused' ? 'bg-amber-500' :
-          status === 'completed' ? 'bg-neutral-500' :
-          status === 'failed' ? 'bg-red-500' :
-          'bg-gray-400'
+          status === 'completed' ? 'bg-muted-foreground' :
+          status === 'failed' ? 'bg-destructive' :
+          'bg-muted-foreground'
         }`}
       />
       {config.label}

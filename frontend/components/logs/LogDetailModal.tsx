@@ -1,11 +1,13 @@
 "use client";
 
-import { X } from "lucide-react";
 import { format } from "date-fns";
+import { AlertTriangle, Copy } from "lucide-react";
+import { Modal } from "@/components/ui/modal";
 import { LogLevelBadge } from "./LogLevelBadge";
 import { LogTypeBadge } from "./LogTypeBadge";
 import { SendStatusBadge } from "./SendStatusBadge";
 import { BounceTypeBadge } from "./BounceTypeBadge";
+import { toast } from "sonner";
 import {
   DBLog,
   DBEmailSendLog,
@@ -25,341 +27,354 @@ interface LogDetailModalProps {
   logData: LogType | null;
 }
 
-export function LogDetailModal({
-  isOpen,
-  onClose,
-  logData,
-}: LogDetailModalProps) {
-  if (!isOpen || !logData) return null;
+/* ── Shared building blocks ── */
 
-  const renderGeneralLog = (log: DBLog) => (
-    <>
-      <div className="flex items-center gap-4 mb-4">
+function DetailField({
+  label,
+  value,
+  mono,
+}: {
+  label: string;
+  value: React.ReactNode;
+  mono?: boolean;
+}) {
+  return (
+    <div className="min-w-0">
+      <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+        {label}
+      </p>
+      <p
+        className={`mt-1 text-sm text-foreground ${
+          mono ? "font-mono text-xs" : ""
+        }`}
+      >
+        {value || "—"}
+      </p>
+    </div>
+  );
+}
+
+function MetadataBlock({ metadata }: { metadata: unknown }) {
+  if (
+    !metadata ||
+    typeof metadata !== "object" ||
+    Object.keys(metadata as object).length === 0
+  ) {
+    return null;
+  }
+
+  const formatted = JSON.stringify(metadata, null, 2);
+
+  const copyMetadata = async () => {
+    await navigator.clipboard.writeText(formatted);
+    toast.success("Metadata copied to clipboard");
+  };
+
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between">
+        <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+          Metadata
+        </p>
+        <button
+          type="button"
+          onClick={copyMetadata}
+          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <Copy className="h-3 w-3" />
+          Copy
+        </button>
+      </div>
+      <pre className="max-h-56 overflow-auto rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs leading-relaxed text-foreground/80">
+        {formatted}
+      </pre>
+    </div>
+  );
+}
+
+function ErrorBlock({
+  message,
+  suggestions,
+}: {
+  message: string;
+  suggestions?: string[];
+}) {
+  return (
+    <div className="rounded-lg border border-red-200 bg-red-50 p-4">
+      <div className="flex items-start gap-2">
+        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-500" />
+        <div className="min-w-0">
+          <p className="text-[10px] font-medium uppercase tracking-widest text-red-600">
+            Error
+          </p>
+          <p className="mt-1 text-sm text-red-800">{message}</p>
+        </div>
+      </div>
+      {suggestions && suggestions.length > 0 && (
+        <div className="mt-3 border-t border-red-200 pt-3">
+          <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+            Suggested Actions
+          </p>
+          <ul className="mt-1.5 space-y-1">
+            {suggestions.map((s, i) => (
+              <li
+                key={i}
+                className="flex items-baseline gap-2 text-sm text-red-700/80"
+              >
+                <span className="text-red-400">&#x2022;</span>
+                {s}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function WarningBlock({
+  label,
+  message,
+}: {
+  label: string;
+  message: string;
+}) {
+  return (
+    <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
+      <p className="text-[10px] font-medium uppercase tracking-widest text-amber-700">
+        {label}
+      </p>
+      <p className="mt-1 text-sm text-amber-800">{message}</p>
+    </div>
+  );
+}
+
+function SectionDivider() {
+  return <div className="border-t border-border/60" />;
+}
+
+/* ── Log type renderers ── */
+
+function GeneralLogContent({ log }: { log: DBLog }) {
+  return (
+    <div className="space-y-4">
+      {/* Badges */}
+      <div className="flex items-center gap-2">
         <LogTypeBadge type={log.category} />
         <LogLevelBadge level={log.level} />
       </div>
 
-      <div className="space-y-4">
-        <div>
-          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-            Message
-          </label>
-          <div className="mt-1 p-3 bg-muted/50 rounded-lg text-sm">
-            {log.message}
-          </div>
+      {/* Message */}
+      <div>
+        <p className="mb-1.5 text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+          Message
+        </p>
+        <div className="rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm leading-relaxed text-foreground">
+          {log.message}
         </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Timestamp
-            </label>
-            <p className="mt-1 text-sm">
-              {format(new Date(log.createdAt), "PPpp")}
-            </p>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Category
-            </label>
-            <p className="mt-1 text-sm capitalize">{log.category}</p>
-          </div>
-        </div>
-
-        {log.metadata && Object.keys(log.metadata as object).length > 0 ? (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Metadata
-            </label>
-            <pre className="mt-1 p-3 bg-muted/50 rounded-lg text-xs overflow-auto max-h-48">
-              {JSON.stringify(log.metadata, null, 2)}
-            </pre>
-          </div>
-        ) : null}
       </div>
-    </>
-  );
 
-  const renderEmailLog = (log: DBEmailSendLog) => (
-    <>
-      <div className="flex items-center gap-4 mb-4">
+      {/* Timestamp / Category row */}
+      <div className="grid grid-cols-2 gap-4">
+        <DetailField
+          label="Timestamp"
+          value={format(new Date(log.createdAt), "PPpp")}
+        />
+        <DetailField label="Category" value={<span className="capitalize">{log.category}</span>} />
+      </div>
+
+      <SectionDivider />
+      <MetadataBlock metadata={log.metadata} />
+    </div>
+  );
+}
+
+function EmailLogContent({ log }: { log: DBEmailSendLog }) {
+  return (
+    <div className="space-y-4">
+      {/* Badges */}
+      <div className="flex items-center gap-2">
         <SendStatusBadge status={log.status} />
         {log.provider && (
-          <span className="text-xs text-muted-foreground">
+          <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
             via {log.provider}
           </span>
         )}
       </div>
 
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              To
-            </label>
-            <p className="mt-1 text-sm">{log.toEmail}</p>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Sent At
-            </label>
-            <p className="mt-1 text-sm">
-              {log.sentAt ? format(new Date(log.sentAt), "PPpp") : "-"}
-            </p>
-          </div>
-        </div>
-
-        {log.subject && (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Subject
-            </label>
-            <p className="mt-1 text-sm">{log.subject}</p>
-          </div>
-        )}
-
-        {log.messageId && (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Message ID
-            </label>
-            <p className="mt-1 text-sm font-mono text-xs">{log.messageId}</p>
-          </div>
-        )}
-
-        {log.status === "failed" && log.errorMessage && (
-          <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-lg">
-            <label className="text-xs font-medium text-destructive uppercase tracking-wider">
-              Error
-            </label>
-            <p className="mt-1 text-sm text-destructive">{log.errorMessage}</p>
-
-            <div className="mt-4 pt-4 border-t border-destructive/20">
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Suggested Actions
-              </label>
-              <ul className="mt-2 text-sm text-muted-foreground space-y-1">
-                <li>Check inbox SMTP credentials in Settings</li>
-                <li>Verify server allows less secure app access</li>
-                <li>Test connection from Servers page</li>
-              </ul>
-            </div>
-          </div>
-        )}
-
-        {log.metadata && Object.keys(log.metadata as object).length > 0 ? (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Metadata
-            </label>
-            <pre className="mt-1 p-3 bg-muted/50 rounded-lg text-xs overflow-auto max-h-48">
-              {JSON.stringify(log.metadata, null, 2)}
-            </pre>
-          </div>
-        ) : null}
+      {/* To / Sent row */}
+      <div className="grid grid-cols-2 gap-4">
+        <DetailField label="To" value={log.toEmail} mono />
+        <DetailField
+          label="Sent At"
+          value={
+            log.sentAt ? format(new Date(log.sentAt), "PPpp") : undefined
+          }
+        />
       </div>
-    </>
-  );
 
-  const renderServerLog = (log: DBServerConnectionLog) => (
-    <>
-      <div className="flex items-center gap-4 mb-4">
+      {log.subject && <DetailField label="Subject" value={log.subject} />}
+
+      {log.messageId && (
+        <DetailField label="Message ID" value={log.messageId} mono />
+      )}
+
+      {log.status === "failed" && log.errorMessage && (
+        <>
+          <SectionDivider />
+          <ErrorBlock
+            message={log.errorMessage}
+            suggestions={[
+              "Check inbox SMTP credentials in Settings",
+              "Verify server allows less secure app access",
+              "Test connection from Servers page",
+            ]}
+          />
+        </>
+      )}
+
+      <SectionDivider />
+      <MetadataBlock metadata={log.metadata} />
+    </div>
+  );
+}
+
+function ServerLogContent({ log }: { log: DBServerConnectionLog }) {
+  return (
+    <div className="space-y-4">
+      {/* Badges */}
+      <div className="flex items-center gap-2">
         <span
-          className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium border ${
+          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium ${
             log.status === "success"
-              ? "bg-green-500/10 text-green-600 border-green-500/20"
-              : "bg-destructive/10 text-destructive border-destructive/20"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+              : "border-red-200 bg-red-50 text-red-700"
           }`}
         >
           {log.status === "success" ? "Success" : "Failed"}
         </span>
-        <span className="text-xs text-muted-foreground uppercase">
+        <span className="rounded-md bg-muted px-2 py-0.5 text-xs uppercase text-muted-foreground">
           {log.connectionType}
         </span>
       </div>
 
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Server ID
-            </label>
-            <p className="mt-1 text-sm font-mono">{log.serverId || "-"}</p>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Timestamp
-            </label>
-            <p className="mt-1 text-sm">
-              {format(new Date(log.createdAt), "PPpp")}
-            </p>
-          </div>
-        </div>
-
-        {log.responseTime && (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Response Time
-            </label>
-            <p className="mt-1 text-sm">{log.responseTime}ms</p>
-          </div>
-        )}
-
-        {log.errorMessage && (
-          <div className="p-4 bg-destructive/10 border border-destructive/20 rounded-lg">
-            <label className="text-xs font-medium text-destructive uppercase tracking-wider">
-              Error
-            </label>
-            <p className="mt-1 text-sm text-destructive">{log.errorMessage}</p>
-          </div>
-        )}
-
-        {log.metadata && Object.keys(log.metadata as object).length > 0 ? (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Metadata
-            </label>
-            <pre className="mt-1 p-3 bg-muted/50 rounded-lg text-xs overflow-auto max-h-48">
-              {JSON.stringify(log.metadata, null, 2)}
-            </pre>
-          </div>
-        ) : null}
+      {/* Server ID / Timestamp */}
+      <div className="grid grid-cols-2 gap-4">
+        <DetailField label="Server ID" value={log.serverId} mono />
+        <DetailField
+          label="Timestamp"
+          value={format(new Date(log.createdAt), "PPpp")}
+        />
       </div>
-    </>
-  );
 
-  const renderBounceLog = (log: DBBounceLog) => (
-    <>
-      <div className="flex items-center gap-4 mb-4">
+      {log.responseTime && (
+        <DetailField label="Response Time" value={`${log.responseTime}ms`} />
+      )}
+
+      {log.errorMessage && (
+        <>
+          <SectionDivider />
+          <ErrorBlock message={log.errorMessage} />
+        </>
+      )}
+
+      <SectionDivider />
+      <MetadataBlock metadata={log.metadata} />
+    </div>
+  );
+}
+
+function BounceLogContent({ log }: { log: DBBounceLog }) {
+  return (
+    <div className="space-y-4">
+      {/* Badge */}
+      <div className="flex items-center gap-2">
         <BounceTypeBadge type={log.bounceType} />
       </div>
 
-      <div className="space-y-4">
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Recipient
-            </label>
-            <p className="mt-1 text-sm">{log.recipientEmail}</p>
-          </div>
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Timestamp
-            </label>
-            <p className="mt-1 text-sm">
-              {format(new Date(log.createdAt), "PPpp")}
-            </p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          {log.bounceCode && (
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Bounce Code
-              </label>
-              <p className="mt-1 text-sm font-mono">{log.bounceCode}</p>
-            </div>
-          )}
-          {log.inboxId && (
-            <div>
-              <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-                Inbox ID
-              </label>
-              <p className="mt-1 text-sm font-mono">{log.inboxId}</p>
-            </div>
-          )}
-        </div>
-
-        {log.bounceMessage && (
-          <div className="p-4 bg-amber-500/10 border border-amber-500/20 rounded-lg">
-            <label className="text-xs font-medium text-amber-600 uppercase tracking-wider">
-              Bounce Message
-            </label>
-            <p className="mt-1 text-sm">{log.bounceMessage}</p>
-          </div>
-        )}
-
-        {log.bounceType === "hard" && (
-          <div className="p-4 bg-muted/50 rounded-lg">
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Recommended Action
-            </label>
-            <p className="mt-1 text-sm text-muted-foreground">
-              This is a hard bounce. The email address is permanently invalid
-              and should be removed from your mailing list to maintain sender
-              reputation.
-            </p>
-          </div>
-        )}
-
-        {log.metadata && Object.keys(log.metadata as object).length > 0 ? (
-          <div>
-            <label className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
-              Metadata
-            </label>
-            <pre className="mt-1 p-3 bg-muted/50 rounded-lg text-xs overflow-auto max-h-48">
-              {JSON.stringify(log.metadata, null, 2)}
-            </pre>
-          </div>
-        ) : null}
+      {/* Recipient / Timestamp */}
+      <div className="grid grid-cols-2 gap-4">
+        <DetailField label="Recipient" value={log.recipientEmail} mono />
+        <DetailField
+          label="Timestamp"
+          value={format(new Date(log.createdAt), "PPpp")}
+        />
       </div>
-    </>
-  );
 
-  const getTitle = () => {
-    switch (logData.type) {
-      case "email":
-        return "Email Log Details";
-      case "server":
-        return "Server Connection Log";
-      case "bounce":
-        return "Bounce Log Details";
-      default:
-        return "Log Details";
-    }
-  };
+      {/* Bounce code / Inbox */}
+      <div className="grid grid-cols-2 gap-4">
+        {log.bounceCode && (
+          <DetailField label="Bounce Code" value={log.bounceCode} mono />
+        )}
+        {log.inboxId && (
+          <DetailField label="Inbox ID" value={log.inboxId} mono />
+        )}
+      </div>
+
+      {log.bounceMessage && (
+        <>
+          <SectionDivider />
+          <WarningBlock label="Bounce Message" message={log.bounceMessage} />
+        </>
+      )}
+
+      {log.bounceType === "hard" && (
+        <div className="rounded-lg border border-border bg-muted/40 p-4">
+          <p className="text-[10px] font-medium uppercase tracking-widest text-muted-foreground">
+            Recommended Action
+          </p>
+          <p className="mt-1 text-sm text-foreground/80">
+            This is a hard bounce. The email address is permanently invalid and
+            should be removed from your mailing list to maintain sender
+            reputation.
+          </p>
+        </div>
+      )}
+
+      <SectionDivider />
+      <MetadataBlock metadata={log.metadata} />
+    </div>
+  );
+}
+
+const TITLE_MAP: Record<LogType["type"], string> = {
+  general: "Log Details",
+  email: "Email Log Details",
+  server: "Server Connection Log",
+  bounce: "Bounce Log Details",
+};
+
+/* ── Main modal ── */
+
+export function LogDetailModal({
+  isOpen,
+  onClose,
+  logData,
+}: LogDetailModalProps) {
+  if (!logData) return null;
+
+  const title = TITLE_MAP[logData.type] || TITLE_MAP.general;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      {/* Backdrop */}
-      <div
-        className="absolute inset-0 bg-black/50"
-        onClick={onClose}
-      />
-
-      {/* Modal */}
-      <div className="relative bg-card border border-border rounded-2xl shadow-xl w-full max-w-lg max-h-[80vh] overflow-hidden">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-border">
-          <h2 className="text-lg font-semibold">{getTitle()}</h2>
-          <button
-            onClick={onClose}
-            className="p-1 hover:bg-muted rounded-lg transition-colors"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        </div>
-
-        {/* Content */}
-        <div className="p-6 overflow-y-auto max-h-[calc(80vh-8rem)]">
-          {logData.type === "general" && renderGeneralLog(logData.log)}
-          {logData.type === "email" && renderEmailLog(logData.log)}
-          {logData.type === "server" && renderServerLog(logData.log)}
-          {logData.type === "bounce" && renderBounceLog(logData.log)}
-        </div>
-
-        {/* Footer */}
-        <div className="flex justify-end px-6 py-4 border-t border-border">
-          <button
-            onClick={onClose}
-            className="px-4 py-2 bg-muted hover:bg-muted/80 rounded-lg text-sm font-medium transition-colors"
-          >
-            Close
-          </button>
-        </div>
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      title={title}
+      className="max-w-lg"
+    >
+      <div className="max-h-[calc(80vh-8rem)] overflow-y-auto pr-1">
+        {logData.type === "general" && (
+          <GeneralLogContent log={logData.log} />
+        )}
+        {logData.type === "email" && <EmailLogContent log={logData.log} />}
+        {logData.type === "server" && (
+          <ServerLogContent log={logData.log} />
+        )}
+        {logData.type === "bounce" && (
+          <BounceLogContent log={logData.log} />
+        )}
       </div>
-    </div>
+    </Modal>
   );
 }
 

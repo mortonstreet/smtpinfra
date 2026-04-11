@@ -19,7 +19,7 @@ function StatCard({ label, value, subValue, color = 'gray' }: StatCardProps) {
     green: 'bg-green-50 text-green-700',
     amber: 'bg-amber-50 text-amber-700',
     red: 'bg-red-50 text-red-700',
-    gray: 'bg-gray-50 text-gray-700',
+    gray: 'bg-muted/50 text-foreground',
   };
 
   return (
@@ -38,7 +38,7 @@ export function CampaignStats({ campaignId }: CampaignStatsProps) {
     return (
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {[...Array(4)].map((_, i) => (
-          <div key={i} className="h-24 animate-pulse rounded-lg bg-gray-100" />
+          <div key={i} className="h-24 animate-pulse rounded-lg bg-muted" />
         ))}
       </div>
     );
@@ -80,7 +80,7 @@ export function CampaignStats({ campaignId }: CampaignStatsProps) {
 
       {/* Engagement Stats */}
       <div>
-        <h3 className="mb-3 text-sm font-medium text-gray-900">Engagement</h3>
+        <h3 className="mb-3 text-sm font-medium text-foreground">Engagement</h3>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="Opens"

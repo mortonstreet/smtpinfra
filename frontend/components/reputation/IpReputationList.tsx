@@ -26,7 +26,7 @@ export function IpReputationList({
         <CardContent className="p-6">
           <div className="animate-pulse space-y-4">
             {[...Array(3)].map((_, i) => (
-              <div key={i} className="h-16 bg-gray-100 rounded" />
+              <div key={i} className="h-16 bg-muted rounded" />
             ))}
           </div>
         </CardContent>

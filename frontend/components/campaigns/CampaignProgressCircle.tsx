@@ -30,7 +30,7 @@ export function CampaignProgressCircle({
   };
 
   const bgColorClasses = {
-    primary: 'text-gray-200',
+    primary: 'text-muted',
     green: 'text-green-100',
     amber: 'text-amber-100',
     red: 'text-red-100',
@@ -65,7 +65,7 @@ export function CampaignProgressCircle({
       </svg>
       {showPercentage && (
         <span
-          className="absolute text-xs font-medium text-gray-700"
+          className="absolute text-xs font-medium text-foreground"
           style={{ fontSize: size * 0.22 }}
         >
           {Math.round(normalizedProgress)}%

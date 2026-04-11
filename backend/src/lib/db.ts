@@ -12,7 +12,10 @@ const dialect = new PostgresDialect({
     user: config.db.user,
     password: config.db.password,
     database: config.db.database,
-    max: 20,
+    max: config.db.poolMax,
+    connectionTimeoutMillis: config.db.connectionTimeoutMs,
+    idleTimeoutMillis: config.db.idleTimeoutMs,
+    allowExitOnIdle: true,
   }),
 })
 
@@ -27,6 +30,14 @@ const buildPrismaRuntimeDatabaseUrl = () => {
   runtimeUrl.username = config.db.user
   runtimeUrl.password = config.db.password
   runtimeUrl.pathname = `/${config.db.database}`
+  runtimeUrl.searchParams.set(
+    'connection_limit',
+    String(config.db.prismaConnectionLimit),
+  )
+  runtimeUrl.searchParams.set(
+    'pool_timeout',
+    String(config.db.prismaPoolTimeoutSeconds),
+  )
 
   try {
     const configuredUrl = new URL(config.databaseUrl)

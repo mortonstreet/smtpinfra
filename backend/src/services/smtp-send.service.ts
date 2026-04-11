@@ -118,9 +118,6 @@ export async function sendEmail(
     const credentials = parseSmtpCredentials(inbox.smtpCredentials)
     const transporter = createTransporter(credentials)
 
-    // Verify connection configuration
-    await transporter.verify()
-
     // Build mail options
     const mailOptions: nodemailer.SendMailOptions = {
       from: options.from || `"${inbox.displayName}" <${inbox.email}>`,

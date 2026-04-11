@@ -770,8 +770,8 @@ export const getMailboxesOverviewStats = async (
     issueCount = await db
       .selectFrom('inbox_issue')
       .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
-      .where('organizationId', '=', organizationId)
-      .where('resolvedAt', 'is', null)
+      .where('inbox_issue.organizationId', '=', organizationId)
+      .where('inbox_issue.resolvedAt', 'is', null)
       .$if(Boolean(clientId), (qb) =>
         qb.where('inbox.clientId', '=', clientId!),
       )
@@ -784,8 +784,8 @@ export const getMailboxesOverviewStats = async (
     issueCount = await db
       .selectFrom('inbox_issue')
       .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
-      .where('organizationId', '=', organizationId)
-      .where('resolvedAt', 'is', null)
+      .where('inbox_issue.organizationId', '=', organizationId)
+      .where('inbox_issue.resolvedAt', 'is', null)
       .select((eb) => eb.fn.countAll().as('count'))
       .executeTakeFirst()
   }

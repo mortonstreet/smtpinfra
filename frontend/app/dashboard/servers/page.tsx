@@ -18,7 +18,10 @@ import {
   type Server as ServerType,
 } from '@/hooks/api/useServers'
 import { useClients } from '@/hooks/api/useSettings'
-import { summarizeConnectionFailure } from '@/lib/server-diagnostics'
+import {
+  connectionResultStatus,
+  summarizeConnectionFailure,
+} from '@/lib/server-diagnostics'
 import { toast } from 'sonner'
 import Link from 'next/link'
 import AddServerModal from '@/components/servers/AddServerModal'
@@ -28,6 +31,8 @@ function StatusBadge({ status }: { status: string }) {
     connected: { color: 'bg-green-100 text-green-800', label: 'Connected' },
     disconnected: { color: 'bg-gray-100 text-gray-800', label: 'Disconnected' },
     error: { color: 'bg-red-100 text-red-800', label: 'Error' },
+    warning: { color: 'bg-amber-100 text-amber-800', label: 'Warning' },
+    degraded: { color: 'bg-amber-100 text-amber-800', label: 'Warning' },
     checking: { color: 'bg-yellow-100 text-yellow-800', label: 'Checking...' },
   }
 
@@ -54,6 +59,10 @@ function ServerCard({
   onTest: (id: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const hasWarningStatus =
+    server.status === 'warning' || server.status === 'degraded'
+  const hasStatusMessage =
+    (server.status === 'error' || hasWarningStatus) && server.errorMessage
 
   return (
     <div className="bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow">
@@ -125,9 +134,13 @@ function ServerCard({
         </span>
       </div>
 
-      {server.status === 'error' && server.errorMessage && (
+      {hasStatusMessage && (
         <div
-          className="mb-4 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+          className={`mb-4 rounded-lg border px-3 py-2 text-xs ${
+            hasWarningStatus
+              ? 'border-amber-200 bg-amber-50 text-amber-800'
+              : 'border-destructive/20 bg-destructive/5 text-destructive'
+          }`}
           title={server.errorMessage}
         >
           {server.errorMessage}
@@ -201,6 +214,8 @@ export default function ServersPage() {
       const result = await testConnection.mutateAsync(serverId)
       if (result.connected) {
         toast.success(`Connection successful! (${result.responseTime}ms)`)
+      } else if (connectionResultStatus(result) === 'warning') {
+        toast.warning(`SMTP warning: ${summarizeConnectionFailure(result)}`)
       } else {
         toast.error(`Connection failed: ${summarizeConnectionFailure(result)}`)
       }

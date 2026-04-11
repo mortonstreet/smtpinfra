@@ -2,6 +2,10 @@ export interface ServerConnectionTestResult {
   connected: boolean
   error?: string
   responseTime?: number
+  smtpReachableExternally?: boolean
+  smtpReachableLocally?: boolean
+  provisioningCanContinue?: boolean
+  warning?: string
 }
 
 export interface ServerProvisioningStepSummary {
@@ -29,7 +33,15 @@ export const formatProvisioningStepLabel = (step: string) =>
 export const summarizeConnectionFailure = (
   result: ServerConnectionTestResult,
   fallback = 'Unknown SMTP error',
-) => result.error || fallback
+) => [result.error || fallback, result.warning].filter(Boolean).join(' ')
+
+export const connectionResultStatus = (result: ServerConnectionTestResult) => {
+  if (result.connected) return 'connected'
+  if (result.provisioningCanContinue || result.smtpReachableLocally) {
+    return 'warning'
+  }
+  return 'error'
+}
 
 export const summarizeProvisioningFailure = (
   result: ServerProvisioningSummary,

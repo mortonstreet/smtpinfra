@@ -66,6 +66,10 @@ export interface ServerConnectionTestResult {
   connected: boolean
   error?: string
   responseTime?: number
+  smtpReachableExternally?: boolean
+  smtpReachableLocally?: boolean
+  provisioningCanContinue?: boolean
+  warning?: string
 }
 
 export interface BulkDomainImportSummary {
@@ -393,7 +397,11 @@ export function useTestServerProvisioning() {
         ENDPOINTS.SERVERS.TEST_PROVISIONING(orgId!, serverId),
       )
     },
-    onSuccess: () => {
+    onSuccess: (_, serverId) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.server(orgId, serverId),
+      })
       queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
     },
   })

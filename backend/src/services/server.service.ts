@@ -88,6 +88,16 @@ export interface ServerProvisioningTestResult {
   steps: ServerProvisioningTestStep[]
 }
 
+interface LocalSmtpProbeResult {
+  success: boolean
+  target: {
+    host: string
+    port: number
+  }
+  detail?: string
+  error?: string
+}
+
 export interface BulkDomainImportResult {
   rowNumber: number
   domain?: string
@@ -128,6 +138,100 @@ function parseObject<T>(value: unknown): T | null {
 
 function parseSshConfig(value: unknown): ParsedSshConfig | null {
   return parseObject<ParsedSshConfig>(value)
+}
+
+function isSmtpReachabilityError(message: string) {
+  const normalized = message.toLowerCase()
+  return [
+    'timeout',
+    'timed out',
+    'etimedout',
+    'econnrefused',
+    'ehostunreach',
+    'enetunreach',
+    'esocket',
+    'greeting never received',
+  ].some((needle) => normalized.includes(needle))
+}
+
+const SMTP_STATUS_ERROR_PREFIX = 'SMTP connection failed'
+const SMTP_STATUS_WARNING_PREFIX =
+  'Provisioning ready, but backend SMTP is not reachable'
+
+function formatSmtpStatusError(errorMessage: string) {
+  return `${SMTP_STATUS_ERROR_PREFIX}: ${errorMessage}`
+}
+
+function formatSmtpStatusWarning(errorMessage: string) {
+  return `${SMTP_STATUS_WARNING_PREFIX}: ${errorMessage}. Open/allow the configured SMTP submission port before sending mail through this server.`
+}
+
+function hasUnresolvedSmtpStatus(
+  server: NonNullable<Awaited<ReturnType<typeof serverRepository.findById>>>,
+) {
+  const errorMessage =
+    typeof server.errorMessage === 'string' ? server.errorMessage : ''
+
+  return (
+    server.status === 'warning' ||
+    errorMessage.startsWith(SMTP_STATUS_ERROR_PREFIX) ||
+    errorMessage.startsWith(SMTP_STATUS_WARNING_PREFIX)
+  )
+}
+
+async function probeLocalSmtpListener(
+  server: NonNullable<Awaited<ReturnType<typeof serverRepository.findById>>>,
+  port: number,
+): Promise<LocalSmtpProbeResult | null> {
+  if (!config.ssh.provisionPrivateKey) {
+    return null
+  }
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const target = {
+    host: sshConfig?.host ?? server.hostname,
+    port: sshConfig?.port ?? 22,
+  }
+  const command = `
+if command -v ss >/dev/null 2>&1; then
+  ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -E '(^|[.:])${port}$' >/dev/null
+elif command -v netstat >/dev/null 2>&1; then
+  netstat -ltn 2>/dev/null | awk '{print $4}' | grep -E '(^|[.:])${port}$' >/dev/null
+elif command -v nc >/dev/null 2>&1; then
+  nc -z 127.0.0.1 ${port} >/dev/null 2>&1
+else
+  timeout 3 bash -c '</dev/tcp/127.0.0.1/${port}' >/dev/null 2>&1
+fi
+`.trim()
+
+  try {
+    const result = await execSsh(target, command)
+    if (result.code === 0) {
+      return {
+        success: true,
+        target,
+        detail: `SMTP listener is reachable locally on port ${port}`,
+      }
+    }
+
+    return {
+      success: false,
+      target,
+      error:
+        result.stderr ||
+        result.stdout ||
+        `No local SMTP listener detected on port ${port}`,
+    }
+  } catch (error) {
+    return {
+      success: false,
+      target,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Local SMTP listener probe failed',
+    }
+  }
 }
 
 function normalizeKey(key: string): string {
@@ -635,6 +739,10 @@ export const testServerConnection = async (
   connected: boolean
   error?: string
   responseTime?: number
+  smtpReachableExternally?: boolean
+  smtpReachableLocally?: boolean
+  provisioningCanContinue?: boolean
+  warning?: string
 }> => {
   const server = await serverRepository.findById(organizationId, serverId)
   if (!server) {
@@ -643,6 +751,7 @@ export const testServerConnection = async (
 
   const startTime = Date.now()
   let smtpMetadata: Record<string, unknown> | undefined
+  let smtpPort: number | undefined
 
   try {
     // Parse SMTP config
@@ -668,7 +777,7 @@ export const testServerConnection = async (
         organizationId,
         serverId,
         'error',
-        errorMessage,
+        formatSmtpStatusError(errorMessage),
       )
 
       await logServerConnectionSafe(organizationId, {
@@ -679,12 +788,18 @@ export const testServerConnection = async (
         metadata: { reason: 'missing_smtp_config' },
       })
 
-      return { connected: false, error: errorMessage }
+      return {
+        connected: false,
+        error: errorMessage,
+        smtpReachableExternally: false,
+        provisioningCanContinue: false,
+      }
     }
 
     // Create transporter with server's SMTP config
     // port 465 = implicit SSL/TLS (secure: true), port 587 = STARTTLS (secure: false)
-    const port = smtpConfig.port || 587
+    const port = Number(smtpConfig.port || 587)
+    smtpPort = port
     const secure =
       port === 465 ? true : port === 587 ? false : (smtpConfig.secure ?? false)
     const authUser =
@@ -730,6 +845,16 @@ export const testServerConnection = async (
     }
 
     if (!connectedHost) {
+      smtpMetadata = {
+        configuredHost: configuredHost || null,
+        attemptedHosts: candidateHosts,
+        attempts,
+        port,
+        secure,
+        tls: smtpConfig.tls ?? null,
+        authConfigured: Boolean(authUser && authPass),
+        externalReachable: false,
+      }
       const firstError = attempts.find((attempt) => attempt.error)?.error
       const attemptSummary = attempts
         .map((attempt) =>
@@ -787,18 +912,42 @@ export const testServerConnection = async (
       metadata: { serverId, responseTime },
     })
 
-    return { connected: true, responseTime }
+    return {
+      connected: true,
+      responseTime,
+      smtpReachableExternally: true,
+      provisioningCanContinue: true,
+    }
   } catch (error) {
     const errorMessage =
       error instanceof Error ? error.message : 'Unknown error'
     const responseTime = Date.now() - startTime
+    const localProbe =
+      smtpPort && isSmtpReachabilityError(errorMessage)
+        ? await probeLocalSmtpListener(server, smtpPort)
+        : null
+    const provisioningCanContinue = Boolean(localProbe?.success)
+    const warning = provisioningCanContinue
+      ? 'External SMTP is not reachable from the backend, but the server has a local SMTP listener. Domain and inbox provisioning can continue; open the SMTP submission port before sending mail through this server.'
+      : undefined
+    const persistedStatusMessage = provisioningCanContinue
+      ? formatSmtpStatusWarning(errorMessage)
+      : formatSmtpStatusError(errorMessage)
+    const failureMetadata = {
+      ...(smtpMetadata ?? {}),
+      ...(localProbe
+        ? {
+            localSmtpProbe: localProbe,
+            provisioningCanContinue,
+          }
+        : {}),
+    }
 
-    // Update server status to error
     await serverRepository.updateStatus(
       organizationId,
       serverId,
-      'error',
-      errorMessage,
+      provisioningCanContinue ? 'warning' : 'error',
+      persistedStatusMessage,
     )
 
     await logServerConnectionSafe(organizationId, {
@@ -807,18 +956,34 @@ export const testServerConnection = async (
       status: 'failed',
       responseTime,
       errorMessage,
-      metadata: smtpMetadata,
+      metadata: failureMetadata,
     })
 
     await createLog({
       organizationId,
-      level: 'error',
+      level: provisioningCanContinue ? 'warning' : 'error',
       category: 'server',
-      message: `Connection test failed for server "${server.name}": ${errorMessage}`,
-      metadata: { serverId, error: errorMessage, responseTime },
+      message: provisioningCanContinue
+        ? `External SMTP test failed for server "${server.name}", but local SMTP is listening`
+        : `Connection test failed for server "${server.name}": ${errorMessage}`,
+      metadata: {
+        serverId,
+        error: errorMessage,
+        responseTime,
+        warning,
+        localSmtpProbe: localProbe,
+      },
     })
 
-    return { connected: false, error: errorMessage, responseTime }
+    return {
+      connected: false,
+      error: errorMessage,
+      responseTime,
+      smtpReachableExternally: false,
+      smtpReachableLocally: localProbe?.success,
+      provisioningCanContinue,
+      warning,
+    }
   }
 }
 
@@ -842,11 +1007,34 @@ export const testServerProvisioning = async (
   const finalizeProvisioningResult = async (
     result: ServerProvisioningTestResult,
   ) => {
+    const provisioningError = summarizeProvisioningSteps(result.steps)
+    const latestServer =
+      (await serverRepository.findById(organizationId, serverId)) ?? server
+    const preserveSmtpStatus =
+      result.success && hasUnresolvedSmtpStatus(latestServer)
+    const nextStatus = result.success
+      ? preserveSmtpStatus
+        ? latestServer.status
+        : 'connected'
+      : 'error'
+    const nextErrorMessage = result.success
+      ? preserveSmtpStatus
+        ? latestServer.errorMessage
+        : null
+      : provisioningError
+
+    await serverRepository.updateStatus(
+      organizationId,
+      serverId,
+      nextStatus,
+      nextErrorMessage,
+    )
+
     await logServerConnectionSafe(organizationId, {
       serverId,
       connectionType: 'provisioning',
       status: result.success ? 'success' : 'failed',
-      errorMessage: summarizeProvisioningSteps(result.steps),
+      errorMessage: provisioningError,
       metadata: {
         target: result.target,
         nameservers: result.nameservers,

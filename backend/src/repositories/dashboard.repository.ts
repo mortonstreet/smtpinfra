@@ -193,7 +193,9 @@ const mapServerStatus = (
   status: string,
 ): 'healthy' | 'degraded' | 'offline' => {
   if (status === 'connected') return 'healthy'
-  if (status === 'error') return 'degraded'
+  if (status === 'error' || status === 'warning' || status === 'degraded') {
+    return 'degraded'
+  }
   return 'offline'
 }
 

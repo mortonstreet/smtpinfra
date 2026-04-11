@@ -38,6 +38,7 @@ import { useServerConnectionLogs } from '@/hooks/api/useLogs'
 import { useClients } from '@/hooks/api/useSettings'
 import { ServerLogsList, LogDetailModal } from '@/components/logs'
 import {
+  connectionResultStatus,
   summarizeConnectionFailure,
   summarizeProvisioningFailure,
 } from '@/lib/server-diagnostics'
@@ -96,6 +97,16 @@ function StatusBadge({ status }: { status: string }) {
       icon: XCircle,
     },
     error: { color: 'bg-red-100 text-red-800', label: 'Error', icon: XCircle },
+    warning: {
+      color: 'bg-amber-100 text-amber-800',
+      label: 'Warning',
+      icon: Clock,
+    },
+    degraded: {
+      color: 'bg-amber-100 text-amber-800',
+      label: 'Warning',
+      icon: Clock,
+    },
     checking: {
       color: 'bg-yellow-100 text-yellow-800',
       label: 'Checking...',
@@ -317,6 +328,8 @@ export default function ServerDetailPage() {
       setConnectionResult(result)
       if (result.connected) {
         toast.success(`Connection successful! (${result.responseTime}ms)`)
+      } else if (result.provisioningCanContinue) {
+        toast.warning(`SMTP warning: ${summarizeConnectionFailure(result)}`)
       } else {
         toast.error(`Connection failed: ${summarizeConnectionFailure(result)}`)
       }
@@ -438,6 +451,8 @@ export default function ServerDetailPage() {
     },
     { id: 'settings' as Tab, label: 'Settings', icon: Settings },
   ]
+  const isServerWarning =
+    server.status === 'warning' || server.status === 'degraded'
 
   return (
     <div className="min-h-screen p-6">
@@ -637,11 +652,25 @@ export default function ServerDetailPage() {
             </div>
 
             {server.errorMessage && (
-              <div className="mt-6 rounded-xl border border-destructive/20 bg-destructive/5 p-6">
-                <h3 className="font-semibold text-destructive">
-                  Last Stored Error
+              <div
+                className={`mt-6 rounded-xl border p-6 ${
+                  isServerWarning
+                    ? 'border-amber-200 bg-amber-50'
+                    : 'border-destructive/20 bg-destructive/5'
+                }`}
+              >
+                <h3
+                  className={`font-semibold ${
+                    isServerWarning ? 'text-amber-800' : 'text-destructive'
+                  }`}
+                >
+                  {isServerWarning ? 'Last Stored Warning' : 'Last Stored Error'}
                 </h3>
-                <p className="mt-2 text-sm text-destructive font-mono break-words">
+                <p
+                  className={`mt-2 text-sm font-mono break-words ${
+                    isServerWarning ? 'text-amber-800' : 'text-destructive'
+                  }`}
+                >
                   {server.errorMessage}
                 </p>
               </div>
@@ -658,9 +687,7 @@ export default function ServerDetailPage() {
                   Last manual SMTP test
                 </p>
               </div>
-              <StatusBadge
-                status={connectionResult.connected ? 'connected' : 'error'}
-              />
+              <StatusBadge status={connectionResultStatus(connectionResult)} />
             </div>
             {connectionResult.connected ? (
               <p className="text-sm text-foreground">
@@ -671,7 +698,13 @@ export default function ServerDetailPage() {
                 .
               </p>
             ) : (
-              <p className="text-sm text-destructive">
+              <p
+                className={`text-sm ${
+                  connectionResult.provisioningCanContinue
+                    ? 'text-amber-700'
+                    : 'text-destructive'
+                }`}
+              >
                 {summarizeConnectionFailure(connectionResult)}
               </p>
             )}
@@ -1427,10 +1460,20 @@ export default function ServerDetailPage() {
 
               {server.errorMessage && (
                 <div className="border-b border-border pb-6">
-                  <h4 className="text-sm font-medium text-destructive mb-4">
-                    Last Error
+                  <h4
+                    className={`text-sm font-medium mb-4 ${
+                      isServerWarning ? 'text-amber-800' : 'text-destructive'
+                    }`}
+                  >
+                    {isServerWarning ? 'Last Warning' : 'Last Error'}
                   </h4>
-                  <p className="text-sm text-destructive bg-destructive/10 p-3 rounded-lg font-mono">
+                  <p
+                    className={`text-sm p-3 rounded-lg font-mono ${
+                      isServerWarning
+                        ? 'bg-amber-50 text-amber-800'
+                        : 'bg-destructive/10 text-destructive'
+                    }`}
+                  >
                     {server.errorMessage}
                   </p>
                 </div>

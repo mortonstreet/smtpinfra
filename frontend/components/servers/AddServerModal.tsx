@@ -9,6 +9,7 @@ import {
 } from '@/hooks/api/useServers'
 import { useClients } from '@/hooks/api/useSettings'
 import {
+  connectionResultStatus,
   summarizeConnectionFailure,
   summarizeProvisioningFailure,
 } from '@/lib/server-diagnostics'
@@ -71,50 +72,67 @@ export default function AddServerModal({
       const serverId = result.id
       handleClose()
       const toastId = toast.loading(`Testing ${serverName}...`)
-      Promise.allSettled([
-        testConnection.mutateAsync(serverId),
-        testProvisioning.mutateAsync(serverId),
-      ]).then(([connResult, provResult]) => {
-        const connected =
-          connResult.status === 'fulfilled' && connResult.value.connected
-        const provisioned =
-          provResult.status === 'fulfilled' && provResult.value.success
-        const connectionError =
-          connResult.status === 'fulfilled' && !connResult.value.connected
-            ? summarizeConnectionFailure(connResult.value)
-            : connResult.status === 'rejected'
-              ? connResult.reason instanceof Error
-                ? connResult.reason.message
-                : 'SMTP test failed'
-              : undefined
-        const provisioningError =
-          provResult.status === 'fulfilled' && !provResult.value.success
-            ? summarizeProvisioningFailure(provResult.value)
-            : provResult.status === 'rejected'
-              ? provResult.reason instanceof Error
-                ? provResult.reason.message
-                : 'Provisioning test failed'
-              : undefined
+      const connResult = await testConnection
+        .mutateAsync(serverId)
+        .then((value) => ({ status: 'fulfilled' as const, value }))
+        .catch((reason) => ({ status: 'rejected' as const, reason }))
+      const provResult = await testProvisioning
+        .mutateAsync(serverId)
+        .then((value) => ({ status: 'fulfilled' as const, value }))
+        .catch((reason) => ({ status: 'rejected' as const, reason }))
 
-        if (connected && provisioned) {
-          toast.success(`${serverName} connected and provisioning ready`, {
-            id: toastId,
-          })
-        } else if (connected) {
-          toast.warning(
-            `${serverName} SMTP connected but provisioning failed: ${provisioningError || 'verify SSH key and provisioning scripts'}`,
-            { id: toastId },
-          )
-        } else {
-          const details = [connectionError, provisioningError]
-            .filter(Boolean)
-            .join(' | ')
-          toast.error(
-            `${serverName} added but checks failed: ${details || 'check hostname, SMTP listener, SSH, and firewall'}`,
-            { id: toastId },
-          )
-        }
-      })
+      const connected =
+        connResult.status === 'fulfilled' && connResult.value.connected
+      const smtpWarning =
+        connResult.status === 'fulfilled' &&
+        connectionResultStatus(connResult.value) === 'warning'
+      const provisioned =
+        provResult.status === 'fulfilled' && provResult.value.success
+      const connectionError =
+        connResult.status === 'fulfilled' && !connResult.value.connected
+          ? summarizeConnectionFailure(connResult.value)
+          : connResult.status === 'rejected'
+            ? connResult.reason instanceof Error
+              ? connResult.reason.message
+              : 'SMTP test failed'
+            : undefined
+      const provisioningError =
+        provResult.status === 'fulfilled' && !provResult.value.success
+          ? summarizeProvisioningFailure(provResult.value)
+          : provResult.status === 'rejected'
+            ? provResult.reason instanceof Error
+              ? provResult.reason.message
+              : 'Provisioning test failed'
+            : undefined
+
+      if (connected && provisioned) {
+        toast.success(`${serverName} connected and provisioning ready`, {
+          id: toastId,
+        })
+      } else if (provisioned && smtpWarning) {
+        toast.warning(
+          `${serverName} provisioning ready; SMTP needs network access before sending: ${connectionError}`,
+          { id: toastId },
+        )
+      } else if (provisioned) {
+        toast.warning(
+          `${serverName} provisioning ready, but SMTP test failed: ${connectionError || 'check firewall and submission port'}`,
+          { id: toastId },
+        )
+      } else if (connected) {
+        toast.warning(
+          `${serverName} SMTP connected but provisioning failed: ${provisioningError || 'verify SSH key and provisioning scripts'}`,
+          { id: toastId },
+        )
+      } else {
+        const details = [connectionError, provisioningError]
+          .filter(Boolean)
+          .join(' | ')
+        toast.error(
+          `${serverName} added but checks failed: ${details || 'check hostname, SMTP listener, SSH, and firewall'}`,
+          { id: toastId },
+        )
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to add server',

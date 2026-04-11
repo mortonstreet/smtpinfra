@@ -124,6 +124,10 @@ export const testServerConnectionController: AuthRequestHandler<
     connected: result.connected,
     error: result.error,
     responseTime: result.responseTime,
+    smtpReachableExternally: result.smtpReachableExternally,
+    smtpReachableLocally: result.smtpReachableLocally,
+    provisioningCanContinue: result.provisioningCanContinue,
+    warning: result.warning,
   })
 }
 

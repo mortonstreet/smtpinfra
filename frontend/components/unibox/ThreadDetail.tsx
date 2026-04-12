@@ -370,6 +370,7 @@ export function ThreadDetail({
             <ActivityItem
               key={email.id}
               email={email}
+              contactEmail={thread.contactEmail}
               campaignName={campaignName}
               sequenceStep={index + 1}
               onMarkRead={(isRead) => handleMarkEmailRead(email.id, isRead)}
@@ -412,16 +413,27 @@ export function ThreadDetail({
 
 interface ActivityItemProps {
   email: DBInboundEmail;
+  contactEmail: string;
   campaignName: string;
   sequenceStep: number;
   onMarkRead: (isRead: boolean) => void;
   onReply: () => void;
 }
 
-function ActivityItem({ email, campaignName, sequenceStep, onMarkRead, onReply }: ActivityItemProps) {
+function normalizeEmailAddress(value: string): string {
+  return (
+    value.match(/<([^>]+)>/)?.[1] ??
+    value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ??
+    value
+  )
+    .trim()
+    .toLowerCase();
+}
+
+function ActivityItem({ email, contactEmail, campaignName, sequenceStep, onMarkRead, onReply }: ActivityItemProps) {
   const [expanded, setExpanded] = useState(false);
   const formattedDate = format(new Date(email.receivedAt), "MMM d, yyyy, h:mm a 'EST'");
-  const isReply = !email.isRead || email.fromAddress !== email.toAddress;
+  const isReply = normalizeEmailAddress(email.fromAddress) === normalizeEmailAddress(contactEmail);
 
   return (
     <div className="py-4 px-4 min-w-0 overflow-hidden">

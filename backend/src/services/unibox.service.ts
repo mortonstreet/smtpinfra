@@ -25,9 +25,138 @@ import {
   DraftsResponse,
   UniboxStats,
   InboxEmailStats,
+  DBEmailThread,
   DBInboundEmail,
   DBReplyDraft,
 } from '@shared/types/src'
+
+type RecordSentEmailRequest = {
+  organizationId: string
+  inboxId: string
+  threadId?: string
+  fromAddress: string
+  toAddress: string
+  subject: string
+  body: string
+  messageId?: string | null
+  inReplyTo?: string | null
+  campaignId?: string | null
+  leadId?: string | null
+  contactName?: string | null
+  receivedAt?: Date
+}
+
+const stripHtml = (value: string): string =>
+  value
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/div>/gi, '\n')
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .trim()
+
+const looksLikeHtml = (value: string): boolean =>
+  /<\/?[a-z][\s\S]*>/i.test(value)
+
+const normalizeContactEmail = (value: string): string => {
+  const firstAddress = value.split(',')[0]?.trim() ?? value.trim()
+  const angleAddress = firstAddress.match(/<([^>]+)>/)?.[1]?.trim()
+  const plainAddress = firstAddress.match(
+    /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i,
+  )?.[0]
+
+  return (angleAddress ?? plainAddress ?? firstAddress).toLowerCase()
+}
+
+const getOrCreateSentThread = async (
+  data: RecordSentEmailRequest,
+): Promise<DBEmailThread> => {
+  if (data.threadId) {
+    const existing = await uniboxRepo.findThreadById(
+      data.organizationId,
+      data.threadId,
+    )
+    if (existing) return existing
+  }
+
+  const contactEmail = normalizeContactEmail(data.toAddress)
+  const existing = await uniboxRepo.findThreadByContactEmail(
+    data.organizationId,
+    contactEmail,
+  )
+  if (existing) return existing
+
+  return uniboxRepo.createThread({
+    organizationId: data.organizationId,
+    contactEmail,
+    contactName: data.contactName ?? null,
+    lastEmailAt: data.receivedAt ?? new Date(),
+    emailCount: 0,
+    unreadCount: 0,
+    isStarred: false,
+    isArchived: false,
+    campaignIds: data.campaignId ? [data.campaignId] : [],
+    leadId: data.leadId ?? null,
+  })
+}
+
+export const recordSentEmail = async (
+  data: RecordSentEmailRequest,
+): Promise<{ thread: DBEmailThread; email: DBInboundEmail }> => {
+  let thread = await getOrCreateSentThread(data)
+
+  if (
+    (data.campaignId && !thread.campaignIds.includes(data.campaignId)) ||
+    (data.leadId && !thread.leadId)
+  ) {
+    thread =
+      (await uniboxRepo.updateThread(data.organizationId, thread.id, {
+        campaignIds: data.campaignId
+          ? Array.from(new Set([...thread.campaignIds, data.campaignId]))
+          : thread.campaignIds,
+        leadId: data.leadId ?? thread.leadId,
+      })) ?? thread
+  }
+
+  const bodyText = looksLikeHtml(data.body) ? stripHtml(data.body) : data.body
+  const bodyPreview = bodyText.substring(0, 200).replace(/\s+/g, ' ').trim()
+
+  const email = await uniboxRepo.createEmail({
+    organizationId: data.organizationId,
+    inboxId: data.inboxId,
+    threadId: thread.id,
+    fromAddress: data.fromAddress,
+    toAddress: data.toAddress,
+    subject: data.subject,
+    bodyPreview,
+    bodyHtml: looksLikeHtml(data.body) ? data.body : null,
+    bodyText,
+    messageId: data.messageId ?? null,
+    inReplyTo: data.inReplyTo ?? null,
+    campaignId: data.campaignId ?? null,
+    leadId: data.leadId ?? null,
+    isRead: true,
+    isStarred: false,
+    isArchived: false,
+    receivedAt: data.receivedAt ?? new Date(),
+  })
+
+  const updatedThread = await uniboxRepo.incrementThreadCounts(
+    data.organizationId,
+    thread.id,
+    false,
+  )
+
+  return {
+    thread: updatedThread ?? thread,
+    email,
+  }
+}
 
 // ============================================
 // Thread Operations
@@ -240,19 +369,6 @@ export const sendReply = async (
         request.toAddress,
       )
 
-  if (!thread) {
-    thread = await uniboxRepo.createThread({
-      organizationId: request.organizationId,
-      contactEmail: request.toAddress,
-      lastEmailAt: new Date(),
-      emailCount: 0,
-      unreadCount: 0,
-      isStarred: false,
-      isArchived: false,
-      campaignIds: [],
-    })
-  }
-
   // Fetch inbox for SMTP credentials
   const inbox = await inboxRepository.findById(
     request.organizationId,
@@ -277,27 +393,6 @@ export const sendReply = async (
     server,
   )
 
-  // Create the email record (outbound)
-  const email = await uniboxRepo.createEmail({
-    organizationId: request.organizationId,
-    inboxId: request.inboxId,
-    threadId: thread.id,
-    fromAddress: resolvedInbox.email,
-    toAddress: request.toAddress,
-    subject: request.subject,
-    bodyPreview: request.body.substring(0, 200),
-    bodyText: request.body,
-    messageId: null,
-    inReplyTo: request.inReplyTo,
-    isRead: true, // Outbound emails are always "read"
-    isStarred: false,
-    isArchived: false,
-    receivedAt: new Date(),
-  })
-
-  // Update thread stats
-  await uniboxRepo.incrementThreadEmailCount(thread.id, false)
-
   // Send via SMTP using per-inbox credentials
   const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
     from: `"${inbox.displayName}" <${inbox.email}>`,
@@ -314,6 +409,32 @@ export const sendReply = async (
     )
     throw new Error(sendResult.error ?? 'SMTP send failed')
   }
+
+  const smtpConfig =
+    typeof server.smtpConfig === 'string'
+      ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)
+      : (server.smtpConfig as Record<string, unknown>)
+
+  if (sendResult.host && sendResult.host !== smtpConfig?.host) {
+    await serverRepository.update(request.organizationId, server.id, {
+      smtpConfig: {
+        ...smtpConfig,
+        host: sendResult.host,
+      },
+    })
+  }
+
+  const { email } = await recordSentEmail({
+    organizationId: request.organizationId,
+    inboxId: request.inboxId,
+    threadId: thread?.id,
+    fromAddress: resolvedInbox.email,
+    toAddress: request.toAddress,
+    subject: request.subject,
+    body: request.body,
+    messageId: sendResult.messageId,
+    inReplyTo: request.inReplyTo ?? null,
+  })
 
   return {
     success: true,

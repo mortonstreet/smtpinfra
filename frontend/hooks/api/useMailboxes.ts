@@ -306,6 +306,7 @@ export function useTestMailboxConnection() {
 export function useSendInboxEmail() {
   const activeOrganization = useActiveOrganization();
   const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: async ({
@@ -319,11 +320,20 @@ export function useSendInboxEmail() {
       subject: string;
       body: string;
     }) => {
-      const result = await post<{ success: boolean; messageId?: string }>(
+      const result = await post<{
+        success: boolean;
+        messageId?: string;
+        threadId?: string;
+        emailId?: string;
+      }>(
         ENDPOINTS.INBOXES.SEND(orgId!, inboxId),
         { to, subject, body }
       );
       return result;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxThreads(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxStats(orgId) });
     },
   });
 }

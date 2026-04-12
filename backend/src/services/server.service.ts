@@ -36,6 +36,7 @@ import {
   BootstrapExistingServerRequest,
 } from '@shared/types/src/requests/servers'
 import * as smtpSendService from '@/services/smtp-send.service'
+import * as uniboxService from '@/services/unibox.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as settingsService from '@/services/settings.service'
 import { logServerConnection } from '@/services/log.service'
@@ -1344,20 +1345,12 @@ export const updateServer = async (
   if (data.name) updateData.name = data.name.trim()
   if (data.hostname) {
     const hostname = normalizeServerHostname(data.hostname)
-    await ensureServerIdentityAvailable(
-      organizationId,
-      { hostname },
-      serverId,
-    )
+    await ensureServerIdentityAvailable(organizationId, { hostname }, serverId)
     updateData.hostname = hostname
   }
   if (data.ipAddress) {
     const ipAddress = normalizeServerIpAddress(data.ipAddress)
-    await ensureServerIdentityAvailable(
-      organizationId,
-      { ipAddress },
-      serverId,
-    )
+    await ensureServerIdentityAvailable(organizationId, { ipAddress }, serverId)
     updateData.ipAddress = ipAddress
   }
   if (data.provider !== undefined) {
@@ -1517,8 +1510,9 @@ export const testServerConnection = async (
           tls: {
             rejectUnauthorized: false, // Allow self-signed certs
           },
-          connectionTimeout: 10000, // 10 second timeout
-          greetingTimeout: 10000,
+          connectionTimeout: config.smtp.connectionTimeout,
+          greetingTimeout: config.smtp.connectionTimeout,
+          socketTimeout: config.smtp.connectionTimeout,
         })
 
         await transporter.verify()
@@ -3878,6 +3872,20 @@ export const testInboxConnection = async (
       const smtpResult = await smtpSendService.testSmtpConnection(
         smtpSendService.mergeInboxWithServer(inbox, server),
       )
+      const smtpConfig =
+        typeof server.smtpConfig === 'string'
+          ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)
+          : (server.smtpConfig as Record<string, unknown>)
+
+      if (smtpResult.host && smtpResult.host !== smtpConfig?.host) {
+        await serverRepository.update(organizationId, server.id, {
+          smtpConfig: {
+            ...smtpConfig,
+            host: smtpResult.host,
+          },
+        })
+      }
+
       return {
         success: smtpResult.success,
         error: smtpResult.error,
@@ -4082,13 +4090,40 @@ export const sendInboxEmail = async (
     throw new Error('Server has no SMTP host configured')
   }
 
-  return await smtpSendService.sendEmail(
-    smtpSendService.mergeInboxWithServer(inbox, server),
-    {
-      from: `"${inbox.displayName}" <${inbox.email}>`,
-      to,
-      subject,
-      html: body,
-    },
-  )
+  const resolvedInbox = smtpSendService.mergeInboxWithServer(inbox, server)
+  const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
+    from: `"${inbox.displayName}" <${inbox.email}>`,
+    to,
+    subject,
+    html: body,
+  })
+
+  if (!sendResult.success) {
+    return sendResult
+  }
+
+  if (sendResult.host && sendResult.host !== smtpConfig.host) {
+    await serverRepository.update(organizationId, server.id, {
+      smtpConfig: {
+        ...smtpConfig,
+        host: sendResult.host,
+      },
+    })
+  }
+
+  const uniboxResult = await uniboxService.recordSentEmail({
+    organizationId,
+    inboxId,
+    fromAddress: resolvedInbox.email,
+    toAddress: to,
+    subject,
+    body,
+    messageId: sendResult.messageId,
+  })
+
+  return {
+    ...sendResult,
+    threadId: uniboxResult.thread.id,
+    emailId: uniboxResult.email.id,
+  }
 }

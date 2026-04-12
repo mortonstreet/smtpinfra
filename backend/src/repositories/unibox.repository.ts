@@ -48,11 +48,29 @@ export const findThreads = async (
     .selectFrom('email_thread')
     .where('organizationId', '=', organizationId)
 
+  const organizationInboxEmails = db
+    .selectFrom('inbox')
+    .select('email')
+    .where('organizationId', '=', organizationId)
+
   // Apply view filters
   if (view === 'starred') {
     query = query.where('isStarred', '=', true)
   } else if (view === 'archived') {
     query = query.where('isArchived', '=', true)
+  } else if (view === 'sent') {
+    query = query
+      .where('isArchived', '=', false)
+      .where(
+        'id',
+        'in',
+        db
+          .selectFrom('inbound_email')
+          .select('threadId')
+          .where('organizationId', '=', organizationId)
+          .where('fromAddress', 'in', organizationInboxEmails)
+          .distinct(),
+      )
   } else if (view !== 'all') {
     query = query.where('isArchived', '=', false)
   }
@@ -249,11 +267,20 @@ export const findEmails = async (
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
 
+  const organizationInboxEmails = db
+    .selectFrom('inbox')
+    .select('email')
+    .where('organizationId', '=', organizationId)
+
   // Apply view filters
   if (view === 'starred') {
     query = query.where('isStarred', '=', true)
   } else if (view === 'archived') {
     query = query.where('isArchived', '=', true)
+  } else if (view === 'sent') {
+    query = query
+      .where('isArchived', '=', false)
+      .where('fromAddress', 'in', organizationInboxEmails)
   } else if (view !== 'all') {
     query = query.where('isArchived', '=', false)
   }
@@ -501,6 +528,11 @@ export interface UniboxStatsResult {
 export const getUniboxStats = async (
   organizationId: string,
 ): Promise<UniboxStatsResult> => {
+  const organizationInboxEmails = db
+    .selectFrom('inbox')
+    .select('email')
+    .where('organizationId', '=', organizationId)
+
   const unreadResult = await db
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
@@ -513,6 +545,7 @@ export const getUniboxStats = async (
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
     .where('campaignId', 'is not', null)
+    .where('fromAddress', 'not in', organizationInboxEmails)
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 
@@ -524,8 +557,9 @@ export const getUniboxStats = async (
     .executeTakeFirst()
 
   const sentResult = await db
-    .selectFrom('email')
+    .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
+    .where('fromAddress', 'in', organizationInboxEmails)
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 

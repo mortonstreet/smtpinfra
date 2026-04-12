@@ -5,6 +5,7 @@ import logger from '@/lib/logger'
 
 interface SmtpCredentials {
   host: string
+  fallbackHosts: string[]
   port: number
   secure: boolean
   user: string
@@ -27,7 +28,73 @@ interface SendEmailOptions {
 interface SendResult {
   success: boolean
   messageId?: string
+  host?: string
   error?: string
+}
+
+type SmtpAttempt = {
+  host: string
+  error?: string
+}
+
+const getStringValue = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined
+
+const normalizeHostList = (hosts: unknown[]): string[] =>
+  hosts
+    .flatMap((host) => {
+      if (Array.isArray(host)) return host
+      return [host]
+    })
+    .map(getStringValue)
+    .filter((host): host is string => Boolean(host))
+    .filter((host, index, values) => values.indexOf(host) === index)
+
+const getErrorMessage = (error: unknown): string =>
+  error instanceof Error ? error.message : 'Unknown error'
+
+const isConnectionLevelError = (errorMessage: string): boolean =>
+  /connection timeout|timed out|timeout|etimedout|econnrefused|econnreset|ehostunreach|enetunreach|enotfound|greeting never received|connection closed/i.test(
+    errorMessage,
+  )
+
+const formatAttemptSummary = (attempts: SmtpAttempt[]): string =>
+  attempts
+    .map((attempt) =>
+      attempt.error ? `${attempt.host}: ${attempt.error}` : attempt.host,
+    )
+    .join(' | ')
+
+const buildMailOptions = (
+  inbox: DBInbox,
+  options: SendEmailOptions,
+): nodemailer.SendMailOptions => {
+  const mailOptions: nodemailer.SendMailOptions = {
+    from: options.from || `"${inbox.displayName}" <${inbox.email}>`,
+    to: options.to,
+    subject: options.subject,
+    html: options.html,
+    text: options.text || stripHtml(options.html),
+  }
+
+  if (options.cc && options.cc.length > 0) {
+    mailOptions.cc = options.cc
+  }
+
+  if (options.bcc && options.bcc.length > 0) {
+    mailOptions.bcc = options.bcc
+  }
+
+  if (options.inReplyTo) {
+    mailOptions.inReplyTo = options.inReplyTo
+    mailOptions.references = options.references || options.inReplyTo
+  }
+
+  if (options.messageId) {
+    mailOptions.messageId = options.messageId
+  }
+
+  return mailOptions
 }
 
 /**
@@ -68,9 +135,16 @@ function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
   const encryption = creds.encryption as string | undefined
   const secure =
     creds.secure !== undefined ? Boolean(creds.secure) : encryption === 'ssl'
+  const fallbackHosts = normalizeHostList([creds.host, creds.fallbackHosts])
+  const host = fallbackHosts[0]
+
+  if (!host) {
+    throw new Error('SMTP host is not configured')
+  }
 
   return {
-    host: creds.host || 'localhost',
+    host,
+    fallbackHosts,
     port: creds.port || (secure ? 465 : 587),
     secure,
     user: creds.user || creds.username || '',
@@ -97,13 +171,22 @@ export function mergeInboxWithServer(
     typeof inbox.smtpCredentials === 'string'
       ? (JSON.parse(inbox.smtpCredentials) as Record<string, unknown>)
       : (inbox.smtpCredentials as Record<string, unknown>)
+  const port = Number(smtpConfig?.port || 587)
+  const secure =
+    smtpConfig?.secure !== undefined ? Boolean(smtpConfig.secure) : port === 465
+  const fallbackHosts = normalizeHostList([
+    smtpConfig?.host,
+    server.hostname,
+    server.ipAddress,
+  ])
 
   return {
     ...inbox,
     smtpCredentials: {
-      host: smtpConfig?.host,
-      port: smtpConfig?.port || 587,
-      secure: smtpConfig?.secure ?? false,
+      host: fallbackHosts[0],
+      fallbackHosts,
+      port,
+      secure,
       username: smtpCreds?.username || smtpCreds?.user,
       password: smtpCreds?.password || smtpCreds?.pass,
     },
@@ -114,66 +197,141 @@ export async function sendEmail(
   inbox: DBInbox,
   options: SendEmailOptions,
 ): Promise<SendResult> {
+  const credentials = parseSmtpCredentials(inbox.smtpCredentials)
+  const mailOptions = buildMailOptions(inbox, options)
+  const attempts: SmtpAttempt[] = []
+
+  for (const host of credentials.fallbackHosts) {
+    try {
+      const transporter = createTransporter({ ...credentials, host })
+      const info = await transporter.sendMail(mailOptions)
+
+      logger.info('Email sent successfully', {
+        messageId: info.messageId,
+        to: options.to,
+        from: options.from,
+        host,
+      })
+
+      return {
+        success: true,
+        messageId: info.messageId,
+        host,
+      }
+    } catch (error) {
+      const errorMessage = getErrorMessage(error)
+      attempts.push({ host, error: errorMessage })
+
+      logger.warn('SMTP send attempt failed', {
+        error: errorMessage,
+        to: options.to,
+        inboxId: inbox.id,
+        host,
+        port: credentials.port,
+        secure: credentials.secure,
+      })
+
+      if (!isConnectionLevelError(errorMessage)) {
+        break
+      }
+    }
+  }
+
+  const firstError = attempts.find((attempt) => attempt.error)?.error
+  const attemptSummary =
+    attempts.length > 1 ? formatAttemptSummary(attempts) : ''
+  const errorMessage = `${firstError ?? 'SMTP send failed'}${
+    attemptSummary ? ` (attempted: ${attemptSummary})` : ''
+  }`
+
+  logger.error('Failed to send email', {
+    error: errorMessage,
+    to: options.to,
+    inboxId: inbox.id,
+    attempts,
+    port: credentials.port,
+    secure: credentials.secure,
+  })
+
+  return {
+    success: false,
+    error: errorMessage,
+  }
+}
+
+async function verifySmtpCredentials(
+  credentials: SmtpCredentials,
+): Promise<
+  { success: true; host: string } | { success: false; error: string }
+> {
+  const attempts: SmtpAttempt[] = []
+
+  for (const host of credentials.fallbackHosts) {
+    try {
+      const transporter = createTransporter({ ...credentials, host })
+      await transporter.verify()
+      return { success: true, host }
+    } catch (error) {
+      const errorMessage = getErrorMessage(error)
+      attempts.push({ host, error: errorMessage })
+
+      if (!isConnectionLevelError(errorMessage)) {
+        break
+      }
+    }
+  }
+
+  const firstError = attempts.find((attempt) => attempt.error)?.error
+  const attemptSummary =
+    attempts.length > 1 ? formatAttemptSummary(attempts) : ''
+  return {
+    success: false,
+    error: `${firstError ?? 'SMTP connection failed'}${
+      attemptSummary ? ` (attempted: ${attemptSummary})` : ''
+    }`,
+  }
+}
+
+/**
+ * Test SMTP connection for an inbox
+ */
+export async function testSmtpConnection(inbox: DBInbox): Promise<{
+  success: boolean
+  error?: string
+  responseTime?: number
+  host?: string
+}> {
+  const startTime = Date.now()
+
   try {
     const credentials = parseSmtpCredentials(inbox.smtpCredentials)
-    const transporter = createTransporter(credentials)
+    const result = await verifySmtpCredentials(credentials)
 
-    // Build mail options
-    const mailOptions: nodemailer.SendMailOptions = {
-      from: options.from || `"${inbox.displayName}" <${inbox.email}>`,
-      to: options.to,
-      subject: options.subject,
-      html: options.html,
-      text: options.text || stripHtml(options.html),
+    if (!result.success) {
+      return {
+        success: false,
+        error: result.error,
+        responseTime: Date.now() - startTime,
+      }
     }
-
-    // Add CC if provided
-    if (options.cc && options.cc.length > 0) {
-      mailOptions.cc = options.cc
-    }
-
-    // Add BCC if provided
-    if (options.bcc && options.bcc.length > 0) {
-      mailOptions.bcc = options.bcc
-    }
-
-    // Add In-Reply-To header for threading
-    if (options.inReplyTo) {
-      mailOptions.inReplyTo = options.inReplyTo
-      mailOptions.references = options.references || options.inReplyTo
-    }
-
-    // Generate custom message ID if provided
-    if (options.messageId) {
-      mailOptions.messageId = options.messageId
-    }
-
-    // Send the email
-    const info = await transporter.sendMail(mailOptions)
-
-    logger.info('Email sent successfully', {
-      messageId: info.messageId,
-      to: options.to,
-      from: options.from,
-    })
 
     return {
       success: true,
-      messageId: info.messageId,
+      responseTime: Date.now() - startTime,
+      host: result.host,
     }
   } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'Unknown error'
+    const errorMessage = getErrorMessage(error)
 
-    logger.error('Failed to send email', {
+    logger.error('Failed to test SMTP connection', {
       error: errorMessage,
-      to: options.to,
       inboxId: inbox.id,
     })
 
     return {
       success: false,
       error: errorMessage,
+      responseTime: Date.now() - startTime,
     }
   }
 }
@@ -194,40 +352,6 @@ export async function sendReplyFromDraft(
     html: draft.body,
     inReplyTo: draft.inReplyTo || undefined,
   })
-}
-
-/**
- * Test SMTP connection for an inbox
- */
-export async function testSmtpConnection(inbox: DBInbox): Promise<{
-  success: boolean
-  error?: string
-  responseTime?: number
-}> {
-  const startTime = Date.now()
-
-  try {
-    const credentials = parseSmtpCredentials(inbox.smtpCredentials)
-    const transporter = createTransporter(credentials)
-
-    await transporter.verify()
-
-    const responseTime = Date.now() - startTime
-
-    return {
-      success: true,
-      responseTime,
-    }
-  } catch (error) {
-    const errorMessage =
-      error instanceof Error ? error.message : 'Unknown error'
-
-    return {
-      success: false,
-      error: errorMessage,
-      responseTime: Date.now() - startTime,
-    }
-  }
 }
 
 /**

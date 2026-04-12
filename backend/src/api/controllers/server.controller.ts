@@ -582,7 +582,12 @@ export const sendInboxEmailController: AuthRequestHandler<
         .status(500)
         .json({ error: result.error || 'Failed to send email' })
     }
-    return res.json({ success: true, messageId: result.messageId })
+    return res.json({
+      success: true,
+      messageId: result.messageId,
+      threadId: 'threadId' in result ? result.threadId : undefined,
+      emailId: 'emailId' in result ? result.emailId : undefined,
+    })
   } catch (error) {
     if (error instanceof Error && error.message === 'Inbox not found') {
       return res.status(404).json({ error: 'Inbox not found' })

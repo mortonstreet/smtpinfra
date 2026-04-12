@@ -65,7 +65,7 @@ const envSchema = z.object({
     .transform((val) => val === 'true'),
   // Optional — enables SSH-based mailbox provisioning
   SSH_PROVISION_PRIVATE_KEY: z.string().optional(),
-  SMTP_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).default(10000),
+  SMTP_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).default(4000),
 })
 
 const env = envSchema.parse(process.env)

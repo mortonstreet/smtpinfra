@@ -14,6 +14,7 @@ import * as campaignRepository from '@/repositories/campaign.repository'
 import * as campaignService from '@/services/campaign.service'
 import * as spintaxService from '@/services/spintax.service'
 import * as smtpSendService from '@/services/smtp-send.service'
+import * as uniboxService from '@/services/unibox.service'
 import { db } from '@/lib/db'
 import {
   CampaignSettings,
@@ -349,6 +350,25 @@ const sendEmail = async (event: SendEmailEvent) => {
       throw new Error(sendResult.error ?? 'SMTP send failed')
     }
 
+    const smtpConfig =
+      typeof server.smtpConfig === 'string'
+        ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)
+        : (server.smtpConfig as Record<string, unknown>)
+
+    if (sendResult.host && sendResult.host !== smtpConfig?.host) {
+      await db
+        .updateTable('server')
+        .set({
+          smtpConfig: {
+            ...smtpConfig,
+            host: sendResult.host,
+          },
+          updatedAt: new Date(),
+        })
+        .where('id', '=', server.id)
+        .execute()
+    }
+
     // Create email record
     const email = await campaignRepository.createEmail({
       organizationId: campaign!.organizationId,
@@ -361,8 +381,28 @@ const sendEmail = async (event: SendEmailEvent) => {
       subject: event.subject,
       body: event.body,
       status: 'sent',
+      messageId: sendResult.messageId,
       sentAt: new Date(),
     })
+
+    try {
+      await uniboxService.recordSentEmail({
+        organizationId: campaign!.organizationId,
+        inboxId: event.inboxId,
+        fromAddress: resolvedInbox.email,
+        toAddress: event.toAddress,
+        subject: event.subject,
+        body: event.body,
+        messageId: sendResult.messageId,
+        campaignId: event.campaignId,
+        leadId: event.leadId,
+      })
+    } catch (error) {
+      logger.error(
+        { error, campaignId: event.campaignId, leadId: event.leadId },
+        'Failed to mirror sent email to unibox',
+      )
+    }
 
     logger.info(
       { emailId: email.id, campaignId: event.campaignId },

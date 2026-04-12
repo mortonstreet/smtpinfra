@@ -37,6 +37,34 @@ import {
   SendInboxEmailRequest,
 } from '@shared/types/src/requests/servers'
 
+const serverConflictMessages = new Set([
+  'Server hostname already exists',
+  'Server IP address already exists',
+])
+
+const getServerConflictMessage = (error: unknown): string | undefined => {
+  if (error instanceof Error && serverConflictMessages.has(error.message)) {
+    return error.message
+  }
+
+  if (!error || typeof error !== 'object') return undefined
+
+  const dbError = error as { code?: unknown; constraint?: unknown }
+  if (dbError.code !== '23505' || typeof dbError.constraint !== 'string') {
+    return undefined
+  }
+
+  if (dbError.constraint.includes('hostname')) {
+    return 'Server hostname already exists'
+  }
+
+  if (dbError.constraint.includes('ipAddress')) {
+    return 'Server IP address already exists'
+  }
+
+  return undefined
+}
+
 // Server controllers
 export const getServersController: AuthRequestHandler<
   GetServersRequest
@@ -73,6 +101,11 @@ export const createServerController: AuthRequestHandler<
     const server = await serverService.createServer(req.validated)
     return res.status(201).json({ server })
   } catch (error) {
+    const conflictMessage = getServerConflictMessage(error)
+    if (conflictMessage) {
+      return res.status(409).json({ error: conflictMessage })
+    }
+
     if (error instanceof Error && error.message === 'Client not found') {
       return res.status(404).json({ error: error.message })
     }
@@ -83,16 +116,29 @@ export const createServerController: AuthRequestHandler<
 export const updateServerController: AuthRequestHandler<
   UpdateServerRequest
 > = async (req, res) => {
-  const { organizationId, serverId, ...data } = req.validated
-  const server = await serverService.updateServer(
-    organizationId,
-    serverId,
-    data,
-  )
-  if (!server) {
-    return res.status(404).json({ error: 'Server not found' })
+  try {
+    const { organizationId, serverId, ...data } = req.validated
+    const server = await serverService.updateServer(
+      organizationId,
+      serverId,
+      data,
+    )
+    if (!server) {
+      return res.status(404).json({ error: 'Server not found' })
+    }
+    return res.json({ server })
+  } catch (error) {
+    const conflictMessage = getServerConflictMessage(error)
+    if (conflictMessage) {
+      return res.status(409).json({ error: conflictMessage })
+    }
+
+    if (error instanceof Error && error.message === 'Client not found') {
+      return res.status(404).json({ error: error.message })
+    }
+
+    throw error
   }
-  return res.json({ server })
 }
 
 export const deleteServerController: AuthRequestHandler<

@@ -1,5 +1,5 @@
 import { db } from '@/lib/db'
-import { sql } from 'kysely'
+import { sql, type SqlBool } from 'kysely'
 import { withIdAndTimestamps, withTimestamps } from './utils'
 import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
 import {
@@ -82,6 +82,42 @@ export const findById = async (
     .where('id', '=', id)
     .selectAll()
     .executeTakeFirst()
+}
+
+export const findByHostname = async (
+  organizationId: string,
+  hostname: string,
+  excludeId?: string,
+): Promise<DBServer | undefined> => {
+  let query = db
+    .selectFrom('server')
+    .where('organizationId', '=', organizationId)
+    .where(
+      sql<SqlBool>`lower(trim(trailing '.' from btrim("hostname"))) = ${hostname}`,
+    )
+
+  if (excludeId) {
+    query = query.where('id', '!=', excludeId)
+  }
+
+  return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
+}
+
+export const findByIpAddress = async (
+  organizationId: string,
+  ipAddress: string,
+  excludeId?: string,
+): Promise<DBServer | undefined> => {
+  let query = db
+    .selectFrom('server')
+    .where('organizationId', '=', organizationId)
+    .where(sql<SqlBool>`btrim("ipAddress") = ${ipAddress}`)
+
+  if (excludeId) {
+    query = query.where('id', '!=', excludeId)
+  }
+
+  return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
 }
 
 export const create = async (

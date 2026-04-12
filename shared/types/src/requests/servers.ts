@@ -38,6 +38,20 @@ export const ImapConfigSchema = z.object({
   tls: z.boolean().default(true),
 })
 
+const ServerHostnameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .transform((hostname) => hostname.toLowerCase().replace(/\.+$/, ''))
+
+const Ipv4AddressSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/,
+    'Invalid IP address',
+  )
+
 // Server schemas
 export const GetServersRequestSchema = z.object({
   organizationId: z.string(),
@@ -55,13 +69,8 @@ export const CreateServerRequestSchema = z.object({
   organizationId: z.string(),
   clientId: z.string().optional(),
   name: z.string().min(1).max(100),
-  hostname: z.string().min(1),
-  ipAddress: z
-    .string()
-    .regex(
-      /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/,
-      'Invalid IP address',
-    ),
+  hostname: ServerHostnameSchema,
+  ipAddress: Ipv4AddressSchema,
   provider: z.string().optional(),
   smtpConfig: SmtpConfigSchema,
   imapConfig: ImapConfigSchema.optional(),
@@ -73,14 +82,8 @@ export const UpdateServerRequestSchema = z.object({
   serverId: z.string(),
   clientId: z.string().nullable().optional(),
   name: z.string().min(1).max(100).optional(),
-  hostname: z.string().min(1).optional(),
-  ipAddress: z
-    .string()
-    .regex(
-      /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.)/,
-      'Invalid IP address',
-    )
-    .optional(),
+  hostname: ServerHostnameSchema.optional(),
+  ipAddress: Ipv4AddressSchema.optional(),
   provider: z.string().optional(),
   smtpConfig: SmtpConfigSchema.optional(),
   imapConfig: ImapConfigSchema.optional(),

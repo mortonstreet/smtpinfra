@@ -464,6 +464,8 @@ model Server {
   provisioningJobs ProvisioningJob[]
   deliverabilitySignals DeliverabilitySignal[]
 
+  @@unique([organizationId, hostname])
+  @@unique([organizationId, ipAddress])
   @@index([organizationId])
   @@index([clientId])
   @@index([status])

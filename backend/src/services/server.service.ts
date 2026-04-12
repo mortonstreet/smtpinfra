@@ -1208,6 +1208,45 @@ ufw --force enable
 }
 
 // Server operations
+const normalizeServerHostname = (hostname: string) =>
+  hostname.trim().toLowerCase().replace(/\.+$/, '')
+
+const normalizeServerIpAddress = (ipAddress: string) => ipAddress.trim()
+
+const ensureServerIdentityAvailable = async (
+  organizationId: string,
+  identity: {
+    hostname?: string
+    ipAddress?: string
+  },
+  excludeServerId?: string,
+) => {
+  const [existingHostname, existingIpAddress] = await Promise.all([
+    identity.hostname
+      ? serverRepository.findByHostname(
+          organizationId,
+          identity.hostname,
+          excludeServerId,
+        )
+      : Promise.resolve(undefined),
+    identity.ipAddress
+      ? serverRepository.findByIpAddress(
+          organizationId,
+          identity.ipAddress,
+          excludeServerId,
+        )
+      : Promise.resolve(undefined),
+  ])
+
+  if (existingHostname) {
+    throw new Error('Server hostname already exists')
+  }
+
+  if (existingIpAddress) {
+    throw new Error('Server IP address already exists')
+  }
+}
+
 export const getServers = async (
   organizationId: string,
   clientId?: string,
@@ -1232,14 +1271,21 @@ export const createServer = async (data: CreateServerRequest) => {
     data.organizationId,
     data.clientId ?? null,
   )
+  const hostname = normalizeServerHostname(data.hostname)
+  const ipAddress = normalizeServerIpAddress(data.ipAddress)
+
+  await ensureServerIdentityAvailable(data.organizationId, {
+    hostname,
+    ipAddress,
+  })
 
   const server = await serverRepository.create({
     organizationId: data.organizationId,
     clientId,
-    name: data.name,
-    hostname: data.hostname,
-    ipAddress: data.ipAddress,
-    provider: data.provider ?? null,
+    name: data.name.trim(),
+    hostname,
+    ipAddress,
+    provider: data.provider?.trim() || null,
     smtpConfig: data.smtpConfig,
     imapConfig: data.imapConfig ?? null,
     sshConfig: data.sshConfig ?? null,
@@ -1255,22 +1301,24 @@ export const createServer = async (data: CreateServerRequest) => {
   })
 
   // Register the IP and immediately queue a reputation check
-  if (data.ipAddress) {
+  if (ipAddress) {
     try {
-      const ipAddress = await reputationRepository.createIpAddress({
+      const createdIpAddress = await reputationRepository.createIpAddress({
         organizationId: data.organizationId,
         serverId: server.id,
-        address: data.ipAddress,
+        address: server.ipAddress,
       })
-      if (ipAddress) {
-        await addIpBlacklistCheck(data.organizationId, ipAddress.id).catch(
-          (err) =>
-            logger.warn({ err }, 'Failed to queue initial blacklist check'),
+      if (createdIpAddress) {
+        await addIpBlacklistCheck(
+          data.organizationId,
+          createdIpAddress.id,
+        ).catch((err) =>
+          logger.warn({ err }, 'Failed to queue initial blacklist check'),
         )
       }
     } catch (error) {
       logger.warn(
-        { error, serverId: server.id, ipAddress: data.ipAddress },
+        { error, serverId: server.id, ipAddress: server.ipAddress },
         'Failed to register server IP after server creation',
       )
     }
@@ -1293,10 +1341,28 @@ export const updateServer = async (
     )
   }
 
-  if (data.name) updateData.name = data.name
-  if (data.hostname) updateData.hostname = data.hostname
-  if (data.ipAddress) updateData.ipAddress = data.ipAddress
-  if (data.provider !== undefined) updateData.provider = data.provider
+  if (data.name) updateData.name = data.name.trim()
+  if (data.hostname) {
+    const hostname = normalizeServerHostname(data.hostname)
+    await ensureServerIdentityAvailable(
+      organizationId,
+      { hostname },
+      serverId,
+    )
+    updateData.hostname = hostname
+  }
+  if (data.ipAddress) {
+    const ipAddress = normalizeServerIpAddress(data.ipAddress)
+    await ensureServerIdentityAvailable(
+      organizationId,
+      { ipAddress },
+      serverId,
+    )
+    updateData.ipAddress = ipAddress
+  }
+  if (data.provider !== undefined) {
+    updateData.provider = data.provider?.trim() || null
+  }
   if (data.smtpConfig) updateData.smtpConfig = data.smtpConfig
   if (data.imapConfig) updateData.imapConfig = data.imapConfig
   if (data.sshConfig !== undefined) updateData.sshConfig = data.sshConfig

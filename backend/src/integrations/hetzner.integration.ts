@@ -211,6 +211,18 @@ export async function createMailFirewall(
             {
               direction: 'in',
               protocol: 'tcp',
+              port: '53',
+              source_ips: ['0.0.0.0/0', '::/0'],
+            },
+            {
+              direction: 'in',
+              protocol: 'udp',
+              port: '53',
+              source_ips: ['0.0.0.0/0', '::/0'],
+            },
+            {
+              direction: 'in',
+              protocol: 'tcp',
               port: '80',
               source_ips: ['0.0.0.0/0', '::/0'],
             },

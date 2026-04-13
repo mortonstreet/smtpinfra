@@ -83,6 +83,7 @@ interface SmtpDetails {
 interface ImapDetails {
   host: string
   port: number
+  secure: boolean
   username: string
   password: string
 }
@@ -99,6 +100,16 @@ interface SmartleadSaveEmailAccountResponse {
     id?: number
   }
 }
+
+type SmartleadEmailAccountsResponse =
+  | SmartleadEmailAccount[]
+  | {
+      data?: SmartleadEmailAccount[]
+      email_accounts?: SmartleadEmailAccount[]
+      accounts?: SmartleadEmailAccount[]
+    }
+
+type SmartleadPortType = 'SSL' | 'TLS'
 
 // ============================================
 // Helpers
@@ -155,6 +166,59 @@ async function apiRequest<T>(
   return response.json() as Promise<T>
 }
 
+function clampWarmupOptions(opts?: {
+  totalWarmupPerDay?: number
+  dailyRampUp?: number
+  replyRatePercent?: number
+}) {
+  return {
+    totalWarmupPerDay: Math.min(50, Math.max(1, opts?.totalWarmupPerDay ?? 15)),
+    dailyRampUp: Math.min(20, Math.max(5, opts?.dailyRampUp ?? 5)),
+    replyRatePercentage: Math.min(
+      100,
+      Math.max(20, opts?.replyRatePercent ?? 30),
+    ),
+  }
+}
+
+function buildWarmupPayload(
+  warmupEnabled: boolean,
+  opts?: {
+    totalWarmupPerDay?: number
+    dailyRampUp?: number
+    replyRatePercent?: number
+  },
+) {
+  const { totalWarmupPerDay, dailyRampUp, replyRatePercentage } =
+    clampWarmupOptions(opts)
+
+  return {
+    warmup_enabled: warmupEnabled,
+    total_warmup_per_day: totalWarmupPerDay,
+    daily_rampup: dailyRampUp,
+    reply_rate_percentage: replyRatePercentage,
+  }
+}
+
+function getPortType(port: number, secure: boolean): SmartleadPortType {
+  return secure || port === 465 || port === 993 ? 'SSL' : 'TLS'
+}
+
+function getEmailAccountId(
+  result: SmartleadSaveEmailAccountResponse,
+  fallback?: number,
+): number {
+  return (
+    result?.emailAccountId ??
+    result?.email_account_id ??
+    result?.id ??
+    result?.data?.id ??
+    result?.email_account?.id ??
+    fallback ??
+    0
+  )
+}
+
 // ============================================
 // Email Account Management
 // ============================================
@@ -165,11 +229,12 @@ async function apiRequest<T>(
 export async function listEmailAccounts(
   apiKey: string,
 ): Promise<SmartleadEmailAccount[]> {
-  const result = await apiRequest<SmartleadEmailAccount[]>(
+  const result = await apiRequest<SmartleadEmailAccountsResponse>(
     apiKey,
     '/email-accounts?limit=100&offset=0',
   )
-  return result ?? []
+  if (Array.isArray(result)) return result
+  return result?.data ?? result?.email_accounts ?? result?.accounts ?? []
 }
 
 /**
@@ -185,8 +250,8 @@ export async function findEmailAccount(
 
 /**
  * Create or update a Smartlead email account.
- * Checks for an existing account by email — creates via POST /email-accounts/save
- * if not found, updates via POST /email-accounts/{id} otherwise.
+ * Checks for an existing account by email, then saves via POST /email-accounts/save
+ * with the existing Smartlead ID when present.
  * Then configures warmup settings via POST /email-accounts/{id}/warmup.
  * Returns the account ID.
  *
@@ -205,26 +270,12 @@ export async function upsertEmailAccount(
 ): Promise<number> {
   const imapHost = opts.imap?.host ?? opts.smtp.host
   const imapPort = opts.imap?.port ?? 993
+  const imapSecure = opts.imap?.secure ?? true
   const imapUsername = opts.imap?.username ?? opts.smtp.username
   const imapPassword = opts.imap?.password ?? opts.smtp.password
-  const totalWarmupPerDay = Math.min(
-    50,
-    Math.max(1, opts.totalWarmupPerDay ?? 15),
-  )
-  const dailyRampUp = Math.min(20, Math.max(5, opts.dailyRampUp ?? 5))
-  const replyRatePercentage = Math.min(
-    100,
-    Math.max(20, opts.replyRatePercent ?? 30),
-  )
-
-  const warmupFields = {
-    warmup_enabled: true,
-    total_warmup_per_day: totalWarmupPerDay,
-    daily_rampup: dailyRampUp,
-    reply_rate_percentage: replyRatePercentage,
-    auto_adjust_warmup: true,
-    is_rampup_enabled: true,
-  }
+  const warmupFields = buildWarmupPayload(true, opts)
+  const isDifferentImapAccount =
+    imapUsername !== opts.smtp.username || imapPassword !== opts.smtp.password
 
   const baseAccountPayload: Record<string, unknown> = {
     from_name: opts.displayName,
@@ -232,8 +283,11 @@ export async function upsertEmailAccount(
     password: opts.smtp.password,
     smtp_host: opts.smtp.host,
     smtp_port: opts.smtp.port,
+    smtp_port_type: getPortType(opts.smtp.port, opts.smtp.secure),
     imap_host: imapHost,
     imap_port: imapPort,
+    imap_port_type: getPortType(imapPort, imapSecure),
+    is_different_imap_account: isDifferentImapAccount,
     imap_user_name: imapUsername,
     imap_password: imapPassword,
     max_email_per_day: 50,
@@ -241,76 +295,46 @@ export async function upsertEmailAccount(
     type: 'SMTP',
   }
 
-  // Smartlead create requires from_email and warmup fields.
-  const createPayload: Record<string, unknown> = {
+  const existing = await findEmailAccount(apiKey, opts.email)
+  const savePayload: Record<string, unknown> = {
     ...baseAccountPayload,
+    ...(existing ? { id: existing.id } : {}),
     from_email: opts.email,
     ...warmupFields,
   }
 
-  let accountId: number
-
-  const existing = await findEmailAccount(apiKey, opts.email)
-
   if (existing) {
-    accountId = existing.id
     logger.info(
-      { email: opts.email, accountId },
-      'Smartlead: found existing email account, updating credentials',
+      { email: opts.email, accountId: existing.id },
+      'Smartlead: found existing email account, saving credentials',
     )
-    // Update credentials on the existing account. Smartlead rejects all fields in its
-    // update endpoint, so we send only the connection/credential fields it accepts.
-    try {
-      await apiRequest(apiKey, `/email-accounts/${accountId}`, {
-        method: 'POST',
-        body: JSON.stringify({
-          from_name: opts.displayName,
-          user_name: opts.smtp.username,
-          password: opts.smtp.password,
-          smtp_host: opts.smtp.host,
-          smtp_port: opts.smtp.port,
-          imap_host: imapHost,
-          imap_port: imapPort,
-          imap_user_name: imapUsername,
-          imap_password: imapPassword,
-          type: 'SMTP',
-        }),
-      })
-      logger.info(
-        { email: opts.email, accountId },
-        'Smartlead: credentials updated on existing account',
-      )
-    } catch (updateErr) {
-      logger.warn(
-        { email: opts.email, accountId, err: updateErr },
-        'Smartlead: credential update failed (non-fatal, proceeding with existing account)',
-      )
-    }
-  } else {
-    // Create new account: POST /email-accounts/save
-    const result = await apiRequest<SmartleadSaveEmailAccountResponse>(
-      apiKey,
-      '/email-accounts/save',
-      {
-        method: 'POST',
-        body: JSON.stringify(createPayload),
-      },
+  }
+
+  const result = await apiRequest<SmartleadSaveEmailAccountResponse>(
+    apiKey,
+    '/email-accounts/save',
+    {
+      method: 'POST',
+      body: JSON.stringify(savePayload),
+    },
+  )
+  const accountId = getEmailAccountId(result, existing?.id)
+
+  if (!accountId) {
+    throw new Error(
+      `Smartlead did not return an account ID after save. Response: ${JSON.stringify(result)}`,
     )
-    accountId =
-      result?.emailAccountId ??
-      result?.email_account_id ??
-      result?.id ??
-      result?.data?.id ??
-      result?.email_account?.id ??
-      0
-    if (!accountId) {
-      throw new Error(
-        `Smartlead did not return an account ID after create. Response: ${JSON.stringify(result)}`,
-      )
-    }
+  }
+
+  if (!existing) {
     logger.info(
       { email: opts.email, accountId },
       'Smartlead: created new email account',
+    )
+  } else {
+    logger.info(
+      { email: opts.email, accountId },
+      'Smartlead: saved credentials on existing account',
     )
   }
 
@@ -347,20 +371,7 @@ export async function enableWarmup(
 ): Promise<void> {
   await apiRequest(apiKey, `/email-accounts/${accountId}/warmup`, {
     method: 'POST',
-    body: JSON.stringify({
-      warmup_enabled: true,
-      total_warmup_per_day: Math.min(
-        50,
-        Math.max(1, opts?.totalWarmupPerDay ?? 15),
-      ),
-      daily_rampup: Math.min(20, Math.max(5, opts?.dailyRampUp ?? 5)),
-      reply_rate_percentage: Math.min(
-        100,
-        Math.max(20, opts?.replyRatePercent ?? 30),
-      ),
-      auto_adjust_warmup: true,
-      is_rampup_enabled: true,
-    }),
+    body: JSON.stringify(buildWarmupPayload(true, opts)),
   })
   logger.info({ accountId }, 'Smartlead: warmup enabled')
 }
@@ -380,20 +391,7 @@ export async function pauseWarmup(
 ): Promise<void> {
   await apiRequest(apiKey, `/email-accounts/${accountId}/warmup`, {
     method: 'POST',
-    body: JSON.stringify({
-      warmup_enabled: false,
-      total_warmup_per_day: Math.min(
-        50,
-        Math.max(1, opts?.totalWarmupPerDay ?? 15),
-      ),
-      daily_rampup: Math.min(20, Math.max(5, opts?.dailyRampUp ?? 5)),
-      reply_rate_percentage: Math.min(
-        100,
-        Math.max(20, opts?.replyRatePercent ?? 30),
-      ),
-      auto_adjust_warmup: true,
-      is_rampup_enabled: true,
-    }),
+    body: JSON.stringify(buildWarmupPayload(false, opts)),
   })
   logger.info({ accountId }, 'Smartlead: warmup paused')
 }

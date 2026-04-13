@@ -549,6 +549,60 @@ function resolveImapCredentials(
   throw new Error('IMAP credentials are not configured for this inbox')
 }
 
+function resolveSmartleadAccountConnection(
+  inbox: InboxRecord,
+  server: ServerRecord,
+) {
+  const resolvedInbox = smtpSendService.mergeInboxWithServer(
+    inbox as Parameters<typeof smtpSendService.mergeInboxWithServer>[0],
+    server,
+  )
+  const smtpCredentials = parseRecordObject(resolvedInbox.smtpCredentials)
+  const smtpPort = getNumberValue(smtpCredentials.port, 587)
+  const smtpSecure = getBooleanValue(smtpCredentials.secure, smtpPort === 465)
+  const smtpHost = getStringValue(smtpCredentials.host)
+  const smtpUsername =
+    getStringValue(smtpCredentials.username) ??
+    getStringValue(smtpCredentials.user)
+  const smtpPassword =
+    getStringValue(smtpCredentials.password) ??
+    getStringValue(smtpCredentials.pass)
+
+  if (!smtpHost) {
+    throw new Error('SMTP host is missing for this inbox server')
+  }
+
+  if (!smtpUsername || !smtpPassword) {
+    throw new Error('SMTP credentials are missing for this inbox')
+  }
+
+  let imapCredentials: ResolvedImapCredentials
+  try {
+    imapCredentials = resolveImapCredentials(inbox, server)
+  } catch {
+    throw new Error(
+      'IMAP credentials are missing for this inbox. Re-run mailbox provisioning or configure IMAP before pushing to Smartlead.',
+    )
+  }
+
+  return {
+    smtp: {
+      host: smtpHost,
+      port: smtpPort,
+      secure: smtpSecure,
+      username: smtpUsername,
+      password: smtpPassword,
+    },
+    imap: {
+      host: imapCredentials.host,
+      port: imapCredentials.port,
+      secure: imapCredentials.secure,
+      username: imapCredentials.user,
+      password: imapCredentials.password,
+    },
+  }
+}
+
 async function testImapConnection(
   inbox: InboxRecord,
   server: ServerRecord,
@@ -4173,63 +4227,13 @@ export const toggleWarmup = async (
     }
 
     if (enabled) {
-      // Find the server to build full SMTP credentials
       const server = await serverRepository.findById(
         organizationId,
         inbox.serverId,
       )
       if (!server) throw new Error('Server not found for inbox')
 
-      const resolvedInbox = smtpSendService.mergeInboxWithServer(
-        inbox as Parameters<typeof smtpSendService.mergeInboxWithServer>[0],
-        server,
-      )
-      const creds = resolvedInbox.smtpCredentials as Record<string, unknown>
-      const smtpConfig = (
-        typeof server.smtpConfig === 'string'
-          ? JSON.parse(server.smtpConfig)
-          : server.smtpConfig
-      ) as Record<string, unknown>
-      const imapConfig = server.imapConfig
-        ? ((typeof server.imapConfig === 'string'
-            ? JSON.parse(server.imapConfig)
-            : server.imapConfig) as Record<string, unknown>)
-        : null
-
-      const imapCreds = inbox.imapCredentials
-        ? ((typeof inbox.imapCredentials === 'string'
-            ? JSON.parse(inbox.imapCredentials)
-            : inbox.imapCredentials) as Record<string, unknown>)
-        : null
-      const smtpUsername = (creds.username || creds.user) as string | undefined
-      const smtpPassword = (creds.password || creds.pass) as string | undefined
-      const imapUsername = (imapCreds?.username || imapCreds?.user) as
-        | string
-        | undefined
-      const imapPassword = (imapCreds?.password || imapCreds?.pass) as
-        | string
-        | undefined
-      const smtpHost =
-        server.hostname || (smtpConfig.host as string | undefined)
-      const imapHost =
-        server.hostname ||
-        (imapConfig?.host as string | undefined) ||
-        (imapCreds?.host as string | undefined) ||
-        smtpHost
-
-      if (!smtpHost) {
-        throw new Error('SMTP host is missing for this inbox server')
-      }
-
-      if (!smtpUsername || !smtpPassword) {
-        throw new Error('SMTP credentials are missing for this inbox')
-      }
-
-      if (!imapUsername || !imapPassword || !imapHost) {
-        throw new Error(
-          'IMAP credentials are missing for this inbox. Re-run mailbox provisioning or configure IMAP before pushing to Smartlead.',
-        )
-      }
+      const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
 
       // Register / update the account in Smartlead
       smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
@@ -4237,22 +4241,8 @@ export const toggleWarmup = async (
         {
           email: inbox.email,
           displayName: inbox.displayName,
-          smtp: {
-            host: smtpHost,
-            port: (smtpConfig.port as number) || 587,
-            secure: Boolean(smtpConfig.secure),
-            username: smtpUsername,
-            password: smtpPassword,
-          },
-          imap: {
-            host: imapHost,
-            port:
-              (imapConfig?.port as number | undefined) ??
-              (imapCreds?.port as number | undefined) ??
-              993,
-            username: imapUsername,
-            password: imapPassword,
-          },
+          smtp,
+          imap,
           totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
           dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
           replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,

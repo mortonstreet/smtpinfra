@@ -175,11 +175,54 @@ export function useToggleWarmup() {
 
   return useMutation({
     mutationFn: async ({ inboxId, enabled }: { inboxId: string; enabled: boolean }) => {
+      if (!orgId) throw new Error('No active organization');
+
       const result = await post<{ warmupConfig: WarmupConfig }>(
-        ENDPOINTS.INBOXES.WARMUP.TOGGLE(orgId!, inboxId),
+        ENDPOINTS.INBOXES.WARMUP.TOGGLE(orgId, inboxId),
         { enabled }
       );
       return result.warmupConfig;
+    },
+    onMutate: async ({ inboxId, enabled }) => {
+      if (!orgId) return { previousMailboxes: [] };
+
+      await queryClient.cancelQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+
+      const previousMailboxes = queryClient.getQueriesData<MailboxWithStats[]>({
+        queryKey: QUERY_KEYS.mailboxes(orgId),
+      });
+
+      queryClient.setQueriesData<MailboxWithStats[]>(
+        { queryKey: QUERY_KEYS.mailboxes(orgId) },
+        (old) =>
+          old?.map((mailbox) => {
+            if (mailbox.id !== inboxId) return mailbox;
+
+            const warmupConfig: WarmupConfig = {
+              provider: 'seed_pool',
+              dailyTarget: 50,
+              totalWarmupPerDay: 15,
+              dailyRampUp: 5,
+              replyRatePercent: 30,
+              ...mailbox.warmupConfig,
+              enabled,
+            };
+
+            return {
+              ...mailbox,
+              warmupConfig,
+              warmupEnabled: enabled,
+              warmupReputation: enabled ? mailbox.warmupReputation : null,
+            };
+          })
+      );
+
+      return { previousMailboxes };
+    },
+    onError: (_error, _variables, context) => {
+      context?.previousMailboxes.forEach(([queryKey, data]) => {
+        queryClient.setQueryData(queryKey, data);
+      });
     },
     onSuccess: (_, { inboxId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
@@ -331,9 +374,16 @@ export function useSendInboxEmail() {
       );
       return result;
     },
-    onSuccess: () => {
+    onSuccess: (result, { inboxId }) => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxThreads(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxEmails(orgId) });
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId) });
+      if (result.threadId) {
+        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxThread(orgId, result.threadId) });
+      }
     },
   });
 }

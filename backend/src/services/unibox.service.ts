@@ -397,7 +397,7 @@ export const sendReply = async (
     ? await uniboxRepo.findThreadById(request.organizationId, request.threadId)
     : await uniboxRepo.findThreadByContactEmail(
         request.organizationId,
-        request.toAddress,
+        normalizeContactEmail(request.toAddress),
       )
 
   // Fetch inbox for SMTP credentials

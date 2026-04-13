@@ -307,6 +307,8 @@ const sendEmail = async (event: SendEmailEvent) => {
     'Sending email',
   )
 
+  let smtpSendSucceeded = false
+
   try {
     // Fetch campaign and inbox in parallel
     const [campaign, inbox] = await Promise.all([
@@ -350,6 +352,7 @@ const sendEmail = async (event: SendEmailEvent) => {
     if (!sendResult.success) {
       throw new Error(sendResult.error ?? 'SMTP send failed')
     }
+    smtpSendSucceeded = true
 
     const smtpConfig =
       typeof server.smtpConfig === 'string'
@@ -463,35 +466,37 @@ const sendEmail = async (event: SendEmailEvent) => {
       'Failed to send email',
     )
 
-    try {
-      await inboxRepository.incrementDailySendStats(event.inboxId, {
-        failed: true,
-      })
-    } catch (statsError) {
-      logger.error(
-        {
-          error: statsError,
-          inboxId: event.inboxId,
-          campaignId: event.campaignId,
-        },
-        'Failed to update inbox failed stats',
-      )
-    }
+    if (!smtpSendSucceeded) {
+      try {
+        await inboxRepository.incrementDailySendStats(event.inboxId, {
+          failed: true,
+        })
+      } catch (statsError) {
+        logger.error(
+          {
+            error: statsError,
+            inboxId: event.inboxId,
+            campaignId: event.campaignId,
+          },
+          'Failed to update inbox failed stats',
+        )
+      }
 
-    // Create failed email record
-    await campaignRepository.createEmail({
-      organizationId: (await campaignRepository.findById(event.campaignId))!
-        .organizationId,
-      campaignId: event.campaignId,
-      sequenceId: event.sequenceId,
-      variantId: event.variantId,
-      leadId: event.leadId,
-      inboxId: event.inboxId,
-      toAddress: event.toAddress,
-      subject: event.subject,
-      body: event.body,
-      status: 'failed',
-    })
+      // Create failed email record
+      await campaignRepository.createEmail({
+        organizationId: (await campaignRepository.findById(event.campaignId))!
+          .organizationId,
+        campaignId: event.campaignId,
+        sequenceId: event.sequenceId,
+        variantId: event.variantId,
+        leadId: event.leadId,
+        inboxId: event.inboxId,
+        toAddress: event.toAddress,
+        subject: event.subject,
+        body: event.body,
+        status: 'failed',
+      })
+    }
 
     throw error
   }

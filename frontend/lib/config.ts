@@ -521,11 +521,15 @@ export const QUERY_KEYS = {
     ['logs', 'bounces', 'detail', orgId, logId] as const,
   // UniBox
   uniboxThreads: (orgId?: string, filters?: Record<string, unknown>) =>
-    ['unibox', 'threads', orgId, filters] as const,
+    filters
+      ? (['unibox', 'threads', orgId, filters] as const)
+      : (['unibox', 'threads', orgId] as const),
   uniboxThread: (orgId?: string, threadId?: string) =>
     ['unibox', 'thread', orgId, threadId] as const,
   uniboxEmails: (orgId?: string, filters?: Record<string, unknown>) =>
-    ['unibox', 'emails', orgId, filters] as const,
+    filters
+      ? (['unibox', 'emails', orgId, filters] as const)
+      : (['unibox', 'emails', orgId] as const),
   uniboxEmail: (orgId?: string, emailId?: string) =>
     ['unibox', 'email', orgId, emailId] as const,
   uniboxDrafts: (orgId?: string, threadId?: string) =>
@@ -631,7 +635,11 @@ export const QUERY_KEYS = {
     ['inboxes', 'issues', orgId, inboxId] as const,
   // Mailboxes (aggregated view)
   mailboxes: (orgId?: string, clientId?: string) =>
-    ['mailboxes', orgId, clientId] as const,
+    clientId
+      ? (['mailboxes', orgId, clientId] as const)
+      : (['mailboxes', orgId] as const),
   mailboxesStats: (orgId?: string, clientId?: string) =>
-    ['mailboxes', 'stats', orgId, clientId] as const,
+    clientId
+      ? (['mailboxes', 'stats', orgId, clientId] as const)
+      : (['mailboxes', 'stats', orgId] as const),
 }

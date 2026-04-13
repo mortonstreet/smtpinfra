@@ -142,13 +142,6 @@ export default function MailboxesPage() {
       ),
     [selectedIds, tableData],
   )
-  const smartleadTargetIds = useMemo(
-    () =>
-      visibleSelectedIds.length > 0
-        ? visibleSelectedIds
-        : tableData.map((mailbox) => mailbox.id),
-    [visibleSelectedIds, tableData],
-  )
 
   const handleSelectAll = (selected: boolean) => {
     if (selected) {
@@ -220,8 +213,8 @@ export default function MailboxesPage() {
   }
 
   const handleOpenSmartleadModal = () => {
-    if (smartleadTargetIds.length === 0) {
-      toast.error('No inboxes to push to Smartlead')
+    if (visibleSelectedIds.length === 0) {
+      toast.error('Select at least one inbox to push to Smartlead')
       return
     }
 
@@ -447,20 +440,6 @@ export default function MailboxesPage() {
           </div>
           <div className="flex items-center gap-2">
             <button
-              onClick={handleOpenSmartleadModal}
-              disabled={smartleadTargetIds.length === 0}
-              title="Push inboxes to Smartlead"
-              className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <img
-                src="/smartlead-icon.svg"
-                alt=""
-                aria-hidden="true"
-                className="h-5 w-5 rounded"
-              />
-              Smartlead
-            </button>
-            <button
               onClick={() => setIsBulkImportOpen(true)}
               className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
@@ -638,7 +617,7 @@ export default function MailboxesPage() {
         <BulkRegisterSmartleadModal
           isOpen={isSmartleadModalOpen}
           onClose={() => setIsSmartleadModalOpen(false)}
-          selectedIds={smartleadTargetIds}
+          selectedIds={visibleSelectedIds}
         />
 
         {configMailbox && (

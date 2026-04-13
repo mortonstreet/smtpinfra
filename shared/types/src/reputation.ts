@@ -278,6 +278,7 @@ export interface RblTargetRblStatus {
   response?: string | null
   error?: string | null
   last_checked?: string | null
+  response_time_ms?: number | null
   delist_url?: string | null
 }
 

@@ -6,6 +6,10 @@ import {
   getAdvertisedNameservers,
   resolveDbPowerDnsTargets,
 } from '@/services/infrastructure.service'
+import {
+  DEFAULT_PLATFORM_NAMESERVERS,
+  resolveMailServerNameserverHosts,
+} from '@/services/nameserver-topology'
 import logger from '@/lib/logger'
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -58,8 +62,6 @@ interface StepResult {
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-const DEFAULT_NAMESERVERS = ['ns1.smtpinfra.com', 'ns2.smtpinfra.com']
-
 async function getSshTarget(
   organizationId: string,
   serverId: string,
@@ -76,14 +78,17 @@ async function getSshTarget(
   const sshConfig = server.sshConfig as ServerSshConfig | null
   return {
     target: {
-      host: sshConfig?.host ?? server.hostname,
+      host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
       port: sshConfig?.port ?? 22,
     },
     serverIp: server.ipAddress,
     hostname: server.hostname,
     clientId: server.clientId,
     pdnsApiKey: sshConfig?.pdnsApiKey,
-    nameservers: sshConfig?.nameservers?.map((nameserver) => nameserver.host),
+    nameservers: resolveMailServerNameserverHosts(
+      server.hostname,
+      sshConfig?.nameservers,
+    ),
   }
 }
 
@@ -109,7 +114,7 @@ async function resolveAdvertisedNameservers(
     return config.powerdns.nameservers
   }
 
-  return DEFAULT_NAMESERVERS
+  return [...DEFAULT_PLATFORM_NAMESERVERS]
 }
 
 async function resolvePowerDnsTargets(
@@ -576,7 +581,7 @@ export async function provisionDomain(
     powerdns.nsRecord(domainName, advertisedNameservers),
     powerdns.soaRecord(
       domainName,
-      advertisedNameservers[0] ?? DEFAULT_NAMESERVERS[0],
+      advertisedNameservers[0] ?? DEFAULT_PLATFORM_NAMESERVERS[0],
       zoneSerial,
     ),
   )

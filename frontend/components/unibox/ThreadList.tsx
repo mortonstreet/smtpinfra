@@ -6,10 +6,10 @@ import { cn } from '@/lib/utils';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import type { DBEmailThread } from '@shared/types/src';
+import type { DBEmailThread, ThreadListThread } from '@shared/types/src';
 
 interface ThreadListProps {
-  threads: DBEmailThread[];
+  threads: ThreadListThread[];
   loading: boolean;
   error?: string;
   selectedThreadId: string | null;
@@ -159,7 +159,7 @@ export function ThreadList({
 }
 
 interface ThreadListItemProps {
-  thread: DBEmailThread;
+  thread: ThreadListThread;
   isSelected: boolean;
   onClick: () => void;
 }
@@ -174,6 +174,11 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
   const parsedName = thread.contactEmail.match(/^(.+?)\s*</)?.[1]?.trim() ?? null;
   const displayName = thread.contactName || parsedName || rawEmail.split('@')[0];
   const getStatusText = () => {
+    if (thread.latestEmailDirection === 'inbound' && !thread.latestEmailIsRead) {
+      return 'Got reply from the lead';
+    }
+    if (thread.latestEmailDirection === 'inbound') return 'Reply received';
+    if (thread.latestEmailDirection === 'outbound') return 'Email sent';
     if (hasUnread) return 'Got reply from the lead';
     if (thread.emailCount > 1) return 'Conversation ongoing';
     return 'Email sent';

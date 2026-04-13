@@ -142,6 +142,13 @@ export default function MailboxesPage() {
       ),
     [selectedIds, tableData],
   )
+  const smartleadTargetIds = useMemo(
+    () =>
+      visibleSelectedIds.length > 0
+        ? visibleSelectedIds
+        : tableData.map((mailbox) => mailbox.id),
+    [visibleSelectedIds, tableData],
+  )
 
   const handleSelectAll = (selected: boolean) => {
     if (selected) {
@@ -210,6 +217,15 @@ export default function MailboxesPage() {
     if (mailbox) {
       setDnsMailbox(mailbox)
     }
+  }
+
+  const handleOpenSmartleadModal = () => {
+    if (smartleadTargetIds.length === 0) {
+      toast.error('No inboxes to push to Smartlead')
+      return
+    }
+
+    setIsSmartleadModalOpen(true)
   }
 
   const handleSendEmailSubmit = async (data: {
@@ -293,6 +309,32 @@ export default function MailboxesPage() {
       setSelectedIds([])
     } catch {
       toast.error('Failed to delete mailboxes')
+    }
+  }
+
+  const handleBulkPause = async () => {
+    try {
+      await bulkOperation.mutateAsync({
+        action: 'pause',
+        inboxIds: visibleSelectedIds,
+      })
+      toast.success(`Paused ${visibleSelectedIds.length} mailbox(es)`)
+      setSelectedIds([])
+    } catch {
+      toast.error('Failed to pause mailboxes')
+    }
+  }
+
+  const handleBulkResume = async () => {
+    try {
+      await bulkOperation.mutateAsync({
+        action: 'resume',
+        inboxIds: visibleSelectedIds,
+      })
+      toast.success(`Resumed ${visibleSelectedIds.length} mailbox(es)`)
+      setSelectedIds([])
+    } catch {
+      toast.error('Failed to resume mailboxes')
     }
   }
 
@@ -405,6 +447,20 @@ export default function MailboxesPage() {
           </div>
           <div className="flex items-center gap-2">
             <button
+              onClick={handleOpenSmartleadModal}
+              disabled={smartleadTargetIds.length === 0}
+              title="Push inboxes to Smartlead"
+              className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <img
+                src="/smartlead-icon.svg"
+                alt=""
+                aria-hidden="true"
+                className="h-5 w-5 rounded"
+              />
+              Smartlead
+            </button>
+            <button
               onClick={() => setIsBulkImportOpen(true)}
               className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
@@ -508,7 +564,9 @@ export default function MailboxesPage() {
           selectedCount={visibleSelectedIds.length}
           onEnableWarmup={handleBulkEnableWarmup}
           onDisableWarmup={handleBulkDisableWarmup}
-          onRegisterSmartlead={() => setIsSmartleadModalOpen(true)}
+          onPause={handleBulkPause}
+          onResume={handleBulkResume}
+          onRegisterSmartlead={handleOpenSmartleadModal}
           onDelete={handleBulkDelete}
           onClear={() => setSelectedIds([])}
         />
@@ -580,7 +638,7 @@ export default function MailboxesPage() {
         <BulkRegisterSmartleadModal
           isOpen={isSmartleadModalOpen}
           onClose={() => setIsSmartleadModalOpen(false)}
-          selectedIds={visibleSelectedIds}
+          selectedIds={smartleadTargetIds}
         />
 
         {configMailbox && (

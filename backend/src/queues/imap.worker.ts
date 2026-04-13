@@ -42,6 +42,52 @@ interface ParsedEmail {
   date: Date
 }
 
+function normalizeEmailAddress(value: string): string {
+  return (
+    value.match(/<([^>]+)>/)?.[1] ??
+    value.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i)?.[0] ??
+    value
+  )
+    .trim()
+    .toLowerCase()
+}
+
+function getMessageIdCandidates(messageId: string | undefined): string[] {
+  if (!messageId) return []
+
+  const values = new Set<string>()
+  const tokens = messageId.match(/<[^>]+>|[^\s]+/g) ?? [messageId]
+
+  for (const token of tokens) {
+    const trimmed = token.trim()
+    if (!trimmed) continue
+
+    values.add(trimmed)
+
+    const withoutAngles = trimmed.replace(/^<|>$/g, '')
+    if (withoutAngles) {
+      values.add(withoutAngles)
+      values.add(`<${withoutAngles}>`)
+    }
+  }
+
+  return Array.from(values)
+}
+
+function getExternalContact(
+  email: ParsedEmail,
+  organizationInboxEmails: Set<string>,
+): { email: string; name?: string } {
+  const fromEmail = normalizeEmailAddress(email.from)
+  const toEmail = normalizeEmailAddress(email.to)
+
+  if (organizationInboxEmails.has(fromEmail) && toEmail) {
+    return { email: toEmail }
+  }
+
+  return { email: fromEmail, name: email.fromName }
+}
+
 /**
  * Fetch emails from an IMAP server using imapflow
  */
@@ -131,26 +177,14 @@ async function fetchEmailsFromImap(
 }
 
 /**
- * Generate or get thread ID for an email
+ * Create a new conversation thread for a standalone email.
  */
-async function getOrCreateThread(
+async function createThreadForEmail(
   organizationId: string,
   contactEmail: string,
   contactName: string | undefined,
+  original: { campaignId?: string; leadId?: string } | null,
 ): Promise<string> {
-  // Try to find existing thread
-  const existingThread = await db
-    .selectFrom('email_thread')
-    .where('organizationId', '=', organizationId)
-    .where('contactEmail', '=', contactEmail)
-    .selectAll()
-    .executeTakeFirst()
-
-  if (existingThread) {
-    return existingThread.id
-  }
-
-  // Create new thread
   const thread = await uniboxRepository.createThread({
     organizationId,
     contactEmail,
@@ -158,6 +192,8 @@ async function getOrCreateThread(
     lastEmailAt: new Date(),
     emailCount: 0,
     unreadCount: 0,
+    campaignIds: original?.campaignId ? [original.campaignId] : [],
+    leadId: original?.leadId ?? null,
   })
 
   return thread.id
@@ -169,14 +205,34 @@ async function getOrCreateThread(
 async function findOriginalEmail(
   organizationId: string,
   inReplyTo: string | undefined,
-): Promise<{ campaignId?: string; leadId?: string } | null> {
+): Promise<{ threadId?: string; campaignId?: string; leadId?: string } | null> {
   if (!inReplyTo) return null
 
-  // Check sent emails table for the original message
+  const messageIds = getMessageIdCandidates(inReplyTo)
+  if (messageIds.length === 0) return null
+
+  // Prefer the mirrored unibox message because it carries the exact thread.
+  const uniboxEmail = await db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .where('messageId', 'in', messageIds)
+    .select(['threadId', 'campaignId', 'leadId'])
+    .executeTakeFirst()
+
+  if (uniboxEmail) {
+    return {
+      threadId: uniboxEmail.threadId,
+      campaignId: uniboxEmail.campaignId ?? undefined,
+      leadId: uniboxEmail.leadId ?? undefined,
+    }
+  }
+
+  // Fall back to the campaign email table for metadata if the sent message
+  // was not mirrored into unibox.
   const sentEmail = await db
     .selectFrom('email')
     .where('organizationId', '=', organizationId)
-    .where('messageId', '=', inReplyTo)
+    .where('messageId', 'in', messageIds)
     .select(['campaignId', 'leadId'])
     .executeTakeFirst()
 
@@ -257,22 +313,21 @@ async function processInboxSync(organizationId: string, inboxId: string) {
 
   // Fetch new emails
   const emails = await fetchEmailsFromImap(credentials, lastSyncAt)
+  const organizationInboxEmails = new Set(
+    (
+      await db
+        .selectFrom('inbox')
+        .where('organizationId', '=', organizationId)
+        .select('email')
+        .execute()
+    ).map((i) => normalizeEmailAddress(i.email)),
+  )
 
   logger.info({ inboxId, count: emails.length }, 'Fetched emails from IMAP')
 
   // Process each email
   for (const email of emails) {
     try {
-      // Get or create thread
-      const threadId = await getOrCreateThread(
-        organizationId,
-        email.from,
-        email.fromName,
-      )
-
-      // Check if this is a reply to one of our campaigns
-      const original = await findOriginalEmail(organizationId, email.inReplyTo)
-
       // Dedup: skip if we already stored this message ID
       if (email.messageId) {
         const existing = await db
@@ -289,6 +344,25 @@ async function processInboxSync(organizationId: string, inboxId: string) {
           continue
         }
       }
+
+      // Check if this is a reply to a message we already know about.
+      const original = await findOriginalEmail(organizationId, email.inReplyTo)
+      const existingThread = original?.threadId
+        ? await uniboxRepository.findThreadById(
+            organizationId,
+            original.threadId,
+          )
+        : null
+
+      const contact = getExternalContact(email, organizationInboxEmails)
+      const threadId =
+        existingThread?.id ??
+        (await createThreadForEmail(
+          organizationId,
+          contact.email,
+          contact.name,
+          original,
+        ))
 
       // Create preview (first 200 chars of text)
       const bodyPreview = email.text.substring(0, 200).replace(/\s+/g, ' ')
@@ -323,16 +397,32 @@ async function processInboxSync(organizationId: string, inboxId: string) {
       // Update lead status and thread leadId if this is a campaign reply
       if (original?.leadId) {
         await updateLeadStatusOnReply(original.leadId)
-        // Backfill thread leadId if not yet set
+        // Backfill thread campaign/lead metadata if not yet set
         const currentThread = await db
           .selectFrom('email_thread')
           .where('id', '=', threadId)
-          .select('leadId')
+          .select(['campaignIds', 'leadId'])
           .executeTakeFirst()
-        if (!currentThread?.leadId) {
+        const nextCampaignIds = original.campaignId
+          ? Array.from(
+              new Set([
+                ...(currentThread?.campaignIds ?? []),
+                original.campaignId,
+              ]),
+            )
+          : (currentThread?.campaignIds ?? [])
+
+        if (
+          !currentThread?.leadId ||
+          nextCampaignIds.length !== (currentThread.campaignIds ?? []).length
+        ) {
           await db
             .updateTable('email_thread')
-            .set({ leadId: original.leadId, updatedAt: new Date() })
+            .set({
+              leadId: currentThread?.leadId ?? original.leadId,
+              campaignIds: nextCampaignIds,
+              updatedAt: new Date(),
+            })
             .where('id', '=', threadId)
             .execute()
         }

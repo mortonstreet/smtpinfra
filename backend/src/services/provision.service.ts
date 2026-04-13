@@ -23,6 +23,7 @@ type EnsuredMailboxCommands = ResolvedMailboxCommands & {
 export const DEFAULT_MAILBOX_ADD_COMMAND = '/usr/local/bin/dovecot-add-mailbox'
 export const DEFAULT_MAILBOX_REMOVE_COMMAND =
   '/usr/local/bin/dovecot-remove-mailbox'
+const MAILBOX_HELPER_VERSION = 'smtpinfra-mailbox-helper:v2'
 
 const DEFAULT_MAILBOX_ADD_COMMAND_CANDIDATES = [
   DEFAULT_MAILBOX_ADD_COMMAND,
@@ -136,6 +137,7 @@ chmod 0640 /etc/dovecot/users
 
 cat > ${DEFAULT_MAILBOX_ADD_COMMAND} <<'SMTPINFRA_ADD_MAILBOX'
 #!/usr/bin/env bash
+# ${MAILBOX_HELPER_VERSION}
 set -euo pipefail
 email="$1"
 local_part="\${email%@*}"
@@ -169,6 +171,7 @@ chmod 0755 ${DEFAULT_MAILBOX_ADD_COMMAND}
 
 cat > ${DEFAULT_MAILBOX_REMOVE_COMMAND} <<'SMTPINFRA_REMOVE_MAILBOX'
 #!/usr/bin/env bash
+# ${MAILBOX_HELPER_VERSION}
 set -euo pipefail
 email="$1"
 local_part="\${email%@*}"
@@ -219,12 +222,40 @@ printf 'MAILBOX_COMMANDS_REPAIRED\\n'
 `
 }
 
+async function defaultMailboxCommandsNeedRepair(
+  target: SshTarget,
+  commands: ResolvedMailboxCommands,
+): Promise<boolean> {
+  if (
+    commands.addCommand !== DEFAULT_MAILBOX_ADD_COMMAND ||
+    commands.removeCommand !== DEFAULT_MAILBOX_REMOVE_COMMAND
+  ) {
+    return false
+  }
+
+  const marker = shellQuote(`# ${MAILBOX_HELPER_VERSION}`)
+  const result = await execSsh(
+    target,
+    [
+      `grep -qxF ${marker} ${shellQuote(DEFAULT_MAILBOX_ADD_COMMAND)}`,
+      `grep -qxF ${marker} ${shellQuote(DEFAULT_MAILBOX_REMOVE_COMMAND)}`,
+    ].join(' && '),
+  )
+
+  return result.code !== 0
+}
+
 export async function ensureMailboxProvisioningCommands(
   target: SshTarget,
   sshConfig: ServerSshConfig | null,
 ): Promise<EnsuredMailboxCommands> {
   const initial = await resolveMailboxProvisioningCommands(target, sshConfig)
-  if (initial.addCommand && initial.removeCommand) {
+  const needsRepair =
+    initial.addCommand && initial.removeCommand
+      ? await defaultMailboxCommandsNeedRepair(target, initial)
+      : true
+
+  if (initial.addCommand && initial.removeCommand && !needsRepair) {
     return { ...initial, repaired: false }
   }
 
@@ -261,7 +292,8 @@ export async function ensureMailboxProvisioningCommands(
 
 /**
  * Get the SSH connection target for a server.
- * Falls back to server.hostname if sshConfig.host is not set.
+ * Falls back to server.ipAddress before server.hostname because mailbox
+ * provisioning can run before the mail hostname has public DNS.
  */
 async function getSshTarget(serverId: string): Promise<{
   host: string
@@ -271,14 +303,14 @@ async function getSshTarget(serverId: string): Promise<{
   const server = await db
     .selectFrom('server')
     .where('id', '=', serverId)
-    .select(['hostname', 'sshConfig'])
+    .select(['hostname', 'ipAddress', 'sshConfig'])
     .executeTakeFirst()
 
   if (!server) return null
 
   const sshConfig = server.sshConfig as ServerSshConfig | null
   return {
-    host: sshConfig?.host ?? server.hostname,
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
     sshConfig,
   }
@@ -288,7 +320,7 @@ async function getSshTarget(serverId: string): Promise<{
  * Provision a Dovecot mailbox on the server for this inbox.
  * Runs `sudo /usr/local/bin/dovecot-add-mailbox <email>` via the provision user.
  * Returns the generated per-mailbox password for storing in imapCredentials,
- * or null if provisioning is skipped or fails.
+ * or null if provisioning is skipped.
  * No-ops gracefully if:
  * - SSH_PROVISION_PRIVATE_KEY is not set
  * - Server not found
@@ -321,6 +353,12 @@ export async function provisionMailbox(
     target.sshConfig,
   )
   if (!commands.addCommand) {
+    const message = [
+      'Mailbox provisioning script could not be located',
+      commands.repairError ? `Repair failed: ${commands.repairError}` : null,
+    ]
+      .filter(Boolean)
+      .join('. ')
     logger.error(
       {
         serverId,
@@ -330,7 +368,7 @@ export async function provisionMailbox(
       },
       'Mailbox provisioning script could not be located',
     )
-    return null
+    throw new Error(message)
   }
 
   const result = await execSsh(
@@ -339,12 +377,25 @@ export async function provisionMailbox(
   )
 
   if (result.code !== 0) {
+    const commandOutput = (result.stderr || result.stdout || '').replace(
+      /PROVISIONED_PASS:\S+/g,
+      'PROVISIONED_PASS:[redacted]',
+    )
+    const detail = commandOutput
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(-6)
+      .join('; ')
     logger.error(
       { serverId, email, stderr: result.stderr, code: result.code },
       'Mailbox provisioning failed',
     )
-    // Don't throw — inbox was already created in DB. Log and continue.
-    return null
+    throw new Error(
+      `Mailbox provisioning failed${
+        detail ? `: ${detail}` : ` with exit code ${result.code}`
+      }`,
+    )
   }
 
   // Extract the generated password from stdout: "PROVISIONED_PASS:<password>"

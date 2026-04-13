@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -22,6 +23,7 @@ import {
   useBulkDomainOperation,
   useDeleteDomain,
   useDomains,
+  useProvisionDomainDns,
   useServers,
   type Domain,
 } from '@/hooks/api/useServers'
@@ -64,12 +66,14 @@ function DomainRow({
   selected,
   onSelect,
   onViewDns,
+  onProvision,
   onDelete,
 }: {
   domain: Domain
   selected: boolean
   onSelect: (id: string, selected: boolean) => void
   onViewDns: (domain: Domain) => void
+  onProvision: (id: string) => void
   onDelete: (id: string) => void
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -166,6 +170,17 @@ function DomainRow({
                 <button
                   type="button"
                   onClick={() => {
+                    onProvision(domain.id)
+                    setMenuOpen(false)
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-2 text-sm text-foreground transition-colors hover:bg-muted"
+                >
+                  <Wrench className="h-4 w-4" />
+                  Repair DNS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     onDelete(domain.id)
                     setMenuOpen(false)
                   }}
@@ -223,6 +238,7 @@ export default function DomainsPage() {
   const { data: assignClientOptions, isLoading: isLoadingAssignClients } =
     useClients(assignClientSearch, 25)
   const deleteDomain = useDeleteDomain()
+  const provisionDns = useProvisionDomainDns()
   const bulkDomainOperation = useBulkDomainOperation()
 
   const visibleDomainIds = useMemo(
@@ -240,6 +256,27 @@ export default function DomainsPage() {
     Boolean(clientFilterId) ||
     Boolean(serverFilterId) ||
     Boolean(domainSearch.trim())
+
+  const handleProvision = async (domainId: string) => {
+    try {
+      const result = await provisionDns.mutateAsync(domainId)
+      if (result.provisioning.success) {
+        toast.success('DNS repaired')
+        return
+      }
+
+      const failedStep = result.provisioning.steps.find(
+        (step) => !step.success,
+      )
+      toast.warning(
+        failedStep?.error
+          ? `DNS repair finished with warnings: ${failedStep.error}`
+          : 'DNS repair finished with warnings',
+      )
+    } catch {
+      toast.error('Failed to repair DNS')
+    }
+  }
 
   const handleDelete = async (domainId: string) => {
     if (
@@ -309,6 +346,31 @@ export default function DomainsPage() {
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to clear client',
+      )
+    }
+  }
+
+  const handleBulkDelete = async () => {
+    if (
+      !confirm(
+        `Delete ${selectedVisibleIds.length} selected domains? This will also delete their associated mailboxes.`,
+      )
+    ) {
+      return
+    }
+
+    try {
+      const result = await bulkDomainOperation.mutateAsync({
+        action: 'delete',
+        domainIds: selectedVisibleIds,
+      })
+      toast.success(
+        `Deleted ${result.updated} domain${result.updated === 1 ? '' : 's'}`,
+      )
+      setSelectedIds([])
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to delete domains',
       )
     }
   }
@@ -434,7 +496,7 @@ export default function DomainsPage() {
           </button>
         </div>
 
-        {selectedVisibleIds.length > 0 && (
+        {selectedVisibleIds.length > 1 && (
           <div className="mb-4 flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3 lg:flex-row lg:items-center lg:justify-between">
             <p className="text-sm font-medium text-foreground">
               {selectedVisibleIds.length} selected
@@ -475,6 +537,15 @@ export default function DomainsPage() {
                 className="h-10 rounded-lg border border-border px-4 text-sm transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Clear client
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkDelete}
+                disabled={bulkDomainOperation.isPending}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-destructive/30 px-4 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                Delete
               </button>
               <button
                 type="button"
@@ -560,6 +631,7 @@ export default function DomainsPage() {
                       selected={selectedIds.includes(domain.id)}
                       onSelect={handleSelectOne}
                       onViewDns={setSelectedDnsDomain}
+                      onProvision={handleProvision}
                       onDelete={handleDelete}
                     />
                   ))}

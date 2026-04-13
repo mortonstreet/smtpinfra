@@ -23,6 +23,8 @@ const getPageName = (pathname: string | null): string => {
     "/dashboard/campaigns": "Campaigns",
     "/dashboard/lists": "Lists",
     "/dashboard/unibox": "Unified Inbox",
+    "/dashboard/domains": "Domains",
+    "/dashboard/mailboxes": "Mailboxes",
     "/dashboard/servers": "Servers",
     "/dashboard/logs": "Logs",
     "/dashboard/reputation": "Reputation",

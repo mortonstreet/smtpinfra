@@ -297,6 +297,7 @@ export const BulkImportInboxesRequestSchema = z.object({
   domains: z.string().min(1, 'At least one domain is required'),
   serverId: z.string().min(1, 'Server is required'),
   clientId: z.string().optional(),
+  inboxNames: z.array(BulkDomainInboxNameSchema).max(4).optional(),
   firstName: z.string().trim().min(1).default('firstname'),
   lastName: z.string().trim().min(1).default('lastname'),
   skipExisting: z.boolean().default(true),

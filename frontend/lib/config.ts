@@ -311,6 +311,8 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/domains/${domainId}`,
     DELETE: (orgId: string, domainId: string) =>
       `/infrastructure/${orgId}/domains/${domainId}`,
+    PROVISION: (orgId: string, domainId: string) =>
+      `/infrastructure/${orgId}/domains/${domainId}/provision`,
     VERIFY: (orgId: string, domainId: string) =>
       `/infrastructure/${orgId}/domains/${domainId}/verify`,
   },

@@ -24,8 +24,8 @@ export const getTargetStatus: AuthRequestHandler<RblTargetRequest> = async (
   req,
   res,
 ) => {
-  const { target } = req.validated
-  const result = await rblMonitorService.getTargetStatus(target)
+  const { organizationId, target } = req.validated
+  const result = await rblMonitorService.getTargetStatus(organizationId, target)
   return res.json({ data: result })
 }
 
@@ -70,8 +70,8 @@ export const removeTarget: AuthRequestHandler<RblTargetRequest> = async (
   req,
   res,
 ) => {
-  const { target } = req.validated
-  await rblMonitorService.removeTarget(target)
+  const { organizationId, target } = req.validated
+  await rblMonitorService.removeTarget(organizationId, target)
   return res.json({ success: true })
 }
 

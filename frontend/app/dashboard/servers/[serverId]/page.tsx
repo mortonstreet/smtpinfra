@@ -28,6 +28,7 @@ import {
   useDomains,
   useInboxes,
   useDeleteDomain,
+  useProvisionDomainDns,
   useVerifyDomainDns,
   useDeleteInbox,
   useUpdateServer,
@@ -169,11 +170,13 @@ function DomainRow({
   domain,
   onViewDns,
   onVerify,
+  onProvision,
   onDelete,
 }: {
   domain: Domain
   onViewDns: (domain: Domain) => void
   onVerify: (id: string) => void
+  onProvision: (id: string) => void
   onDelete: (id: string) => void
 }) {
   const dnsStatus = parseDomainDnsStatus(domain.dnsStatus)
@@ -248,6 +251,13 @@ function DomainRow({
             title="Verify DNS"
           >
             <RefreshCw className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => onProvision(domain.id)}
+            className="p-1.5 text-muted-foreground hover:text-primary hover:bg-muted rounded transition-colors"
+            title="Repair DNS"
+          >
+            <Wrench className="h-4 w-4" />
           </button>
           <button
             onClick={() => onDelete(domain.id)}
@@ -361,6 +371,7 @@ export default function ServerDetailPage() {
   const testProvisioning = useTestServerProvisioning()
   const bootstrapServer = useBootstrapServer()
   const deleteDomain = useDeleteDomain()
+  const provisionDns = useProvisionDomainDns()
   const verifyDns = useVerifyDomainDns()
   const deleteInbox = useDeleteInbox()
   const updateServer = useUpdateServer()
@@ -467,6 +478,28 @@ export default function ServerDetailPage() {
       toast.success('DNS verification initiated')
     } catch {
       toast.error('Failed to verify DNS')
+    }
+  }
+
+  const handleProvisionDns = async (domainId: string) => {
+    try {
+      const result = await provisionDns.mutateAsync(domainId)
+      if (result.provisioning.success) {
+        await verifyDns.mutateAsync(domainId)
+        toast.success('DNS repaired and verification refreshed')
+        return
+      }
+
+      const failedStep = result.provisioning.steps.find(
+        (step) => !step.success,
+      )
+      toast.warning(
+        failedStep?.error
+          ? `DNS repair finished with warnings: ${failedStep.error}`
+          : 'DNS repair finished with warnings',
+      )
+    } catch {
+      toast.error('Failed to repair DNS')
     }
   }
 
@@ -956,6 +989,7 @@ export default function ServerDetailPage() {
                       domain={domain}
                       onViewDns={setSelectedDnsDomain}
                       onVerify={handleVerifyDns}
+                      onProvision={handleProvisionDns}
                       onDelete={handleDeleteDomain}
                     />
                   ))}
@@ -1540,7 +1574,9 @@ export default function ServerDetailPage() {
                       <div>
                         <span className="text-muted-foreground">Host:</span>
                         <span className="ml-2 font-mono text-foreground">
-                          {sshConfig?.host || server.hostname}
+                          {sshConfig?.host ||
+                            server.ipAddress ||
+                            server.hostname}
                         </span>
                       </div>
                       <div>

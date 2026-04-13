@@ -12,6 +12,7 @@ services:
       ABUSIX_KEY: ${ABUSIX_KEY}
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL}
       SEED_DOMAINS: ${SEED_DOMAINS}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
     depends_on:
       db:
         condition: service_healthy

@@ -24,6 +24,7 @@ class LookupResult:
     status: LookupStatus
     response: str | None = None
     error: str | None = None
+    response_time_ms: int | None = None
 
     @property
     def listed(self) -> bool:
@@ -39,6 +40,7 @@ class CheckResult:
     listed: bool
     response: str | None
     error: str | None
+    response_time_ms: int | None
     checked_at: datetime
 
 
@@ -103,6 +105,7 @@ class TargetRblStatus(BaseModel):
     response: str | None = None
     error: str | None = None
     last_checked: datetime | None = None
+    response_time_ms: int | None = None
     delist_url: str | None = None
 
 

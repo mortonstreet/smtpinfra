@@ -73,6 +73,28 @@ const normalizeContactEmail = (value: string): string => {
   return (angleAddress ?? plainAddress ?? firstAddress).toLowerCase()
 }
 
+const getMessageIdCandidates = (messageId?: string | null): string[] => {
+  if (!messageId) return []
+
+  const values = new Set<string>()
+  const tokens = messageId.match(/<[^>]+>|[^\s]+/g) ?? [messageId]
+
+  for (const token of tokens) {
+    const trimmed = token.trim()
+    if (!trimmed) continue
+
+    values.add(trimmed)
+
+    const withoutAngles = trimmed.replace(/^<|>$/g, '')
+    if (withoutAngles) {
+      values.add(withoutAngles)
+      values.add(`<${withoutAngles}>`)
+    }
+  }
+
+  return Array.from(values)
+}
+
 const getOrCreateSentThread = async (
   data: RecordSentEmailRequest,
 ): Promise<DBEmailThread> => {
@@ -84,12 +106,21 @@ const getOrCreateSentThread = async (
     if (existing) return existing
   }
 
+  if (data.inReplyTo) {
+    const originalEmail = await uniboxRepo.findEmailByMessageIds(
+      data.organizationId,
+      getMessageIdCandidates(data.inReplyTo),
+    )
+    if (originalEmail) {
+      const existing = await uniboxRepo.findThreadById(
+        data.organizationId,
+        originalEmail.threadId,
+      )
+      if (existing) return existing
+    }
+  }
+
   const contactEmail = normalizeContactEmail(data.toAddress)
-  const existing = await uniboxRepo.findThreadByContactEmail(
-    data.organizationId,
-    contactEmail,
-  )
-  if (existing) return existing
 
   return uniboxRepo.createThread({
     organizationId: data.organizationId,
@@ -514,8 +545,8 @@ export const getUniboxStats = async (
     inboxEmail: s.inboxEmail,
     totalEmails: s.totalEmails,
     unreadCount: s.unreadCount,
-    repliesCount: 0, // Would need additional query
-    sentCount: 0, // Would need to query outbound emails
+    repliesCount: s.repliesCount,
+    sentCount: s.sentCount,
   }))
 
   return {

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS blacklist_status (
         CHECK (status IN ('listed', 'clean', 'error')),
     response        TEXT,
     error           TEXT,
+    response_time_ms INTEGER,
     last_checked    TIMESTAMPTZ NOT NULL,
     first_listed_at TIMESTAMPTZ,
     PRIMARY KEY (target, rbl)
@@ -63,6 +64,7 @@ ALTER TABLE blacklist_status
     ADD COLUMN IF NOT EXISTS target_type TEXT CHECK (target_type IN ('ip', 'domain')),
     ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'clean'
         CHECK (status IN ('listed', 'clean', 'error')),
+    ADD COLUMN IF NOT EXISTS response_time_ms INTEGER,
     ADD COLUMN IF NOT EXISTS first_listed_at TIMESTAMPTZ;
 
 ALTER TABLE blacklist_events
@@ -242,6 +244,24 @@ async def deactivate_target(conn: asyncpg.Connection, target: str) -> bool:
     return result == "UPDATE 1"
 
 
+async def deactivate_organization_target(
+    conn: asyncpg.Connection,
+    target: str,
+    organization_id: str,
+) -> bool:
+    result = await conn.execute(
+        """
+        UPDATE monitored_targets
+        SET active = false
+        WHERE value = $1
+          AND (organization_id IS NULL OR organization_id = $2)
+        """,
+        target,
+        organization_id,
+    )
+    return result == "UPDATE 1"
+
+
 async def save_results_and_detect_changes(
     conn: asyncpg.Connection,
     results: list[CheckResult],
@@ -266,25 +286,27 @@ async def save_results_and_detect_changes(
                     await conn.execute(
                         """
                         UPDATE blacklist_status
-                        SET error = $3, last_checked = $4
+                        SET error = $3, response_time_ms = $4, last_checked = $5
                         WHERE target = $1 AND rbl = $2
                         """,
                         result.target,
                         result.rbl,
                         result.error,
+                        result.response_time_ms,
                         result.checked_at,
                     )
                 else:
                     await conn.execute(
                         """
                         INSERT INTO blacklist_status
-                            (target, target_type, rbl, listed, status, response, error, last_checked)
-                        VALUES ($1, $2, $3, false, 'error', null, $4, $5)
+                            (target, target_type, rbl, listed, status, response, error, response_time_ms, last_checked)
+                        VALUES ($1, $2, $3, false, 'error', null, $4, $5, $6)
                         """,
                         result.target,
                         result.target_type,
                         result.rbl,
                         result.error,
+                        result.response_time_ms,
                         result.checked_at,
                     )
                 continue
@@ -300,14 +322,15 @@ async def save_results_and_detect_changes(
             await conn.execute(
                 """
                 INSERT INTO blacklist_status
-                    (target, target_type, rbl, listed, status, response, error, last_checked, first_listed_at)
-                VALUES ($1, $2, $3, $4, $5, $6, null, $7, $8)
+                    (target, target_type, rbl, listed, status, response, error, response_time_ms, last_checked, first_listed_at)
+                VALUES ($1, $2, $3, $4, $5, $6, null, $7, $8, $9)
                 ON CONFLICT (target, rbl) DO UPDATE SET
                     target_type = EXCLUDED.target_type,
                     listed = EXCLUDED.listed,
                     status = EXCLUDED.status,
                     response = EXCLUDED.response,
                     error = null,
+                    response_time_ms = EXCLUDED.response_time_ms,
                     last_checked = EXCLUDED.last_checked,
                     first_listed_at = EXCLUDED.first_listed_at
                 """,
@@ -317,6 +340,7 @@ async def save_results_and_detect_changes(
                 result.listed,
                 result.status,
                 result.response,
+                result.response_time_ms,
                 result.checked_at,
                 first_listed_at,
             )
@@ -479,21 +503,35 @@ async def get_target_status(
     conn: asyncpg.Connection,
     target: str,
     rbl_names: list[str],
+    organization_id: str | None = None,
 ) -> dict[str, Any] | None:
-    target_row = await conn.fetchrow(
-        """
-        SELECT value, type, label
-        FROM monitored_targets
-        WHERE value = $1 AND active = true
-        """,
-        target,
-    )
+    if organization_id:
+        target_row = await conn.fetchrow(
+            """
+            SELECT value, type, label
+            FROM monitored_targets
+            WHERE value = $1
+              AND active = true
+              AND (organization_id IS NULL OR organization_id = $2)
+            """,
+            target,
+            organization_id,
+        )
+    else:
+        target_row = await conn.fetchrow(
+            """
+            SELECT value, type, label
+            FROM monitored_targets
+            WHERE value = $1 AND active = true
+            """,
+            target,
+        )
     if not target_row:
         return None
 
     rows = await conn.fetch(
         """
-        SELECT rbl, listed, status, response, error, last_checked
+        SELECT rbl, listed, status, response, error, response_time_ms, last_checked
         FROM blacklist_status
         WHERE target = $1
         """,
@@ -516,6 +554,7 @@ async def get_target_status(
                     "response": None,
                     "error": None,
                     "last_checked": None,
+                    "response_time_ms": None,
                     "delist_url": get_delist_url(target, rbl),
                 }
             )
@@ -538,6 +577,7 @@ async def get_target_status(
                 "response": row["response"],
                 "error": row["error"],
                 "last_checked": row["last_checked"],
+                "response_time_ms": row["response_time_ms"],
                 "delist_url": get_delist_url(target, rbl),
             }
         )
@@ -558,8 +598,32 @@ async def get_events(
     conn: asyncpg.Connection,
     limit: int = 50,
     event_type: EventType | None = None,
+    organization_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    if event_type:
+    organization_filter = """
+      AND target IN (
+          SELECT value
+          FROM monitored_targets
+          WHERE active = true
+            AND (organization_id IS NULL OR organization_id = $3)
+      )
+    """
+
+    if event_type and organization_id:
+        rows = await conn.fetch(
+            f"""
+            SELECT id, target, target_type, rbl, event, response, detected_at
+            FROM blacklist_events
+            WHERE event = $1
+            {organization_filter}
+            ORDER BY detected_at DESC
+            LIMIT $2
+            """,
+            event_type,
+            limit,
+            organization_id,
+        )
+    elif event_type:
         rows = await conn.fetch(
             """
             SELECT id, target, target_type, rbl, event, response, detected_at
@@ -570,6 +634,19 @@ async def get_events(
             """,
             event_type,
             limit,
+        )
+    elif organization_id:
+        rows = await conn.fetch(
+            f"""
+            SELECT id, target, target_type, rbl, event, response, detected_at
+            FROM blacklist_events
+            WHERE true
+            {organization_filter.replace('$3', '$2')}
+            ORDER BY detected_at DESC
+            LIMIT $1
+            """,
+            limit,
+            organization_id,
         )
     else:
         rows = await conn.fetch(

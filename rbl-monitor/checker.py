@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import logging
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -11,6 +13,7 @@ from models import CheckResult, LookupResult, RblDefinition, TargetType
 
 SPAMHAUS_ERROR_PREFIX = "127.255.255."
 DNSBL_RESPONSE_PREFIX = "127."
+logger = logging.getLogger("rbl_monitor.checker")
 
 
 def _with_optional_abusix(
@@ -106,6 +109,12 @@ def build_domain_rbls(
         ("{domain}.ab.surbl.org", "SURBL AB"),
         ("{domain}.cr.surbl.org", "SURBL CR"),
         ("{domain}.uri.invaluement.com", "ivmURI"),
+        ("{domain}.dbl.nordspam.com", "Nordspam DBL"),
+        ("{domain}.fresh.spameatingmonkey.net", "SEM FRESH"),
+        ("{domain}.uribl.spameatingmonkey.net", "SEM URI"),
+        ("{domain}.urired.spameatingmonkey.net", "SEM URIRED"),
+        ("{domain}.badconf.rhsbl.sorbs.net", "SORBS RHSBL BADCONF"),
+        ("{domain}.nomail.rhsbl.sorbs.net", "SORBS RHSBL NOMAIL"),
         ("{domain}.b.hostkarma.junkemailfilter.com", "Hostkarma Domain"),
         ("{domain}.dnsbl.spfbl.net", "SPFBL Domain"),
     ]
@@ -124,6 +133,11 @@ def reverse_ip(ip: str) -> str:
 
 
 async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
+    started_at = time.perf_counter()
+
+    def elapsed_ms() -> int:
+        return max(0, round((time.perf_counter() - started_at) * 1000))
+
     try:
         result = await resolver.query(fqdn, "A")
         addresses = [answer.host for answer in result]
@@ -134,30 +148,75 @@ async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
                 for address in addresses
                 if address.startswith(SPAMHAUS_ERROR_PREFIX)
             )
-            return LookupResult(status="error", error=f"ratelimit:{error_code}")
+            return LookupResult(
+                status="error",
+                error=f"ratelimit:{error_code}",
+                response_time_ms=elapsed_ms(),
+            )
 
         invalid = next(
-            (address for address in addresses if not address.startswith(DNSBL_RESPONSE_PREFIX)),
+            (
+                address
+                for address in addresses
+                if not address.startswith(DNSBL_RESPONSE_PREFIX)
+            ),
             None,
         )
         if invalid:
-            return LookupResult(status="error", error=f"invalid_response:{invalid}")
+            return LookupResult(
+                status="error",
+                error=f"invalid_response:{invalid}",
+                response_time_ms=elapsed_ms(),
+            )
 
-        return LookupResult(status="listed", response=addresses[0], error=None)
+        return LookupResult(
+            status="listed",
+            response=addresses[0],
+            error=None,
+            response_time_ms=elapsed_ms(),
+        )
 
     except aiodns.error.DNSError as exc:
         if exc.args and exc.args[0] == 4:
-            return LookupResult(status="clean", response=None, error=None)
+            return LookupResult(
+                status="clean",
+                response=None,
+                error=None,
+                response_time_ms=elapsed_ms(),
+            )
         code = exc.args[0] if exc.args else "unknown"
-        return LookupResult(status="error", response=None, error=f"dns_error:{code}")
+        return LookupResult(
+            status="error",
+            response=None,
+            error=f"dns_error:{code}",
+            response_time_ms=elapsed_ms(),
+        )
     except Exception as exc:
-        return LookupResult(status="error", response=None, error=f"error:{exc}")
+        return LookupResult(
+            status="error",
+            response=None,
+            error=f"error:{exc}",
+            response_time_ms=elapsed_ms(),
+        )
 
 
 def _make_lookup_host(target: str, target_type: TargetType, rbl: RblDefinition) -> str:
     if target_type == "ip":
         return rbl.host_template.replace("{rev}", reverse_ip(target))
     return rbl.host_template.replace("{domain}", target.rstrip(".").lower())
+
+
+def redact_lookup_host(
+    fqdn: str,
+    dqs_key: str,
+    abusix_key: str | None = None,
+) -> str:
+    redacted = fqdn
+    if dqs_key:
+        redacted = redacted.replace(dqs_key, "REDACTED")
+    if abusix_key:
+        redacted = redacted.replace(abusix_key, "REDACTED")
+    return redacted
 
 
 def rbl_catalog(
@@ -188,11 +247,36 @@ async def check_target(
     sem = asyncio.Semaphore(concurrency)
     checked_at = datetime.now(timezone.utc)
     rbls = rbl_catalog(target_type, dqs_key, abusix_key)
+    logger.info(
+        "Starting RBL target check target=%s target_type=%s rbl_count=%s abusix_enabled=%s",
+        target,
+        target_type,
+        len(rbls),
+        abusix_key is not None,
+    )
 
     async def check_one(rbl: RblDefinition) -> CheckResult:
         fqdn = _make_lookup_host(target, target_type, rbl)
         async with sem:
             lookup = await dns_lookup(resolver, fqdn)
+        log_level = logging.DEBUG
+        if lookup.status == "error":
+            log_level = logging.WARNING
+        elif lookup.status == "listed":
+            log_level = logging.INFO
+        logger.log(
+            log_level,
+            "RBL lookup completed target=%s target_type=%s rbl=%s status=%s listed=%s response=%s error=%s response_time_ms=%s lookup_host=%s",
+            target,
+            target_type,
+            rbl.name,
+            lookup.status,
+            lookup.listed,
+            lookup.response,
+            lookup.error,
+            lookup.response_time_ms,
+            redact_lookup_host(fqdn, dqs_key, abusix_key),
+        )
         return CheckResult(
             target=target,
             target_type=target_type,
@@ -201,11 +285,21 @@ async def check_target(
             listed=lookup.listed,
             response=lookup.response,
             error=lookup.error,
+            response_time_ms=lookup.response_time_ms,
             checked_at=checked_at,
         )
 
     try:
-        return await asyncio.gather(*(check_one(rbl) for rbl in rbls))
+        results = await asyncio.gather(*(check_one(rbl) for rbl in rbls))
+        logger.info(
+            "Finished RBL target check target=%s target_type=%s checked_rbls=%s listed=%s errors=%s",
+            target,
+            target_type,
+            len(results),
+            sum(1 for result in results if result.listed),
+            sum(1 for result in results if result.error),
+        )
+        return results
     finally:
         if owns_resolver and hasattr(resolver, "cancel"):
             resolver.cancel()

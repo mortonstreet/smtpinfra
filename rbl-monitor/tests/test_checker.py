@@ -31,6 +31,7 @@ async def test_dns_lookup_classifies_listing():
     assert result.status == "listed"
     assert result.listed is True
     assert result.response == "127.0.0.2"
+    assert isinstance(result.response_time_ms, int)
 
 
 @pytest.mark.asyncio
@@ -43,6 +44,7 @@ async def test_dns_lookup_classifies_nxdomain_as_clean():
     assert result.status == "clean"
     assert result.listed is False
     assert result.error is None
+    assert isinstance(result.response_time_ms, int)
 
 
 @pytest.mark.asyncio
@@ -57,6 +59,7 @@ async def test_dns_lookup_classifies_spamhaus_error_codes_as_errors(code):
     assert result.listed is False
     assert result.response is None
     assert result.error == f"ratelimit:{code}"
+    assert isinstance(result.response_time_ms, int)
 
 
 @pytest.mark.asyncio
@@ -67,6 +70,7 @@ async def test_dns_lookup_rejects_non_dnsbl_response_ips():
     assert result.listed is False
     assert result.response is None
     assert result.error == "invalid_response:10.0.0.1"
+    assert isinstance(result.response_time_ms, int)
 
 
 @pytest.mark.asyncio
@@ -79,6 +83,7 @@ async def test_dns_lookup_classifies_other_dns_errors_as_errors():
     assert result.status == "error"
     assert result.listed is False
     assert result.error == "dns_error:11"
+    assert isinstance(result.response_time_ms, int)
 
 
 def test_reverse_ip_uses_normal_ip_storage_shape():
@@ -93,6 +98,12 @@ def test_abusix_is_skipped_without_key():
     assert "Abusix Exploit" not in ip_names
     assert "Abusix AuthBL" not in ip_names
     assert "Abusix Domain Black" not in domain_names
+    assert "Nordspam DBL" in domain_names
+    assert "SEM FRESH" in domain_names
+    assert "SEM URI" in domain_names
+    assert "SEM URIRED" in domain_names
+    assert "SORBS RHSBL BADCONF" in domain_names
+    assert "SORBS RHSBL NOMAIL" in domain_names
 
 
 def test_abusix_key_is_injected_when_present():

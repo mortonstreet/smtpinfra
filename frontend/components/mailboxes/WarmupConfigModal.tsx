@@ -44,8 +44,8 @@ export function WarmupConfigModal({
   const [enabled, setEnabled] = useState(currentConfig?.enabled ?? false);
   const [provider, setProvider] = useState<WarmupProvider>(currentConfig?.provider ?? 'seed_pool');
   const [dailyTarget, setDailyTarget] = useState(currentConfig?.dailyTarget ?? 50);
-  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(currentConfig?.totalWarmupPerDay ?? 40);
-  const [dailyRampUp, setDailyRampUp] = useState(currentConfig?.dailyRampUp ?? 3);
+  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(currentConfig?.totalWarmupPerDay ?? 15);
+  const [dailyRampUp, setDailyRampUp] = useState(currentConfig?.dailyRampUp ?? 5);
   const [replyRatePercent, setReplyRatePercent] = useState(currentConfig?.replyRatePercent ?? 30);
 
   useEffect(() => {
@@ -53,8 +53,8 @@ export function WarmupConfigModal({
       setEnabled(currentConfig.enabled);
       setProvider(currentConfig.provider ?? 'seed_pool');
       setDailyTarget(currentConfig.dailyTarget ?? 50);
-      setTotalWarmupPerDay(currentConfig.totalWarmupPerDay ?? 40);
-      setDailyRampUp(currentConfig.dailyRampUp ?? 3);
+      setTotalWarmupPerDay(currentConfig.totalWarmupPerDay ?? 15);
+      setDailyRampUp(currentConfig.dailyRampUp ?? 5);
       setReplyRatePercent(currentConfig.replyRatePercent ?? 30);
     }
   }, [currentConfig]);
@@ -280,7 +280,7 @@ export function WarmupConfigModal({
                   <input
                     type="number"
                     min={1}
-                    max={200}
+                    max={50}
                     value={totalWarmupPerDay}
                     onChange={(e) => setTotalWarmupPerDay(Math.max(1, parseInt(e.target.value) || 1))}
                     className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
@@ -293,10 +293,10 @@ export function WarmupConfigModal({
                   </label>
                   <input
                     type="number"
-                    min={1}
+                    min={5}
                     max={20}
                     value={dailyRampUp}
-                    onChange={(e) => setDailyRampUp(Math.max(1, parseInt(e.target.value) || 1))}
+                    onChange={(e) => setDailyRampUp(Math.max(5, parseInt(e.target.value) || 5))}
                     className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                   />
                 </div>
@@ -307,11 +307,11 @@ export function WarmupConfigModal({
                   </label>
                   <input
                     type="number"
-                    min={0}
+                    min={20}
                     max={100}
                     value={replyRatePercent}
                     onChange={(e) =>
-                      setReplyRatePercent(Math.max(0, Math.min(100, parseInt(e.target.value) || 0)))
+                      setReplyRatePercent(Math.max(20, Math.min(100, parseInt(e.target.value) || 20)))
                     }
                     className="w-full rounded-lg border border-border px-3 py-2 text-sm focus:border-purple-500 focus:outline-none focus:ring-1 focus:ring-purple-500"
                   />
@@ -333,4 +333,3 @@ export function WarmupConfigModal({
     </Modal>
   );
 }
-

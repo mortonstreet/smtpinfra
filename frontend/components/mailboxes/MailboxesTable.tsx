@@ -348,6 +348,8 @@ interface BulkActionsBarProps {
   selectedCount: number
   onEnableWarmup: () => void
   onDisableWarmup: () => void
+  onPause: () => void
+  onResume: () => void
   onRegisterSmartlead: () => void
   onDelete: () => void
   onClear: () => void
@@ -357,11 +359,13 @@ export function BulkActionsBar({
   selectedCount,
   onEnableWarmup,
   onDisableWarmup,
+  onPause,
+  onResume,
   onRegisterSmartlead,
   onDelete,
   onClear,
 }: BulkActionsBarProps) {
-  if (selectedCount === 0) return null
+  if (selectedCount <= 0) return null
 
   return (
     <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
@@ -376,8 +380,25 @@ export function BulkActionsBar({
         <Button variant="outline" size="sm" onClick={onDisableWarmup}>
           Disable Warmup
         </Button>
-        <Button variant="outline" size="sm" onClick={onRegisterSmartlead}>
-          Register Smartlead
+        <Button variant="outline" size="sm" onClick={onPause}>
+          Pause
+        </Button>
+        <Button variant="outline" size="sm" onClick={onResume}>
+          Resume
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onRegisterSmartlead}
+          title="Push selected inboxes to Smartlead"
+        >
+          <img
+            src="/smartlead-icon.svg"
+            alt=""
+            aria-hidden="true"
+            className="mr-1 h-4 w-4 rounded"
+          />
+          Smartlead
         </Button>
         <Button
           variant="outline"

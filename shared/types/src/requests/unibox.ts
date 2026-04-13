@@ -380,8 +380,19 @@ export interface ThreadWithEmails extends DBEmailThread {
   emails: DBInboundEmail[];
 }
 
+export interface ThreadListEmailMetadata {
+  latestEmailDirection?: 'inbound' | 'outbound';
+  latestEmailFromAddress?: string | null;
+  latestEmailToAddress?: string | null;
+  latestEmailSubject?: string | null;
+  latestEmailPreview?: string | null;
+  latestEmailIsRead?: boolean | null;
+}
+
+export type ThreadListThread = DBEmailThread & ThreadListEmailMetadata;
+
 // Thread list response
-export type ThreadsResponse = PaginatedResponse<DBEmailThread>;
+export type ThreadsResponse = PaginatedResponse<ThreadListThread>;
 
 // Single thread response
 export type ThreadResponse = ThreadWithEmails;

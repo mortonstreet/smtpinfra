@@ -96,6 +96,71 @@ const parseNameservers = (value: unknown): ClientNameserver[] => {
     .filter((item): item is ClientNameserver => Boolean(item))
 }
 
+const isMissingInfrastructureTableError = (error: unknown) => {
+  const err = error as { code?: unknown; message?: unknown }
+  const message = typeof err.message === 'string' ? err.message : ''
+
+  return (
+    err.code === '42P01' ||
+    message.includes('relation "dns_target" does not exist') ||
+    message.includes('relation "client_dns_namespace" does not exist') ||
+    message.includes('relation "provisioning_job" does not exist')
+  )
+}
+
+const missingTableWarnings = new Set<string>()
+
+function warnMissingInfrastructureTables(
+  key: string,
+  fallback: string,
+  error: unknown,
+) {
+  if (missingTableWarnings.has(key)) return
+  missingTableWarnings.add(key)
+  logger.warn(
+    { error },
+    `Infrastructure DNS tables are not installed; ${fallback}`,
+  )
+}
+
+async function findClientDnsNamespaceForProvisioning(
+  organizationId: string,
+  clientId: string,
+) {
+  try {
+    return await infrastructureRepository.findClientDnsNamespace(
+      organizationId,
+      clientId,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      warnMissingInfrastructureTables(
+        'client_dns_namespace',
+        'using server or platform nameservers',
+        error,
+      )
+      return undefined
+    }
+    throw error
+  }
+}
+
+async function listActiveDnsTargetsForProvisioning(organizationId: string) {
+  try {
+    return await infrastructureRepository.listActiveDnsTargets(organizationId)
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      warnMissingInfrastructureTables(
+        'dns_target',
+        'using PDNS_TARGETS or legacy server PowerDNS fallback',
+        error,
+      )
+      return []
+    }
+    throw error
+  }
+}
+
 const mapProvider = (provider: DBInfrastructureProvider) => ({
   id: provider.id,
   organizationId: provider.organizationId,
@@ -222,7 +287,18 @@ export const verifyProvider = async (
 }
 
 export const listDnsTargets = async (organizationId: string) => {
-  const targets = await infrastructureRepository.listDnsTargets(organizationId)
+  let targets: DBDnsTarget[]
+  try {
+    targets = await infrastructureRepository.listDnsTargets(organizationId)
+  } catch (error) {
+    if (!isMissingInfrastructureTableError(error)) throw error
+    warnMissingInfrastructureTables(
+      'list_dns_targets',
+      'returning an empty DNS target list',
+      error,
+    )
+    targets = []
+  }
   return targets.map(mapDnsTarget)
 }
 
@@ -255,8 +331,7 @@ export const upsertDnsTarget = async (data: UpsertDnsTargetRequest) => {
 export const resolveDbPowerDnsTargets = async (
   organizationId: string,
 ): Promise<DnsProvisionTarget[]> => {
-  const targets =
-    await infrastructureRepository.listActiveDnsTargets(organizationId)
+  const targets = await listActiveDnsTargetsForProvisioning(organizationId)
 
   return targets.map((target) => ({
     label: target.name || target.host,
@@ -293,7 +368,7 @@ export const getAdvertisedNameservers = async (
   clientId?: string | null,
 ): Promise<string[]> => {
   if (clientId) {
-    const namespace = await infrastructureRepository.findClientDnsNamespace(
+    const namespace = await findClientDnsNamespaceForProvisioning(
       organizationId,
       clientId,
     )
@@ -303,8 +378,7 @@ export const getAdvertisedNameservers = async (
     if (nameservers.length > 0) return nameservers
   }
 
-  const activeTargets =
-    await infrastructureRepository.listActiveDnsTargets(organizationId)
+  const activeTargets = await listActiveDnsTargetsForProvisioning(organizationId)
   const targetNameservers = activeTargets
     .map((target) => target.nameserverHost)
     .filter((host): host is string => Boolean(host?.trim()))

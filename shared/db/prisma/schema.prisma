@@ -912,8 +912,8 @@ model EmailThread {
   replyDrafts    ReplyDraft[]
   labels         ThreadLabelAssignment[]
 
-  @@unique([organizationId, contactEmail])
   @@index([organizationId])
+  @@index([organizationId, contactEmail])
   @@index([leadId])
   @@index([lastEmailAt])
   @@index([isArchived])

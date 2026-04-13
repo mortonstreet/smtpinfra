@@ -14,4 +14,4 @@ def test_rbl_catalog_uses_supplied_spec_entries_with_abusix():
         build_domain_rbls("dqs-key", "abusix-key")
     )
 
-    assert total == 50
+    assert total == 51

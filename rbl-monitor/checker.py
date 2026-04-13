@@ -9,7 +9,8 @@ import aiodns
 
 from models import CheckResult, LookupResult, RblDefinition, TargetType
 
-SPAMHAUS_ERROR_CODES = {"127.255.255.254", "127.255.255.255"}
+SPAMHAUS_ERROR_PREFIX = "127.255.255."
+DNSBL_RESPONSE_PREFIX = "127."
 
 
 def _with_optional_abusix(
@@ -39,13 +40,14 @@ def build_ip_rbls(
         (f"{{rev}}.{dqs_key}.xbl.dq.spamhaus.net", "Spamhaus XBL"),
         (f"{{rev}}.{dqs_key}.pbl.dq.spamhaus.net", "Spamhaus PBL"),
         (f"{{rev}}.{dqs_key}.authbl.dq.spamhaus.net", "Spamhaus AuthBL"),
-        (
-            "{rev}.ABUSIX_KEY_PLACEHOLDER.combined.mail.abusix.zone",
-            "Abusix Combined",
-        ),
+        ("{rev}.ABUSIX_KEY_PLACEHOLDER.black.mail.abusix.zone", "Abusix Black"),
         (
             "{rev}.ABUSIX_KEY_PLACEHOLDER.exploit.mail.abusix.zone",
             "Abusix Exploit",
+        ),
+        (
+            "{rev}.ABUSIX_KEY_PLACEHOLDER.authbl.mail.abusix.zone",
+            "Abusix AuthBL",
         ),
         ("{rev}.b.barracudacentral.org", "Barracuda"),
         ("{rev}.bl.spamcop.net", "SpamCop"),
@@ -92,8 +94,8 @@ def build_domain_rbls(
         (f"{{domain}}.{dqs_key}.dbl.dq.spamhaus.net", "Spamhaus DBL"),
         (f"{{domain}}.{dqs_key}.zrd.dq.spamhaus.net", "Spamhaus ZRD"),
         (
-            "{domain}.ABUSIX_KEY_PLACEHOLDER.combined.mail.abusix.zone",
-            "Abusix Domain",
+            "{domain}.ABUSIX_KEY_PLACEHOLDER.dblack.mail.abusix.zone",
+            "Abusix Domain Black",
         ),
         ("{domain}.black.uribl.com", "URIBL Black"),
         ("{domain}.grey.uribl.com", "URIBL Grey"),
@@ -126,11 +128,20 @@ async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
         result = await resolver.query(fqdn, "A")
         addresses = [answer.host for answer in result]
 
-        if any(address in SPAMHAUS_ERROR_CODES for address in addresses):
+        if any(address.startswith(SPAMHAUS_ERROR_PREFIX) for address in addresses):
             error_code = next(
-                address for address in addresses if address in SPAMHAUS_ERROR_CODES
+                address
+                for address in addresses
+                if address.startswith(SPAMHAUS_ERROR_PREFIX)
             )
             return LookupResult(status="error", error=f"ratelimit:{error_code}")
+
+        invalid = next(
+            (address for address in addresses if not address.startswith(DNSBL_RESPONSE_PREFIX)),
+            None,
+        )
+        if invalid:
+            return LookupResult(status="error", error=f"invalid_response:{invalid}")
 
         return LookupResult(status="listed", response=addresses[0], error=None)
 

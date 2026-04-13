@@ -46,7 +46,10 @@ async def test_dns_lookup_classifies_nxdomain_as_clean():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("code", ["127.255.255.254", "127.255.255.255"])
+@pytest.mark.parametrize(
+    "code",
+    ["127.255.255.1", "127.255.255.254", "127.255.255.255"],
+)
 async def test_dns_lookup_classifies_spamhaus_error_codes_as_errors(code):
     result = await dns_lookup(FakeResolver(code), "ratelimit.example")
 
@@ -54,6 +57,16 @@ async def test_dns_lookup_classifies_spamhaus_error_codes_as_errors(code):
     assert result.listed is False
     assert result.response is None
     assert result.error == f"ratelimit:{code}"
+
+
+@pytest.mark.asyncio
+async def test_dns_lookup_rejects_non_dnsbl_response_ips():
+    result = await dns_lookup(FakeResolver("10.0.0.1"), "polluted.example")
+
+    assert result.status == "error"
+    assert result.listed is False
+    assert result.response is None
+    assert result.error == "invalid_response:10.0.0.1"
 
 
 @pytest.mark.asyncio
@@ -76,13 +89,14 @@ def test_abusix_is_skipped_without_key():
     ip_names = {rbl.name for rbl in build_ip_rbls("dqs-key", None)}
     domain_names = {rbl.name for rbl in build_domain_rbls("dqs-key", None)}
 
-    assert "Abusix Combined" not in ip_names
+    assert "Abusix Black" not in ip_names
     assert "Abusix Exploit" not in ip_names
-    assert "Abusix Domain" not in domain_names
+    assert "Abusix AuthBL" not in ip_names
+    assert "Abusix Domain Black" not in domain_names
 
 
 def test_abusix_key_is_injected_when_present():
     ip_hosts = [rbl.host_template for rbl in build_ip_rbls("dqs-key", "abusix-key")]
 
-    assert any("abusix-key.combined.mail.abusix.zone" in host for host in ip_hosts)
+    assert any("abusix-key.black.mail.abusix.zone" in host for host in ip_hosts)
     assert all("ABUSIX_KEY_PLACEHOLDER" not in host for host in ip_hosts)

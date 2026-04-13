@@ -109,6 +109,13 @@ to skip Abusix if it is absent. Use this rule:
 - `ABUSIX_KEY` is optional.
 - If `ABUSIX_KEY` is empty, exclude Abusix RBLs from the catalog and surface
   `abusix_enabled=false` in `/status.summary`.
+- For Abusix IP checks, use `black`, `exploit`, and `authbl` namespaces. Do
+  not use `combined` unless the implementation also ignores non-alertable
+  policy return codes.
+- For Abusix domain checks, use `dblack`. Do not use `combined` for domain
+  lookups.
+- Do not use Abusix `nod` or `noip` as alerting blocklists. They are scoring
+  signals, not listing alerts.
 
 ### Cron Must Avoid Double Runs
 

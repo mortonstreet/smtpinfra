@@ -97,9 +97,10 @@ DELIST_URLS = {
     "PSBL": "http://psbl.org/listing?ip={target}",
     "Lashback UBL": "https://www.lashback.com/unsubscribe/",
     "Backscatterer": "https://www.uceprotect.net/en/rblcheck.php?ipr={target}",
-    "Abusix Combined": "https://lookup.abusix.com/{target}",
+    "Abusix Black": "https://lookup.abusix.com/{target}",
     "Abusix Exploit": "https://lookup.abusix.com/{target}",
-    "Abusix Domain": "https://lookup.abusix.com/{target}",
+    "Abusix AuthBL": "https://lookup.abusix.com/{target}",
+    "Abusix Domain Black": "https://lookup.abusix.com/{target}",
     "URIBL Black": "https://uribl.com/lookup.shtml?domain={target}",
     "SURBL Multi": "https://www.surbl.org/surbl-analysis?d={target}",
 }

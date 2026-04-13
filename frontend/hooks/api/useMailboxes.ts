@@ -1,202 +1,220 @@
-"use client";
+'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useActiveOrganization } from '@/lib/auth-client';
-import { ENDPOINTS, QUERY_KEYS } from '@/lib/config';
-import { get, post, patch, del } from '@/lib/api';
-import type { InboxIssueSeverity } from '@shared/types/src';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useActiveOrganization } from '@/lib/auth-client'
+import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
+import { get, post, patch, del } from '@/lib/api'
+import type { InboxIssueSeverity } from '@shared/types/src'
 
 // Types
 export interface WarmupConfig {
-  enabled: boolean;
-  provider: 'seed_pool' | 'smartlead';
+  enabled: boolean
+  provider: 'seed_pool' | 'smartlead'
   // Seed pool options
-  dailyTarget: number;
-  totalWarmupPerDay?: number;
-  dailyRampUp?: number;
-  replyRatePercent?: number;
-  currentDay?: number;
-  startDate?: string;
+  dailyTarget: number
+  totalWarmupPerDay?: number
+  dailyRampUp?: number
+  replyRatePercent?: number
+  currentDay?: number
+  startDate?: string
   // Smartlead options
-  smartleadAccountId?: number;
+  smartleadAccountId?: number
 }
 
 export interface MailboxWithStats {
-  id: string;
-  organizationId: string;
-  serverId: string;
-  domainId: string;
-  clientId?: string | null;
-  email: string;
-  displayName: string;
-  status: string;
-  warmupConfig: WarmupConfig | null;
-  createdAt: string;
-  updatedAt: string;
+  id: string
+  organizationId: string
+  serverId: string
+  domainId: string
+  clientId?: string | null
+  email: string
+  displayName: string
+  status: string
+  warmupConfig: WarmupConfig | null
+  createdAt: string
+  updatedAt: string
   // Computed / joined fields
-  serverName?: string;
-  domainName?: string;
-  clientName?: string;
-  dailySent: number;
-  dailyLimit: number;
-  warmupEnabled: boolean;
-  warmupReputation: number | null;
-  hasIssue: boolean;
-  issueSeverity?: InboxIssueSeverity;
-  issueMessage?: string;
+  serverName?: string
+  domainName?: string
+  clientName?: string
+  dailySent: number
+  dailyLimit: number
+  warmupEnabled: boolean
+  warmupReputation: number | null
+  hasIssue: boolean
+  issueSeverity?: InboxIssueSeverity
+  issueMessage?: string
 }
 
 export interface WarmupStats {
-  date: string;
-  sentCount: number;
-  warmupSent: number;
-  campaignSent: number;
-  failedCount: number;
-  openRate?: number;
-  replyRate?: number;
+  date: string
+  sentCount: number
+  warmupSent: number
+  campaignSent: number
+  failedCount: number
+  openRate?: number
+  replyRate?: number
 }
 
 export interface InboxIssue {
-  id: string;
-  inboxId: string;
-  type: string;
-  severity: InboxIssueSeverity;
-  message: string;
-  details?: Record<string, unknown>;
-  createdAt: string;
-  resolvedAt?: string;
+  id: string
+  inboxId: string
+  type: string
+  severity: InboxIssueSeverity
+  message: string
+  details?: Record<string, unknown>
+  createdAt: string
+  resolvedAt?: string
 }
 
 export interface DailyStats {
-  sentToday: number;
-  dailyLimit: number;
-  warmupSentToday: number;
-  campaignSentToday: number;
+  sentToday: number
+  dailyLimit: number
+  warmupSentToday: number
+  campaignSentToday: number
 }
 
 interface ConfigureWarmupData {
-  enabled?: boolean;
-  provider?: 'seed_pool' | 'smartlead';
-  dailyTarget?: number;
-  totalWarmupPerDay?: number;
-  dailyRampUp?: number;
-  replyRatePercent?: number;
+  enabled?: boolean
+  provider?: 'seed_pool' | 'smartlead'
+  dailyTarget?: number
+  totalWarmupPerDay?: number
+  dailyRampUp?: number
+  replyRatePercent?: number
 }
 
 interface BulkOperation {
-  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume';
-  inboxIds: string[];
+  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume'
+  inboxIds: string[]
 }
 
 interface BulkSmartleadRegistrationData {
-  inboxIds: string[];
-  totalWarmupPerDay?: number;
-  dailyRampUp?: number;
-  replyRatePercent?: number;
+  inboxIds: string[]
+  totalWarmupPerDay?: number
+  dailyRampUp?: number
+  replyRatePercent?: number
 }
 
 interface TestConnectionResult {
   smtp: {
-    success: boolean;
-    error?: string;
-    latencyMs?: number;
-  };
+    success: boolean
+    error?: string
+    latencyMs?: number
+  }
   imap: {
-    success: boolean;
-    error?: string;
-    latencyMs?: number;
-  };
+    success: boolean
+    error?: string
+    latencyMs?: number
+  }
 }
 
 // Mailboxes list with enhanced stats
 export function useMailboxes(clientId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.mailboxes(orgId, clientId),
     queryFn: async () => {
-      const result = await get<{ mailboxes: MailboxWithStats[] }>(ENDPOINTS.MAILBOXES.LIST(orgId!, clientId));
-      return result.mailboxes ?? [];
+      const result = await get<{ mailboxes: MailboxWithStats[] }>(
+        ENDPOINTS.MAILBOXES.LIST(orgId!, clientId),
+      )
+      return result.mailboxes ?? []
     },
     enabled: !!orgId,
-  });
+  })
 }
 
 // Get mailboxes overview stats
 export function useMailboxesStats(clientId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.mailboxesStats(orgId, clientId),
     queryFn: async () => {
       const result = await get<{
-        totalMailboxes: number;
-        activeMailboxes: number;
-        warmupEnabled: number;
-        withIssues: number;
-        totalSentToday: number;
-        avgWarmupReputation: number | null;
-      }>(ENDPOINTS.MAILBOXES.STATS(orgId!, clientId));
-      return result;
+        totalMailboxes: number
+        activeMailboxes: number
+        warmupEnabled: number
+        withIssues: number
+        totalSentToday: number
+        avgWarmupReputation: number | null
+      }>(ENDPOINTS.MAILBOXES.STATS(orgId!, clientId))
+      return result
     },
     enabled: !!orgId,
-  });
+  })
 }
 
 // Configure warmup settings for an inbox
 export function useConfigureWarmup() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ inboxId, data }: { inboxId: string; data: ConfigureWarmupData }) => {
+    mutationFn: async ({
+      inboxId,
+      data,
+    }: {
+      inboxId: string
+      data: ConfigureWarmupData
+    }) => {
       const result = await patch<{ warmupConfig: WarmupConfig }>(
         ENDPOINTS.INBOXES.WARMUP.CONFIG(orgId!, inboxId),
-        data
-      );
-      return result.warmupConfig;
+        data,
+      )
+      return result.warmupConfig
     },
     onSuccess: (_, { inboxId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inbox(orgId, inboxId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId),
+      })
     },
-  });
+  })
 }
 
 // Quick toggle warmup on/off
 export function useToggleWarmup() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ inboxId, enabled }: { inboxId: string; enabled: boolean }) => {
-      if (!orgId) throw new Error('No active organization');
+    mutationFn: async ({
+      inboxId,
+      enabled,
+    }: {
+      inboxId: string
+      enabled: boolean
+    }) => {
+      if (!orgId) throw new Error('No active organization')
 
       const result = await post<{ warmupConfig: WarmupConfig }>(
         ENDPOINTS.INBOXES.WARMUP.TOGGLE(orgId, inboxId),
-        { enabled }
-      );
-      return result.warmupConfig;
+        { enabled },
+      )
+      return result.warmupConfig
     },
     onMutate: async ({ inboxId, enabled }) => {
-      if (!orgId) return { previousMailboxes: [] };
+      if (!orgId) return { previousMailboxes: [] }
 
-      await queryClient.cancelQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
+      await queryClient.cancelQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
 
       const previousMailboxes = queryClient.getQueriesData<MailboxWithStats[]>({
         queryKey: QUERY_KEYS.mailboxes(orgId),
-      });
+      })
 
       queryClient.setQueriesData<MailboxWithStats[]>(
         { queryKey: QUERY_KEYS.mailboxes(orgId) },
         (old) =>
           old?.map((mailbox) => {
-            if (mailbox.id !== inboxId) return mailbox;
+            if (mailbox.id !== inboxId) return mailbox
 
             const warmupConfig: WarmupConfig = {
               provider: 'seed_pool',
@@ -206,150 +224,164 @@ export function useToggleWarmup() {
               replyRatePercent: 30,
               ...mailbox.warmupConfig,
               enabled,
-            };
+            }
 
             return {
               ...mailbox,
               warmupConfig,
               warmupEnabled: enabled,
               warmupReputation: enabled ? mailbox.warmupReputation : null,
-            };
-          })
-      );
+            }
+          }),
+      )
 
-      return { previousMailboxes };
+      return { previousMailboxes }
     },
     onError: (_error, _variables, context) => {
       context?.previousMailboxes.forEach(([queryKey, data]) => {
-        queryClient.setQueryData(queryKey, data);
-      });
+        queryClient.setQueryData(queryKey, data)
+      })
     },
     onSuccess: (_, { inboxId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inbox(orgId, inboxId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inbox(orgId, inboxId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxWarmupConfig(orgId, inboxId),
+      })
     },
-  });
+  })
 }
 
 // Get 7-day warmup stats for an inbox
 export function useWarmupStats(inboxId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.inboxWarmupStats(orgId, inboxId),
     queryFn: async () => {
       const result = await get<{ stats: WarmupStats[] }>(
-        ENDPOINTS.INBOXES.WARMUP.STATS(orgId!, inboxId!)
-      );
-      return result.stats ?? [];
+        ENDPOINTS.INBOXES.WARMUP.STATS(orgId!, inboxId!),
+      )
+      return result.stats ?? []
     },
     enabled: !!orgId && !!inboxId,
-  });
+  })
 }
 
 // Get daily stats for an inbox
 export function useDailyStats(inboxId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId),
     queryFn: async () => {
-      const result = await get<DailyStats>(ENDPOINTS.INBOXES.DAILY_STATS(orgId!, inboxId!));
-      return result;
+      const result = await get<DailyStats>(
+        ENDPOINTS.INBOXES.DAILY_STATS(orgId!, inboxId!),
+      )
+      return result
     },
     enabled: !!orgId && !!inboxId,
-  });
+  })
 }
 
 // Get issues for an inbox
 export function useInboxIssues(inboxId?: string) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useQuery({
     queryKey: QUERY_KEYS.inboxIssues(orgId, inboxId),
     queryFn: async () => {
-      const result = await get<{ issues: InboxIssue[] }>(ENDPOINTS.INBOXES.ISSUES(orgId!, inboxId!));
-      return result.issues ?? [];
+      const result = await get<{ issues: InboxIssue[] }>(
+        ENDPOINTS.INBOXES.ISSUES(orgId!, inboxId!),
+      )
+      return result.issues ?? []
     },
     enabled: !!orgId && !!inboxId,
-  });
+  })
 }
 
 // Bulk operations on mailboxes
 export function useBulkMailboxOperation() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: BulkOperation) => {
       const result = await post<{ success: boolean; affected: number }>(
         ENDPOINTS.INBOXES.BULK(orgId!),
-        data
-      );
-      return result;
+        data,
+      )
+      return result
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
     },
-  });
+  })
 }
 
 export function useBulkRegisterSmartlead() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (data: BulkSmartleadRegistrationData) => {
       return await post<{
-        success: boolean;
-        affected: number;
-        failed: number;
+        success: boolean
+        affected: number
+        failed: number
         results: Array<{
-          inboxId: string;
-          email?: string;
-          status: 'registered' | 'failed';
-          detail: string;
-          smartleadAccountId?: number;
-        }>;
-      }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId!), data);
+          inboxId: string
+          email?: string
+          status: 'registered' | 'failed'
+          detail: string
+          smartleadAccountId?: number
+        }>
+      }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId!), data)
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
     },
-  });
+  })
 }
 
 // Test SMTP/IMAP connection for an inbox
 export function useTestMailboxConnection() {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (inboxId: string) => {
       const result = await post<TestConnectionResult>(
-        ENDPOINTS.INBOXES.TEST(orgId!, inboxId)
-      );
-      return result;
+        ENDPOINTS.INBOXES.TEST(orgId!, inboxId),
+      )
+      return result
     },
-  });
+  })
 }
 
 // Send a one-off email from a mailbox
 export function useSendInboxEmail() {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
-  const queryClient = useQueryClient();
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: async ({
@@ -358,52 +390,62 @@ export function useSendInboxEmail() {
       subject,
       body,
     }: {
-      inboxId: string;
-      to: string;
-      subject: string;
-      body: string;
+      inboxId: string
+      to: string
+      subject: string
+      body: string
     }) => {
       const result = await post<{
-        success: boolean;
-        messageId?: string;
-        threadId?: string;
-        emailId?: string;
-      }>(
-        ENDPOINTS.INBOXES.SEND(orgId!, inboxId),
-        { to, subject, body }
-      );
-      return result;
+        success: boolean
+        messageId?: string
+        threadId?: string
+        emailId?: string
+        uniboxError?: string
+      }>(ENDPOINTS.INBOXES.SEND(orgId!, inboxId), { to, subject, body })
+      return result
     },
     onSuccess: (result, { inboxId }) => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxThreads(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxEmails(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxStats(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId) });
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.uniboxThreads(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.uniboxEmails(orgId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxStats(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId),
+      })
       if (result.threadId) {
-        queryClient.invalidateQueries({ queryKey: QUERY_KEYS.uniboxThread(orgId, result.threadId) });
+        queryClient.invalidateQueries({
+          queryKey: QUERY_KEYS.uniboxThread(orgId, result.threadId),
+        })
       }
     },
-  });
+  })
 }
 
 // Delete inbox
 export function useDeleteMailbox() {
-  const queryClient = useQueryClient();
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
 
   return useMutation({
     mutationFn: async (inboxId: string) => {
-      await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId));
+      await del(ENDPOINTS.INBOXES.DELETE(orgId!, inboxId))
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxesStats(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) });
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.domains(orgId) })
     },
-  });
+  })
 }

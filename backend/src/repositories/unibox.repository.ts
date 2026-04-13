@@ -36,27 +36,45 @@ const isOutboundEmail = (organizationId: string) =>
 const isInboundEmail = (organizationId: string) =>
   sql<boolean>`not (${isOutboundEmail(organizationId)})`
 
-const isLegacyContactThreadConflict = (error: unknown): boolean => {
+type DbErrorLike = {
+  code?: unknown
+  constraint?: unknown
+  detail?: unknown
+  message?: unknown
+  cause?: unknown
+  originalError?: unknown
+  parent?: unknown
+}
+
+const isLegacyContactThreadConflict = (
+  error: unknown,
+  seen = new Set<unknown>(),
+): boolean => {
   if (!error || typeof error !== 'object') return false
+  if (seen.has(error)) return false
+  seen.add(error)
 
-  const dbError = error as {
-    code?: unknown
-    constraint?: unknown
-    detail?: unknown
-    message?: unknown
-  }
+  const dbError = error as DbErrorLike
 
-  if (dbError.code !== '23505') return false
-
-  const description = [
-    dbError.constraint,
-    dbError.detail,
-    dbError.message,
-  ]
+  const description = [dbError.constraint, dbError.detail, dbError.message]
     .filter((value): value is string => typeof value === 'string')
     .join(' ')
+  const isUniqueViolation =
+    dbError.code === '23505' ||
+    /duplicate key|unique constraint/i.test(description)
 
-  return /contactEmail|contact_email/i.test(description)
+  if (
+    isUniqueViolation &&
+    /email_thread_organizationId_contactEmail_key|contactEmail|contact_email/i.test(
+      description,
+    )
+  ) {
+    return true
+  }
+
+  return [dbError.cause, dbError.originalError, dbError.parent].some((cause) =>
+    isLegacyContactThreadConflict(cause, seen),
+  )
 }
 
 const threadIdsMatchingEmails = (

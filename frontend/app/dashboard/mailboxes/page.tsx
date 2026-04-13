@@ -42,7 +42,9 @@ function StatsCard({
     <div className="rounded-lg border border-border bg-card p-4">
       <p className="text-sm text-muted-foreground">{label}</p>
       <p className="text-2xl font-semibold text-foreground">{value}</p>
-      {subtext && <p className="text-xs text-muted-foreground mt-1">{subtext}</p>}
+      {subtext && (
+        <p className="text-xs text-muted-foreground mt-1">{subtext}</p>
+      )}
     </div>
   )
 }
@@ -62,6 +64,7 @@ export default function MailboxesPage() {
   const [imapMailbox, setImapMailbox] = useState<MailboxWithStats | null>(null)
   const [dnsMailbox, setDnsMailbox] = useState<MailboxWithStats | null>(null)
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [smartleadSelectedIds, setSmartleadSelectedIds] = useState<string[]>([])
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [warmupFilter, setWarmupFilter] = useState<string>('all')
@@ -218,6 +221,7 @@ export default function MailboxesPage() {
       return
     }
 
+    setSmartleadSelectedIds(visibleSelectedIds)
     setIsSmartleadModalOpen(true)
   }
 
@@ -228,11 +232,17 @@ export default function MailboxesPage() {
   }) => {
     if (!sendEmailMailbox) return
     try {
-      await sendInboxEmail.mutateAsync({
+      const result = await sendInboxEmail.mutateAsync({
         inboxId: sendEmailMailbox.id,
         ...data,
       })
-      toast.success(`Email sent to ${data.to}`)
+      if (result.uniboxError) {
+        toast.warning(
+          'Email sent, but it could not be saved to Unibox. Run database migrations if this keeps happening.',
+        )
+      } else {
+        toast.success(`Email sent to ${data.to}`)
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to send email')
       throw err
@@ -433,7 +443,9 @@ export default function MailboxesPage() {
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">Inboxes</h1>
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
+              Inboxes
+            </h1>
             <p className="text-sm text-muted-foreground mt-1">
               Provision and manage mailbox credentials
             </p>
@@ -616,8 +628,11 @@ export default function MailboxesPage() {
 
         <BulkRegisterSmartleadModal
           isOpen={isSmartleadModalOpen}
-          onClose={() => setIsSmartleadModalOpen(false)}
-          selectedIds={visibleSelectedIds}
+          onClose={() => {
+            setIsSmartleadModalOpen(false)
+            setSmartleadSelectedIds([])
+          }}
+          selectedIds={smartleadSelectedIds}
         />
 
         {configMailbox && (
@@ -672,7 +687,7 @@ export default function MailboxesPage() {
           contextLabel={dnsMailbox?.email}
           isLoading={isDnsDomainLoading}
         />
-        </div>
       </div>
+    </div>
   )
 }

@@ -4213,8 +4213,10 @@ export const toggleWarmup = async (
     | number
     | undefined
 
-  // Sync with Smartlead if that provider is configured
-  if (provider === 'smartlead') {
+  // Sync with Smartlead if that provider is configured. Enabling must reach
+  // Smartlead, but disabling should still persist locally if credentials were
+  // removed or can no longer be decrypted.
+  if (provider === 'smartlead' && enabled) {
     const apiKey = await settingsService.getSmartleadApiKeyForClient(
       organizationId,
       (inbox as { clientId?: string | null }).clientId ?? null,
@@ -4226,35 +4228,44 @@ export const toggleWarmup = async (
       )
     }
 
-    if (enabled) {
-      const server = await serverRepository.findById(
-        organizationId,
-        inbox.serverId,
-      )
-      if (!server) throw new Error('Server not found for inbox')
+    const server = await serverRepository.findById(organizationId, inbox.serverId)
+    if (!server) throw new Error('Server not found for inbox')
 
-      const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
+    const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
 
-      // Register / update the account in Smartlead
-      smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
-        apiKey,
-        {
-          email: inbox.email,
-          displayName: inbox.displayName,
-          smtp,
-          imap,
-          totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
-          dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
-          replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
-        },
-      )
-    } else if (smartleadAccountId) {
-      // Pause warmup in Smartlead — all 4 fields are required by the API
-      await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId, {
+    // Register / update the account in Smartlead
+    smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
+      apiKey,
+      {
+        email: inbox.email,
+        displayName: inbox.displayName,
+        smtp,
+        imap,
         totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
         dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
         replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
-      })
+      },
+    )
+  } else if (provider === 'smartlead' && smartleadAccountId) {
+    try {
+      const apiKey = await settingsService.getSmartleadApiKeyForClient(
+        organizationId,
+        (inbox as { clientId?: string | null }).clientId ?? null,
+      )
+
+      if (apiKey) {
+        // Pause warmup in Smartlead — all 4 fields are required by the API
+        await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId, {
+          totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
+          dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
+          replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
+        })
+      }
+    } catch (error) {
+      logger.warn(
+        { err: error, inboxId, smartleadAccountId },
+        'Failed to pause Smartlead warmup; disabling locally',
+      )
     }
   }
 
@@ -4440,28 +4451,41 @@ export const bulkRegisterSmartlead = async (
     data.inboxIds,
     5,
     async (inboxId): Promise<BulkSmartleadRegistrationResult> => {
+      let inbox: Awaited<ReturnType<typeof inboxRepository.findById>>
+
       try {
-        const inbox = await inboxRepository.findById(
-          data.organizationId,
-          inboxId,
-        )
+        inbox = await inboxRepository.findById(data.organizationId, inboxId)
         if (!inbox) {
           throw new Error('Inbox not found')
         }
 
+        const previousWarmupConfig = inbox.warmupConfig ?? null
+
         await configureWarmup(data.organizationId, inboxId, {
           provider: 'smartlead',
-          enabled: true,
+          enabled: false,
           totalWarmupPerDay: data.totalWarmupPerDay,
           dailyRampUp: data.dailyRampUp,
           replyRatePercent: data.replyRatePercent,
         })
 
-        const warmupConfig = await toggleWarmup(
-          data.organizationId,
-          inboxId,
-          true,
-        )
+        let warmupConfig: Awaited<ReturnType<typeof toggleWarmup>>
+        try {
+          warmupConfig = await toggleWarmup(data.organizationId, inboxId, true)
+        } catch (error) {
+          await inboxRepository
+            .update(data.organizationId, inboxId, {
+              warmupConfig: previousWarmupConfig,
+            })
+            .catch((rollbackError) => {
+              logger.warn(
+                { error: rollbackError, inboxId },
+                'Failed to restore warmup config after Smartlead registration failed',
+              )
+            })
+          throw error
+        }
+
         const smartleadAccountId = warmupConfig?.smartleadAccountId as
           | number
           | undefined
@@ -4476,10 +4500,6 @@ export const bulkRegisterSmartlead = async (
           smartleadAccountId,
         }
       } catch (error) {
-        const inbox = await inboxRepository
-          .findById(data.organizationId, inboxId)
-          .catch(() => undefined)
-
         return {
           inboxId,
           email: inbox?.email,
@@ -4582,15 +4602,39 @@ export const sendInboxEmail = async (
     })
   }
 
-  const uniboxResult = await uniboxService.recordSentEmail({
-    organizationId,
-    inboxId,
-    fromAddress: resolvedInbox.email,
-    toAddress: to,
-    subject,
-    body,
-    messageId: sendResult.messageId,
-  })
+  let uniboxResult: Awaited<ReturnType<typeof uniboxService.recordSentEmail>>
+  try {
+    uniboxResult = await uniboxService.recordSentEmail({
+      organizationId,
+      inboxId,
+      fromAddress: resolvedInbox.email,
+      toAddress: to,
+      subject,
+      body,
+      messageId: sendResult.messageId,
+    })
+  } catch (error) {
+    const uniboxError =
+      error instanceof Error
+        ? error.message
+        : 'Failed to record email in Unibox'
+
+    logger.error(
+      {
+        error,
+        organizationId,
+        inboxId,
+        to,
+        messageId: sendResult.messageId,
+      },
+      'Email sent but failed to record in Unibox',
+    )
+
+    return {
+      ...sendResult,
+      uniboxError,
+    }
+  }
 
   return {
     ...sendResult,

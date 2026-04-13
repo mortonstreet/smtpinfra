@@ -1,14 +1,14 @@
-"use client";
+'use client'
 
-import { useState } from "react";
-import { Modal } from "@/components/ui/modal";
-import { useBulkRegisterSmartlead } from "@/hooks/api/useMailboxes";
-import { toast } from "sonner";
+import { useState } from 'react'
+import { Modal } from '@/components/ui/modal'
+import { useBulkRegisterSmartlead } from '@/hooks/api/useMailboxes'
+import { toast } from 'sonner'
 
 interface BulkRegisterSmartleadModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  selectedIds: string[];
+  isOpen: boolean
+  onClose: () => void
+  selectedIds: string[]
 }
 
 export function BulkRegisterSmartleadModal({
@@ -16,45 +16,60 @@ export function BulkRegisterSmartleadModal({
   onClose,
   selectedIds,
 }: BulkRegisterSmartleadModalProps) {
-  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(15);
-  const [dailyRampUp, setDailyRampUp] = useState(5);
-  const [replyRatePercent, setReplyRatePercent] = useState(30);
+  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(15)
+  const [dailyRampUp, setDailyRampUp] = useState(5)
+  const [replyRatePercent, setReplyRatePercent] = useState(30)
   const [result, setResult] = useState<{
-    affected: number;
-    failed: number;
+    affected: number
+    failed: number
     results: Array<{
-      inboxId: string;
-      email?: string;
-      status: "registered" | "failed";
-      detail: string;
-      smartleadAccountId?: number;
-    }>;
-  } | null>(null);
+      inboxId: string
+      email?: string
+      status: 'registered' | 'failed'
+      detail: string
+      smartleadAccountId?: number
+    }>
+  } | null>(null)
 
-  const registerSmartlead = useBulkRegisterSmartlead();
+  const registerSmartlead = useBulkRegisterSmartlead()
 
   const handleClose = () => {
-    setResult(null);
-    onClose();
-  };
+    setResult(null)
+    onClose()
+  }
 
   const handleSubmit = async () => {
     try {
+      setResult(null)
       const response = await registerSmartlead.mutateAsync({
         inboxIds: selectedIds,
         totalWarmupPerDay,
         dailyRampUp,
         replyRatePercent,
-      });
+      })
 
-      setResult(response);
-      toast.success(
-        `Registered ${response.affected} inbox${response.affected === 1 ? "" : "es"} in Smartlead`
-      );
+      setResult(response)
+      if (response.failed > 0 && response.affected > 0) {
+        toast.warning(
+          `Registered ${response.affected} inbox${response.affected === 1 ? '' : 'es'}; ${response.failed} failed`,
+        )
+      } else if (response.failed > 0) {
+        toast.error(
+          `Smartlead registration failed for ${response.failed} inbox${response.failed === 1 ? '' : 'es'}`,
+        )
+      } else {
+        toast.success(
+          `Registered ${response.affected} inbox${response.affected === 1 ? '' : 'es'} in Smartlead`,
+        )
+      }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Smartlead registration failed");
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : 'Smartlead registration failed',
+      )
     }
-  };
+  }
 
   return (
     <Modal
@@ -67,10 +82,12 @@ export function BulkRegisterSmartleadModal({
       <div className="space-y-5">
         <div className="rounded-lg border border-border bg-muted/30 p-4">
           <p className="text-sm font-medium text-foreground">
-            {selectedIds.length} inbox{selectedIds.length === 1 ? "" : "es"} selected
+            {selectedIds.length} inbox{selectedIds.length === 1 ? '' : 'es'}{' '}
+            selected
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Uses each inbox client Smartlead key when configured, then falls back to the workspace Smartlead integration.
+            Uses each inbox client Smartlead key when configured, then falls
+            back to the workspace Smartlead integration.
           </p>
         </div>
 
@@ -128,27 +145,40 @@ export function BulkRegisterSmartleadModal({
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="rounded-lg bg-muted/40 p-3">
-                <p className="text-xs uppercase text-muted-foreground">Registered</p>
-                <p className="text-2xl font-semibold text-foreground">{result.affected}</p>
+                <p className="text-xs uppercase text-muted-foreground">
+                  Registered
+                </p>
+                <p className="text-2xl font-semibold text-foreground">
+                  {result.affected}
+                </p>
               </div>
               <div className="rounded-lg bg-muted/40 p-3">
-                <p className="text-xs uppercase text-muted-foreground">Failed</p>
-                <p className="text-2xl font-semibold text-foreground">{result.failed}</p>
+                <p className="text-xs uppercase text-muted-foreground">
+                  Failed
+                </p>
+                <p className="text-2xl font-semibold text-foreground">
+                  {result.failed}
+                </p>
               </div>
             </div>
 
             <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
               {result.results.map((row) => (
-                <div key={row.inboxId} className="flex items-start justify-between gap-3 text-sm">
+                <div
+                  key={row.inboxId}
+                  className="flex items-start justify-between gap-3 text-sm"
+                >
                   <div className="min-w-0">
-                    <p className="font-medium text-foreground">{row.email ?? row.inboxId}</p>
+                    <p className="font-medium text-foreground">
+                      {row.email ?? row.inboxId}
+                    </p>
                     <p className="text-muted-foreground">{row.detail}</p>
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                      row.status === "registered"
-                        ? "bg-green-100 text-green-700"
-                        : "bg-red-100 text-red-700"
+                      row.status === 'registered'
+                        ? 'bg-green-100 text-green-700'
+                        : 'bg-red-100 text-red-700'
                     }`}
                   >
                     {row.status}
@@ -173,10 +203,10 @@ export function BulkRegisterSmartleadModal({
             disabled={selectedIds.length === 0 || registerSmartlead.isPending}
             className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {registerSmartlead.isPending ? "Pushing..." : "Push to Smartlead"}
+            {registerSmartlead.isPending ? 'Pushing...' : 'Push to Smartlead'}
           </button>
         </div>
       </div>
     </Modal>
-  );
+  )
 }

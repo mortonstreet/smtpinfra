@@ -28,6 +28,17 @@ const generateApiKey = (): string => {
   return `${prefix}${randomPart}`
 }
 
+const getSecretDecryptFailureMessage = (label: string): string =>
+  `${label} could not be decrypted. Re-save the API key or restore the ENCRYPTION_KEY that was used when it was saved.`
+
+const decryptStoredSecret = (encrypted: string, label: string): string => {
+  try {
+    return decrypt(encrypted)
+  } catch {
+    throw new Error(getSecretDecryptFailureMessage(label))
+  }
+}
+
 const slugifyName = (name: string): string => {
   return name
     .trim()
@@ -193,7 +204,7 @@ export const verifyClientSmartlead = async (
   }
 
   const result = await smartleadIntegration.verifyApiKey(
-    decrypt(client.smartleadApiKey),
+    decryptStoredSecret(client.smartleadApiKey, 'Client Smartlead API key'),
   )
 
   if (result.valid) {
@@ -308,7 +319,10 @@ export const verifyIntegration = async (
   }
 
   try {
-    const apiKey = decrypt(integration.apiKey)
+    const apiKey = decryptStoredSecret(
+      integration.apiKey,
+      `${provider} integration API key`,
+    )
 
     if (provider === 'smartlead') {
       const result = await smartleadIntegration.verifyApiKey(apiKey)
@@ -442,7 +456,17 @@ export const getDecryptedIntegrationKey = async (
 
     return null
   }
-  return decrypt(integration.apiKey)
+  try {
+    return decrypt(integration.apiKey)
+  } catch {
+    if (provider === 'smartlead' && config.smartlead.apiKey) {
+      return config.smartlead.apiKey
+    }
+
+    throw new Error(
+      getSecretDecryptFailureMessage(`${provider} integration API key`),
+    )
+  }
 }
 
 export const getSmartleadApiKeyForClient = async (
@@ -452,7 +476,23 @@ export const getSmartleadApiKeyForClient = async (
   if (clientId) {
     const client = await clientRepo.findById(organizationId, clientId)
     if (client?.smartleadApiKey && client.smartleadIsActive) {
-      return decrypt(client.smartleadApiKey)
+      try {
+        return decrypt(client.smartleadApiKey)
+      } catch {
+        const fallbackApiKey = await getDecryptedIntegrationKey(
+          organizationId,
+          'smartlead',
+        )
+        if (fallbackApiKey) {
+          return fallbackApiKey
+        }
+
+        throw new Error(
+          getSecretDecryptFailureMessage(
+            `Client "${client.name}" Smartlead API key`,
+          ),
+        )
+      }
     }
   }
 

@@ -587,6 +587,7 @@ export const sendInboxEmailController: AuthRequestHandler<
       messageId: result.messageId,
       threadId: 'threadId' in result ? result.threadId : undefined,
       emailId: 'emailId' in result ? result.emailId : undefined,
+      uniboxError: 'uniboxError' in result ? result.uniboxError : undefined,
     })
   } catch (error) {
     if (error instanceof Error && error.message === 'Inbox not found') {

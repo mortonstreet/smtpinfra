@@ -191,6 +191,11 @@ export const VerifyDomainDnsRequestSchema = z.object({
   domainId: z.string(),
 })
 
+export const BulkDomainInboxNameSchema = z.object({
+  firstName: z.string().trim().min(1),
+  lastName: z.string().trim().min(1),
+})
+
 export const BulkImportDomainsRequestSchema = z.object({
   organizationId: z.string(),
   csvContent: z.string().min(1),
@@ -199,15 +204,16 @@ export const BulkImportDomainsRequestSchema = z.object({
   skipExisting: z.boolean().default(true),
   waitForProvisioning: z.boolean().default(false),
   autoCreateInboxes: z.boolean().default(true),
-  inboxFirstName: z.string().trim().min(1).default('firstname'),
-  inboxLastName: z.string().trim().min(1).default('lastname'),
+  inboxNames: z.array(BulkDomainInboxNameSchema).max(4).optional(),
+  inboxFirstName: z.string().trim().min(1).optional(),
+  inboxLastName: z.string().trim().min(1).optional(),
 })
 
 export const BulkDomainOperationRequestSchema = z
   .object({
     organizationId: z.string(),
     domainIds: z.array(z.string()).min(1).max(1000),
-    action: z.enum(['assign_client', 'clear_client']),
+    action: z.enum(['assign_client', 'clear_client', 'delete']),
     clientId: z.string().optional(),
   })
   .superRefine((data, ctx) => {
@@ -288,9 +294,7 @@ export const DeleteInboxRequestSchema = z.object({
 
 export const BulkImportInboxesRequestSchema = z.object({
   organizationId: z.string(),
-  domains: z
-    .string()
-    .min(1, 'At least one domain is required'),
+  domains: z.string().min(1, 'At least one domain is required'),
   serverId: z.string().min(1, 'Server is required'),
   clientId: z.string().optional(),
   firstName: z.string().trim().min(1).default('firstname'),
@@ -355,9 +359,9 @@ export const BulkInboxOperationRequestSchema = z.object({
 export const BulkRegisterSmartleadRequestSchema = z.object({
   organizationId: z.string(),
   inboxIds: z.array(z.string()).min(1).max(100),
-  totalWarmupPerDay: z.number().int().min(1).max(200).default(40),
-  dailyRampUp: z.number().int().min(1).max(20).default(5),
-  replyRatePercent: z.number().int().min(0).max(100).default(30),
+  totalWarmupPerDay: z.number().int().min(1).max(50).default(15),
+  dailyRampUp: z.number().int().min(5).max(20).default(5),
+  replyRatePercent: z.number().int().min(20).max(100).default(30),
 })
 
 export const SendInboxEmailRequestSchema = z.object({

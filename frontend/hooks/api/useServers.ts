@@ -138,6 +138,13 @@ export interface BulkInboxImportDnsRecords {
   mx: { priority: number; host: string }[]
 }
 
+export interface BulkInboxImportAttempt {
+  rowNumber: number
+  email?: string
+  status: 'created' | 'skipped' | 'failed'
+  detail: string
+}
+
 export interface BulkInboxImportDomainResult {
   domain: string
   status: 'created' | 'skipped' | 'failed'
@@ -155,6 +162,7 @@ export interface BulkInboxImportDomainResult {
     skipped: number
     failed: number
     emails: string[]
+    results?: BulkInboxImportAttempt[]
   }
 }
 
@@ -275,7 +283,7 @@ interface UpdateDomainData {
 }
 
 interface BulkDomainOperationData {
-  action: 'assign_client' | 'clear_client'
+  action: 'assign_client' | 'clear_client' | 'delete'
   domainIds: string[]
   clientId?: string
 }
@@ -341,6 +349,10 @@ interface BulkImportDomainsData {
   skipExisting?: boolean
   waitForProvisioning?: boolean
   autoCreateInboxes?: boolean
+  inboxNames?: Array<{
+    firstName: string
+    lastName: string
+  }>
   inboxFirstName?: string
   inboxLastName?: string
 }

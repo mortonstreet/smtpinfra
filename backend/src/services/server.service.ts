@@ -16,6 +16,7 @@ import {
   publishPlatformARecord,
   setHetznerReverseDnsForIp,
 } from '@/services/infrastructure.service'
+import { resolveMailServerNameservers } from '@/services/nameserver-topology'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -257,9 +258,13 @@ function parseSshConfig(value: unknown): ParsedSshConfig | null {
   return parseObject<ParsedSshConfig>(value)
 }
 
-function summarizeNameservers(value: unknown) {
+function summarizeNameservers(value: unknown, hostname?: string | null) {
   const sshConfig = parseSshConfig(value)
-  const nameservers = sshConfig?.nameservers ?? []
+  const nameservers =
+    hostname && hostname.trim()
+      ? (resolveMailServerNameservers(hostname, null, sshConfig?.nameservers) ??
+        [])
+      : (sshConfig?.nameservers ?? [])
   if (nameservers.length === 0) {
     return config.powerdns.nameservers.length > 0
       ? config.powerdns.nameservers.join(', ')
@@ -515,7 +520,7 @@ async function probeLocalSmtpListener(
 
   const sshConfig = parseSshConfig(server.sshConfig)
   const target = {
-    host: sshConfig?.host ?? server.hostname,
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
   }
   const command = `
@@ -833,10 +838,35 @@ function buildDisplayName(row: CsvRow, localPart: string): string {
   return derived || localPart
 }
 
-const DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME = 'firstname'
-const DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME = 'lastname'
+type BulkDomainInboxNameInput = {
+  firstName?: string
+  lastName?: string
+  displayName?: string
+}
 
-function formatDisplayNameSegment(value: string): string {
+type BulkDomainInboxIdentity = {
+  firstName: string
+  lastName: string
+  displayName: string
+}
+
+type BulkDomainInboxLocalPart = {
+  localPart: string
+  displayName: string
+}
+
+const BULK_DOMAIN_LOCAL_PART_BUILDERS = [
+  (identity: BulkDomainInboxIdentity) =>
+    `${identity.firstName.slice(0, 1)}${identity.lastName}`,
+  (identity: BulkDomainInboxIdentity) =>
+    [identity.firstName, identity.lastName].filter(Boolean).join('.'),
+  (identity: BulkDomainInboxIdentity) => identity.firstName,
+  (identity: BulkDomainInboxIdentity) =>
+    `${identity.firstName}${identity.lastName}`,
+] as const
+
+function formatDisplayNameSegment(value: string | undefined): string {
+  if (!value) return ''
   return value
     .replace(/[._-]+/g, ' ')
     .split(/\s+/)
@@ -845,37 +875,21 @@ function formatDisplayNameSegment(value: string): string {
     .join(' ')
 }
 
-function resolveBulkDomainInboxIdentity(
-  row: CsvRow,
-  data: {
-    inboxFirstName?: string
-    inboxLastName?: string
-  },
-) {
-  const rawFirstName =
-    pickField(row, ['inboxFirstName', 'firstName', 'first']) ??
-    data.inboxFirstName ??
-    DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME
-  const rawLastName =
-    pickField(row, ['inboxLastName', 'lastName', 'last']) ??
-    data.inboxLastName ??
-    DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME
-  const firstName =
-    sanitizeLocalPartSegment(rawFirstName) ||
-    DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME
-  const lastName =
-    sanitizeLocalPartSegment(rawLastName) || DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME
-  const explicitDisplayName = pickField(row, [
-    'displayName',
-    'senderName',
-    'fullName',
-  ])
+function createBulkDomainInboxIdentity(
+  input: BulkDomainInboxNameInput,
+): BulkDomainInboxIdentity | null {
+  const rawFirstName = input.firstName?.trim()
+  const rawLastName = input.lastName?.trim()
+  const firstName = sanitizeLocalPartSegment(rawFirstName)
+  const lastName = sanitizeLocalPartSegment(rawLastName)
+
+  if (!firstName || !lastName) return null
 
   return {
     firstName,
     lastName,
     displayName:
-      explicitDisplayName ??
+      input.displayName?.trim() ||
       [
         formatDisplayNameSegment(rawFirstName),
         formatDisplayNameSegment(rawLastName),
@@ -885,17 +899,114 @@ function resolveBulkDomainInboxIdentity(
   }
 }
 
-function buildStandardBulkDomainLocalParts(
-  identity: ReturnType<typeof resolveBulkDomainInboxIdentity>,
+function dedupeBulkDomainInboxIdentities(
+  identities: BulkDomainInboxIdentity[],
 ) {
-  const localParts = [
-    `${identity.firstName.slice(0, 1)}${identity.lastName}`,
-    [identity.firstName, identity.lastName].filter(Boolean).join('.'),
-    identity.firstName,
-    `${identity.firstName}${identity.lastName}`,
-  ].filter(Boolean)
+  const seen = new Set<string>()
 
-  return Array.from(new Set(localParts))
+  return identities.filter((identity) => {
+    const key = `${identity.firstName}:${identity.lastName}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
+function resolveRequestBulkDomainInboxIdentities(data: {
+  inboxNames?: BulkDomainInboxNameInput[]
+  inboxFirstName?: string
+  inboxLastName?: string
+}) {
+  const inputs =
+    data.inboxNames && data.inboxNames.length > 0
+      ? data.inboxNames
+      : data.inboxFirstName || data.inboxLastName
+        ? [
+            {
+              firstName: data.inboxFirstName,
+              lastName: data.inboxLastName,
+            },
+          ]
+        : []
+
+  return dedupeBulkDomainInboxIdentities(
+    inputs
+      .map((input) => createBulkDomainInboxIdentity(input))
+      .filter((identity): identity is BulkDomainInboxIdentity =>
+        Boolean(identity),
+      ),
+  ).slice(0, 4)
+}
+
+function resolveBulkDomainInboxIdentities(
+  row: CsvRow,
+  data: {
+    inboxNames?: BulkDomainInboxNameInput[]
+    inboxFirstName?: string
+    inboxLastName?: string
+  },
+) {
+  const rowFirstName = pickField(row, ['inboxFirstName', 'firstName', 'first'])
+  const rowLastName = pickField(row, ['inboxLastName', 'lastName', 'last'])
+  const rowDisplayName = pickField(row, [
+    'displayName',
+    'senderName',
+    'fullName',
+  ])
+
+  if (rowFirstName || rowLastName) {
+    const identity = createBulkDomainInboxIdentity({
+      firstName: rowFirstName,
+      lastName: rowLastName,
+      displayName: rowDisplayName,
+    })
+
+    if (!identity) {
+      throw new Error(
+        'Rows with inbox name overrides must include both firstName and lastName',
+      )
+    }
+
+    return [identity]
+  }
+
+  const identities = resolveRequestBulkDomainInboxIdentities(data)
+  if (identities.length === 0) {
+    throw new Error(
+      'Add at least one inbox name or include firstName and lastName columns',
+    )
+  }
+
+  if (rowDisplayName) {
+    return identities.map((identity) => ({
+      ...identity,
+      displayName: rowDisplayName,
+    }))
+  }
+
+  return identities
+}
+
+function buildStandardBulkDomainLocalParts(
+  identities: BulkDomainInboxIdentity[],
+): BulkDomainInboxLocalPart[] {
+  if (identities.length === 0) return []
+
+  const localParts = BULK_DOMAIN_LOCAL_PART_BUILDERS.map((build, index) => {
+    const identity = identities[index % identities.length]
+    return {
+      localPart: build(identity),
+      displayName: identity.displayName,
+    }
+  }).filter((entry) => entry.localPart)
+
+  const seen = new Set<string>()
+
+  return localParts.filter((entry) => {
+    if (seen.has(entry.localPart)) return false
+    seen.add(entry.localPart)
+    return true
+  })
 }
 
 function formatCountLabel(
@@ -1681,13 +1792,18 @@ export const testServerProvisioning = async (
 
   const sshConfig = parseSshConfig(server.sshConfig)
   const target = {
-    host: sshConfig?.host ?? server.hostname,
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
   }
   const nameservers =
-    sshConfig?.nameservers && sshConfig.nameservers.length > 0
-      ? sshConfig.nameservers
-      : config.powerdns.nameservers.map((host) => ({ host }))
+    resolveMailServerNameservers(
+      server.hostname,
+      server.ipAddress,
+      sshConfig?.nameservers,
+    ) ??
+    (config.powerdns.nameservers.length > 0
+      ? config.powerdns.nameservers.map((host) => ({ host }))
+      : [])
   const steps: ServerProvisioningTestStep[] = []
 
   const finalizeProvisioningResult = async (
@@ -2234,9 +2350,10 @@ export const getDomains = async (
     options,
   )
 
-  return domains.map(({ serverSshConfig, ...domain }) => ({
+  return domains.map(({ serverSshConfig, serverHostname, ...domain }) => ({
     ...domain,
-    nameserverSummary: summarizeNameservers(serverSshConfig),
+    serverHostname,
+    nameserverSummary: summarizeNameservers(serverSshConfig, serverHostname),
   }))
 }
 
@@ -2445,6 +2562,23 @@ export const updateDomain = async (
 
 export const bulkDomainOperation = async (data: BulkDomainOperationRequest) => {
   const domainIds = [...new Set(data.domainIds)]
+
+  if (data.action === 'delete') {
+    let deleted = 0
+
+    for (const domainId of domainIds) {
+      const removed = await deleteDomain(data.organizationId, domainId)
+      if (removed) deleted += 1
+    }
+
+    return {
+      success: true,
+      updated: deleted,
+      skipped: domainIds.length - deleted,
+      inboxesUpdated: 0,
+    }
+  }
+
   const clientId =
     data.action === 'assign_client'
       ? await ensureClientExists(data.organizationId, data.clientId ?? null)
@@ -3093,17 +3227,23 @@ async function createStandardInboxesForDomain(data: {
   domain: DomainRecord
   client?: ClientRecord
   request: {
+    inboxNames?: Array<{
+      firstName?: string
+      lastName?: string
+    }>
     inboxFirstName?: string
     inboxLastName?: string
   }
 }) {
-  const identity = resolveBulkDomainInboxIdentity(data.row, data.request)
+  const identities = resolveBulkDomainInboxIdentities(data.row, data.request)
   const results: BulkInboxImportResult[] = []
   let created = 0
   let skipped = 0
   let failed = 0
 
-  for (const localPart of buildStandardBulkDomainLocalParts(identity)) {
+  for (const { localPart, displayName } of buildStandardBulkDomainLocalParts(
+    identities,
+  )) {
     const email = buildEmail(localPart, data.domain.name)
     if (!email) {
       failed += 1
@@ -3137,7 +3277,7 @@ async function createStandardInboxesForDomain(data: {
         domainId: data.domain.id,
         ...(data.client ? { clientId: data.client.id } : {}),
         email,
-        displayName: identity.displayName || localPart,
+        displayName: displayName || localPart,
         sendingLimits: DEFAULT_INBOX_LIMITS,
       })
       const testResult = await testCreatedInboxConnection(
@@ -3459,21 +3599,6 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     existingDomains.map((d) => [d.name.toLowerCase(), d]),
   )
 
-  const identity = {
-    firstName:
-      sanitizeLocalPartSegment(data.firstName) ||
-      DEFAULT_BULK_DOMAIN_INBOX_FIRST_NAME,
-    lastName:
-      sanitizeLocalPartSegment(data.lastName) ||
-      DEFAULT_BULK_DOMAIN_INBOX_LAST_NAME,
-    displayName: [
-      formatDisplayNameSegment(data.firstName),
-      formatDisplayNameSegment(data.lastName),
-    ]
-      .filter(Boolean)
-      .join(' '),
-  }
-
   interface DomainResult {
     domain: string
     status: 'created' | 'skipped' | 'failed'
@@ -3485,6 +3610,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
       skipped: number
       failed: number
       emails: string[]
+      results: BulkInboxImportResult[]
     }
   }
 
@@ -3565,6 +3691,13 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
           dnsRecords = storedRecords as DomainProvisionResult['dnsRecords']
         }
       }
+      const storedDnsStatus = parseRecordObject(
+        (domain as { dnsStatus?: unknown }).dnsStatus,
+      )
+      const storedDnsSteps = Array.isArray(storedDnsStatus.provisionSteps)
+        ? (storedDnsStatus.provisionSteps as DomainProvisionResult['steps'])
+        : undefined
+      const dnsSteps = provisioning?.steps ?? storedDnsSteps
 
       const detail =
         domainStatus === 'created'
@@ -3578,7 +3711,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         status: domainStatus,
         detail: appendInboxSummary(detail, inboxResult),
         ...(dnsRecords ? { dnsRecords } : {}),
-        ...(provisioning?.steps ? { dnsSteps: provisioning.steps } : {}),
+        ...(dnsSteps ? { dnsSteps } : {}),
         inboxes: {
           created: inboxResult.created,
           skipped: inboxResult.skipped,
@@ -3586,6 +3719,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
           emails: inboxResult.results
             .filter((r) => r.email && r.status === 'created')
             .map((r) => r.email!),
+          results: inboxResult.results,
         },
       })
     } catch (error) {
@@ -3713,8 +3847,8 @@ export const toggleWarmup = async (
   const currentConfig = (inbox.warmupConfig as Record<string, unknown>) || {
     provider: 'seed_pool',
     dailyTarget: 50,
-    totalWarmupPerDay: 40,
-    dailyRampUp: 3,
+    totalWarmupPerDay: 15,
+    dailyRampUp: 5,
     replyRatePercent: 30,
   }
 
@@ -3754,12 +3888,46 @@ export const toggleWarmup = async (
           ? JSON.parse(server.smtpConfig)
           : server.smtpConfig
       ) as Record<string, unknown>
+      const imapConfig = server.imapConfig
+        ? ((typeof server.imapConfig === 'string'
+            ? JSON.parse(server.imapConfig)
+            : server.imapConfig) as Record<string, unknown>)
+        : null
 
       const imapCreds = inbox.imapCredentials
         ? ((typeof inbox.imapCredentials === 'string'
             ? JSON.parse(inbox.imapCredentials)
             : inbox.imapCredentials) as Record<string, unknown>)
         : null
+      const smtpUsername = (creds.username || creds.user) as string | undefined
+      const smtpPassword = (creds.password || creds.pass) as string | undefined
+      const imapUsername = (imapCreds?.username || imapCreds?.user) as
+        | string
+        | undefined
+      const imapPassword = (imapCreds?.password || imapCreds?.pass) as
+        | string
+        | undefined
+      const smtpHost =
+        server.hostname || (smtpConfig.host as string | undefined)
+      const imapHost =
+        server.hostname ||
+        (imapConfig?.host as string | undefined) ||
+        (imapCreds?.host as string | undefined) ||
+        smtpHost
+
+      if (!smtpHost) {
+        throw new Error('SMTP host is missing for this inbox server')
+      }
+
+      if (!smtpUsername || !smtpPassword) {
+        throw new Error('SMTP credentials are missing for this inbox')
+      }
+
+      if (!imapUsername || !imapPassword || !imapHost) {
+        throw new Error(
+          'IMAP credentials are missing for this inbox. Re-run mailbox provisioning or configure IMAP before pushing to Smartlead.',
+        )
+      }
 
       // Register / update the account in Smartlead
       smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
@@ -3768,32 +3936,31 @@ export const toggleWarmup = async (
           email: inbox.email,
           displayName: inbox.displayName,
           smtp: {
-            host: smtpConfig.host as string,
+            host: smtpHost,
             port: (smtpConfig.port as number) || 587,
             secure: Boolean(smtpConfig.secure),
-            username: (creds.username || creds.user) as string,
-            password: (creds.password || creds.pass) as string,
+            username: smtpUsername,
+            password: smtpPassword,
           },
-          ...(imapCreds
-            ? {
-                imap: {
-                  host: imapCreds.host as string,
-                  port: (imapCreds.port as number) || 993,
-                  username: (imapCreds.username || imapCreds.user) as string,
-                  password: (imapCreds.password || imapCreds.pass) as string,
-                },
-              }
-            : {}),
-          totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
-          dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
+          imap: {
+            host: imapHost,
+            port:
+              (imapConfig?.port as number | undefined) ??
+              (imapCreds?.port as number | undefined) ??
+              993,
+            username: imapUsername,
+            password: imapPassword,
+          },
+          totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
+          dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
           replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
         },
       )
     } else if (smartleadAccountId) {
       // Pause warmup in Smartlead — all 4 fields are required by the API
       await smartleadIntegration.pauseWarmup(apiKey, smartleadAccountId, {
-        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 40,
-        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 3,
+        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
+        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
         replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
       })
     }

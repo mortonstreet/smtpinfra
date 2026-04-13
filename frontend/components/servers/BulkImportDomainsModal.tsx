@@ -1,7 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Upload, FileSpreadsheet } from 'lucide-react'
+import { Upload, FileSpreadsheet, Plus, X } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import {
   useBulkImportDomains,
@@ -19,6 +19,40 @@ interface BulkImportDomainsModalProps {
   clientId?: string
 }
 
+type InboxNameField = {
+  id: string
+  firstName: string
+  lastName: string
+}
+
+const MAX_INBOX_NAMES = 4
+const INITIAL_INBOX_NAMES: InboxNameField[] = [
+  { id: 'inbox-name-1', firstName: '', lastName: '' },
+]
+
+function normalizeHeaderKey(value: string) {
+  return value.replace(/[^a-z0-9]/gi, '').toLowerCase()
+}
+
+function csvHasInboxNameHeaders(csvContent: string) {
+  const firstLine = csvContent
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean)
+
+  if (!firstLine) return false
+
+  const headers = firstLine.split(',').map(normalizeHeaderKey)
+  const hasFirstName = headers.some((header) =>
+    ['firstname', 'first', 'inboxfirstname'].includes(header),
+  )
+  const hasLastName = headers.some((header) =>
+    ['lastname', 'last', 'inboxlastname'].includes(header),
+  )
+
+  return hasFirstName && hasLastName
+}
+
 export default function BulkImportDomainsModal({
   isOpen,
   onClose,
@@ -33,8 +67,9 @@ export default function BulkImportDomainsModal({
   const [clientSearch, setClientSearch] = useState('')
   const [csvContent, setCsvContent] = useState('')
   const [skipExisting, setSkipExisting] = useState(true)
-  const [inboxFirstName, setInboxFirstName] = useState('firstname')
-  const [inboxLastName, setInboxLastName] = useState('lastname')
+  const [inboxNames, setInboxNames] =
+    useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
+  const [nextInboxNameId, setNextInboxNameId] = useState(2)
   const [result, setResult] = useState<BulkDomainImportSummary | null>(null)
 
   const { data: servers, isLoading: serversLoading } = useServers(undefined, {
@@ -47,20 +82,60 @@ export default function BulkImportDomainsModal({
   )
   const importDomains = useBulkImportDomains()
 
+  const completeInboxNames = useMemo(() => {
+    const seen = new Set<string>()
+
+    return inboxNames
+      .map((name) => ({
+        firstName: name.firstName.trim(),
+        lastName: name.lastName.trim(),
+      }))
+      .filter((name) => name.firstName && name.lastName)
+      .filter((name) => {
+        const key = `${name.firstName.toLowerCase()}:${name.lastName.toLowerCase()}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, MAX_INBOX_NAMES)
+  }, [inboxNames])
+
+  const hasPartialInboxName = useMemo(
+    () =>
+      inboxNames.some((name) => {
+        const hasFirstName = Boolean(name.firstName.trim())
+        const hasLastName = Boolean(name.lastName.trim())
+        return (hasFirstName || hasLastName) && !(hasFirstName && hasLastName)
+      }),
+    [inboxNames],
+  )
+
+  const hasCsvNameHeaders = useMemo(
+    () => csvHasInboxNameHeaders(csvContent),
+    [csvContent],
+  )
+
   const canSubmit = useMemo(() => {
     return Boolean(
       csvContent.trim() &&
         (serverId || selectedServerId) &&
-        inboxFirstName.trim() &&
-        inboxLastName.trim(),
+        !hasPartialInboxName &&
+        (completeInboxNames.length > 0 || hasCsvNameHeaders),
     )
-  }, [csvContent, inboxFirstName, inboxLastName, selectedServerId, serverId])
+  }, [
+    completeInboxNames.length,
+    csvContent,
+    hasCsvNameHeaders,
+    hasPartialInboxName,
+    selectedServerId,
+    serverId,
+  ])
 
   const handleClose = () => {
     setCsvContent('')
     setSkipExisting(true)
-    setInboxFirstName('firstname')
-    setInboxLastName('lastname')
+    setInboxNames(INITIAL_INBOX_NAMES)
+    setNextInboxNameId(2)
     setResult(null)
     setSelectedServerId(serverId ?? '')
     setSelectedClientId(clientId ?? '')
@@ -87,6 +162,43 @@ export default function BulkImportDomainsModal({
     setResult(null)
   }
 
+  const handleInboxNameChange = (
+    id: string,
+    field: 'firstName' | 'lastName',
+    value: string,
+  ) => {
+    setInboxNames((current) =>
+      current.map((name) =>
+        name.id === id ? { ...name, [field]: value } : name,
+      ),
+    )
+    setResult(null)
+  }
+
+  const handleAddInboxName = () => {
+    if (inboxNames.length >= MAX_INBOX_NAMES) return
+
+    setInboxNames((current) => [
+      ...current,
+      {
+        id: `inbox-name-${nextInboxNameId}`,
+        firstName: '',
+        lastName: '',
+      },
+    ])
+    setNextInboxNameId((current) => current + 1)
+    setResult(null)
+  }
+
+  const handleRemoveInboxName = (id: string) => {
+    setInboxNames((current) =>
+      current.length === 1
+        ? INITIAL_INBOX_NAMES
+        : current.filter((name) => name.id !== id),
+    )
+    setResult(null)
+  }
+
   const handleImport = async () => {
     try {
       const response = await importDomains.mutateAsync({
@@ -96,8 +208,9 @@ export default function BulkImportDomainsModal({
         skipExisting,
         waitForProvisioning: true,
         autoCreateInboxes: true,
-        inboxFirstName,
-        inboxLastName,
+        ...(completeInboxNames.length > 0
+          ? { inboxNames: completeInboxNames }
+          : {}),
       })
 
       setResult(response)
@@ -217,16 +330,7 @@ export default function BulkImportDomainsModal({
               provisioned together.
             </p>
             <p className="mt-1">
-              Standard inboxes:{' '}
-              <code className="rounded bg-muted px-1 py-0.5">flastname</code>,{' '}
-              <code className="rounded bg-muted px-1 py-0.5">
-                firstname.lastname
-              </code>
-              , <code className="rounded bg-muted px-1 py-0.5">firstname</code>,{' '}
-              <code className="rounded bg-muted px-1 py-0.5">
-                firstnamelastname
-              </code>
-              .
+              The four inbox patterns are split across the names you add.
             </p>
           </div>
         </div>
@@ -237,26 +341,80 @@ export default function BulkImportDomainsModal({
           </summary>
           <div className="mt-3 space-y-4">
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-foreground">
-                Standard inbox names
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  value={inboxFirstName}
-                  onChange={(event) => setInboxFirstName(event.target.value)}
-                  placeholder="firstname"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                />
-                <input
-                  value={inboxLastName}
-                  onChange={(event) => setInboxLastName(event.target.value)}
-                  placeholder="lastname"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                />
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-sm font-medium text-foreground">
+                  Inbox names
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddInboxName}
+                  disabled={inboxNames.length >= MAX_INBOX_NAMES}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add name
+                </button>
+              </div>
+              <div className="space-y-2">
+                <div className="grid gap-3 px-0.5 text-xs text-muted-foreground sm:grid-cols-[1fr_1fr_36px]">
+                  <span>First</span>
+                  <span>Last</span>
+                  <span className="sr-only">Remove</span>
+                </div>
+                {inboxNames.map((name) => (
+                  <div
+                    key={name.id}
+                    className="grid items-center gap-3 sm:grid-cols-[1fr_1fr_36px]"
+                  >
+                    <input
+                      value={name.firstName}
+                      onChange={(event) =>
+                        handleInboxNameChange(
+                          name.id,
+                          'firstName',
+                          event.target.value,
+                        )
+                      }
+                      aria-label="Inbox first name"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    />
+                    <input
+                      value={name.lastName}
+                      onChange={(event) =>
+                        handleInboxNameChange(
+                          name.id,
+                          'lastName',
+                          event.target.value,
+                        )
+                      }
+                      aria-label="Inbox last name"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveInboxName(name.id)}
+                      disabled={
+                        inboxNames.length === 1 &&
+                        !name.firstName.trim() &&
+                        !name.lastName.trim()
+                      }
+                      aria-label="Remove inbox name"
+                      className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                Used for rows without firstName and lastName columns.
+                Add up to four names. With two names, each gets two inboxes per
+                domain.
               </p>
+              {hasPartialInboxName && (
+                <p className="text-xs text-red-600">
+                  Complete both fields for each name before provisioning.
+                </p>
+              )}
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">

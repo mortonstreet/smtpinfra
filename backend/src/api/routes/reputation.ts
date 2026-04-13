@@ -22,8 +22,17 @@ import {
   ListAlertsRequestSchema,
   AcknowledgeAlertRequestSchema,
   DismissAlertRequestSchema,
+  RblDelistRequestSchema,
+  RblDiscoverRequestSchema,
+  RblEventsRequestSchema,
+  RblInfrastructureCheckRequestSchema,
+  RblOrganizationRequestSchema,
+  RblRunCheckRequestSchema,
+  RblTargetCreateRequestSchema,
+  RblTargetRequestSchema,
 } from '@shared/types/src'
 import * as reputationController from '@/api/controllers/reputation.controller'
+import * as rblMonitorController from '@/api/controllers/rbl-monitor.controller'
 
 const router = Router()
 
@@ -37,6 +46,90 @@ router.get(
   validateAndMerge(ListIpReputationsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getOverviewStats),
+)
+
+// ==========================================
+// Infrastructure RBL Monitor Routes
+// ==========================================
+
+router.get(
+  '/:organizationId/infra/status',
+  withBetterAuth,
+  validateAndMerge(RblOrganizationRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.getStatus),
+)
+
+router.get(
+  '/:organizationId/infra/status/:target',
+  withBetterAuth,
+  validateAndMerge(RblTargetRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.getTargetStatus),
+)
+
+router.get(
+  '/:organizationId/infra/events',
+  withBetterAuth,
+  validateAndMerge(RblEventsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.getEvents),
+)
+
+router.get(
+  '/:organizationId/infra/targets',
+  withBetterAuth,
+  validateAndMerge(RblOrganizationRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.getTargets),
+)
+
+router.post(
+  '/:organizationId/infra/targets',
+  withBetterAuth,
+  validateAndMerge(RblTargetCreateRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.addTarget),
+)
+
+router.delete(
+  '/:organizationId/infra/targets/:target',
+  withBetterAuth,
+  validateAndMerge(RblTargetRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.removeTarget),
+)
+
+router.post(
+  '/:organizationId/infra/discover',
+  withBetterAuth,
+  validateAndMerge(RblDiscoverRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.discover),
+)
+
+router.post(
+  '/:organizationId/infra/check',
+  withBetterAuth,
+  validateAndMerge(RblRunCheckRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.runCheck),
+)
+
+router.post(
+  '/:organizationId/infra/check/infrastructure',
+  withBetterAuth,
+  validateAndMerge(RblInfrastructureCheckRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.checkInfrastructure),
+)
+
+router.get(
+  '/:organizationId/infra/delist/:target/:rbl',
+  withBetterAuth,
+  validateAndMerge(RblDelistRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(rblMonitorController.getDelistUrl),
 )
 
 // ==========================================

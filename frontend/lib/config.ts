@@ -140,6 +140,19 @@ export const ENDPOINTS = {
       DISMISS: (orgId: string, alertId: string) =>
         `/reputation/${orgId}/alerts/${alertId}`,
     },
+    INFRA: {
+      STATUS: (orgId: string) => `/reputation/${orgId}/infra/status`,
+      TARGET_STATUS: (orgId: string, target: string) =>
+        `/reputation/${orgId}/infra/status/${encodeURIComponent(target)}`,
+      EVENTS: (orgId: string) => `/reputation/${orgId}/infra/events`,
+      TARGETS: (orgId: string) => `/reputation/${orgId}/infra/targets`,
+      DISCOVER: (orgId: string) => `/reputation/${orgId}/infra/discover`,
+      CHECK: (orgId: string) => `/reputation/${orgId}/infra/check`,
+      CHECK_INFRASTRUCTURE: (orgId: string) =>
+        `/reputation/${orgId}/infra/check/infrastructure`,
+      DELIST: (orgId: string, target: string, rbl: string) =>
+        `/reputation/${orgId}/infra/delist/${encodeURIComponent(target)}/${encodeURIComponent(rbl)}`,
+    },
   },
   DASHBOARD: {
     OVERVIEW: (orgId: string) => `/dashboard/${orgId}/overview`,
@@ -455,6 +468,21 @@ export const QUERY_KEYS = {
     ['reputation', 'deliverability', orgId, provider] as const,
   reputationAlerts: (orgId?: string) =>
     ['reputation', 'alerts', orgId] as const,
+  rblStatus: (orgId?: string) =>
+    ['reputation', 'rbl', 'status', orgId] as const,
+  rblTargetStatus: (orgId?: string, target?: string) =>
+    target
+      ? (['reputation', 'rbl', 'target-status', orgId, target] as const)
+      : (['reputation', 'rbl', 'target-status', orgId] as const),
+  rblEvents: (
+    orgId?: string,
+    filters?: { limit?: number; event_type?: string },
+  ) =>
+    filters
+      ? (['reputation', 'rbl', 'events', orgId, filters] as const)
+      : (['reputation', 'rbl', 'events', orgId] as const),
+  rblTargets: (orgId?: string) =>
+    ['reputation', 'rbl', 'targets', orgId] as const,
   dashboardOverview: (orgId?: string, start?: string, end?: string) =>
     ['dashboard', 'overview', orgId, start, end] as const,
   dashboardTimeline: (

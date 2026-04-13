@@ -223,3 +223,112 @@ export type AlertType =
   | 'auth_failure'
 export type AlertSeverity = 'critical' | 'warning' | 'info'
 export type ResourceType = 'ip' | 'domain' | 'inbox'
+
+// ==========================================
+// Infrastructure RBL Monitor Types
+// ==========================================
+
+export type RblTargetType = 'ip' | 'domain'
+export type RblLookupStatus = 'listed' | 'clean' | 'error' | 'unknown'
+export type RblEventType = 'listed' | 'delisted'
+
+export interface RblStatusSummary {
+  ips_clean: number
+  ips_total: number
+  ips_listed: number
+  domains_clean: number
+  domains_total: number
+  domains_listed: number
+  active_listings: number
+  last_checked: string | null
+  abusix_enabled: boolean
+  rbls_total: number
+}
+
+export interface RblListing {
+  target: string
+  type: RblTargetType
+  rbl: string
+  response?: string | null
+  detected_at?: string | null
+  delist_url?: string | null
+}
+
+export interface RblTargetSummary {
+  value: string
+  type: RblTargetType
+  label?: string | null
+  listed_on: string[]
+  listed_count: number
+  error_count: number
+  clean: boolean
+  last_checked?: string | null
+}
+
+export interface RblMonitorStatus {
+  summary: RblStatusSummary
+  listings: RblListing[]
+  targets: RblTargetSummary[]
+}
+
+export interface RblTargetRblStatus {
+  rbl: string
+  status: RblLookupStatus
+  listed: boolean
+  response?: string | null
+  error?: string | null
+  last_checked?: string | null
+  delist_url?: string | null
+}
+
+export interface RblTargetStatus {
+  target: string
+  type: RblTargetType
+  label?: string | null
+  clean: boolean
+  listed_count: number
+  error_count: number
+  last_checked?: string | null
+  rbls: RblTargetRblStatus[]
+}
+
+export interface RblEvent {
+  id: number
+  target: string
+  target_type: RblTargetType
+  rbl: string
+  event: RblEventType
+  response?: string | null
+  detected_at: string
+}
+
+export interface RblTarget {
+  id: number
+  value: string
+  type: RblTargetType
+  label?: string | null
+  active: boolean
+  organization_id?: string | null
+  client_id?: string | null
+  metadata?: Record<string, unknown>
+  created_at: string
+}
+
+export interface RblCheckSummary {
+  checked_targets: number
+  checked_rbls: number
+  listed: number
+  errors: number
+  new_events: number
+  events: Array<Record<string, unknown>>
+}
+
+export interface RblDiscoverResponse {
+  discovered: number
+  inserted: number
+  targets: Array<{
+    value: string
+    type: RblTargetType
+    label?: string
+  }>
+}

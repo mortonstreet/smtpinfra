@@ -44,6 +44,7 @@ const envSchema = z.object({
   RESEND_FROM_NAME: z.string().default('SMTP INFRA'),
   SMARTLEAD_API_KEY: z.string().optional(),
   MCP_API_KEY: z.string().default(''),
+  RBL_MONITOR_URL: z.string().url().default('http://localhost:8001'),
   PDNS_API_KEY: z.string().optional(),
   PDNS_NAMESERVERS: z.string().default('ns1.smtpinfra.com,ns2.smtpinfra.com'),
   PDNS_TARGETS: z.string().optional(),
@@ -168,6 +169,9 @@ export const config = {
   },
   mcp: {
     apiKey: env.MCP_API_KEY,
+  },
+  rblMonitor: {
+    url: env.RBL_MONITOR_URL,
   },
   pusher: {
     enabled: env.PUSHER_ENABLED,

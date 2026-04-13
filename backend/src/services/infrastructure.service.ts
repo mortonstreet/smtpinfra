@@ -378,7 +378,8 @@ export const getAdvertisedNameservers = async (
     if (nameservers.length > 0) return nameservers
   }
 
-  const activeTargets = await listActiveDnsTargetsForProvisioning(organizationId)
+  const activeTargets =
+    await listActiveDnsTargetsForProvisioning(organizationId)
   const targetNameservers = activeTargets
     .map((target) => target.nameserverHost)
     .filter((host): host is string => Boolean(host?.trim()))

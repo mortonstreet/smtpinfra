@@ -2659,20 +2659,28 @@ export const completeDomainProvisioning = async (
     }
   }
 
-  const dnsRecords = {
-    ...(data.dnsRecords || {}),
-    a: result.dnsRecords.a ?? undefined,
-    nameservers: result.dnsRecords.nameservers,
-    spf: result.dnsRecords.spf,
-    dkim: result.dnsRecords.dkim
-      ? {
-          selector: result.dnsRecords.dkim.selector,
-          publicKey: result.dnsRecords.dkim.publicKey,
-          host: result.dnsRecords.dkim.host,
-        }
-      : undefined,
-    dmarc: result.dnsRecords.dmarc,
-    mx: result.dnsRecords.mx,
+  const dnsRecords: Record<string, unknown> = { ...(data.dnsRecords || {}) }
+  if (result.dnsRecords.a) {
+    dnsRecords.a = result.dnsRecords.a
+  }
+  if (result.dnsRecords.nameservers.length > 0) {
+    dnsRecords.nameservers = result.dnsRecords.nameservers
+  }
+  if (result.dnsRecords.spf) {
+    dnsRecords.spf = result.dnsRecords.spf
+  }
+  if (result.dnsRecords.dkim) {
+    dnsRecords.dkim = {
+      selector: result.dnsRecords.dkim.selector,
+      publicKey: result.dnsRecords.dkim.publicKey,
+      host: result.dnsRecords.dkim.host,
+    }
+  }
+  if (result.dnsRecords.dmarc) {
+    dnsRecords.dmarc = result.dnsRecords.dmarc
+  }
+  if (result.dnsRecords.mx.length > 0) {
+    dnsRecords.mx = result.dnsRecords.mx
   }
 
   const failedSteps = result.steps.filter((step) => !step.success)

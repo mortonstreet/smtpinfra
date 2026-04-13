@@ -375,6 +375,43 @@ export default function DomainsPage() {
     }
   }
 
+  const handleBulkProvision = async () => {
+    let repaired = 0
+    let warned = 0
+    let failed = 0
+
+    for (const domainId of selectedVisibleIds) {
+      try {
+        const result = await provisionDns.mutateAsync(domainId)
+        if (result.provisioning.success) {
+          repaired += 1
+        } else {
+          warned += 1
+        }
+      } catch {
+        failed += 1
+      }
+    }
+
+    if (failed > 0) {
+      toast.warning(
+        `DNS repair finished: ${repaired} repaired, ${warned} warning${warned === 1 ? '' : 's'}, ${failed} failed`,
+      )
+      return
+    }
+
+    if (warned > 0) {
+      toast.warning(
+        `DNS repair finished with ${warned} warning${warned === 1 ? '' : 's'}`,
+      )
+      return
+    }
+
+    toast.success(
+      `Repaired DNS for ${repaired} domain${repaired === 1 ? '' : 's'}`,
+    )
+  }
+
   const clearFilters = () => {
     setDomainSearch('')
     setServerFilterId(undefined)
@@ -537,6 +574,15 @@ export default function DomainsPage() {
                 className="h-10 rounded-lg border border-border px-4 text-sm transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Clear client
+              </button>
+              <button
+                type="button"
+                onClick={handleBulkProvision}
+                disabled={provisionDns.isPending}
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-border px-4 text-sm transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Wrench className="h-4 w-4" />
+                Repair DNS
               </button>
               <button
                 type="button"

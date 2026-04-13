@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" role="img" aria-labelledby="title desc">
+  <title id="title">Smartlead</title>
+  <desc id="desc">Smartlead app icon</desc>
+  <rect width="300" height="300" fill="#6651ed" />
+  <path
+    fill="#fff"
+    d="M90 81c-28 0-47 20-47 47s19 47 47 47c15 0 23-8 23-23v-48c0-15-8-23-23-23Z"
+  />
+  <path
+    fill="#fff"
+    d="M90 188h36v49c0 11-8 19-18 19s-18-8-18-19v-49Z"
+  />
+  <path
+    fill="#fff"
+    d="M133 78 199 47c9-4 19 3 19 13v137c0 10-11 17-20 12l-66-33c-6-3-9-8-9-14v-7c0-5 3-9 8-10l38-11c7-2 7-12 0-14l-38-12c-5-2-8-6-8-11v-7c0-6 4-10 10-12Z"
+  />
+  <path
+    fill="#fff"
+    d="M228 108c18 0 30 12 30 30s-12 29-30 29v-59Z"
+  />
+</svg>

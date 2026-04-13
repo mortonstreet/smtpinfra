@@ -14,6 +14,12 @@ import {
   IpReputationHistoryPoint,
   DomainHealthHistoryPoint,
   WarmupHistoryPoint,
+  RblCheckSummary,
+  RblDiscoverResponse,
+  RblEvent,
+  RblMonitorStatus,
+  RblTarget,
+  RblTargetStatus,
 } from '@shared/types/src'
 
 // ==========================================
@@ -371,5 +377,199 @@ export function useDismissAlert() {
         queryKey: QUERY_KEYS.reputationOverview(orgId),
       })
     },
+  })
+}
+
+// ==========================================
+// Infrastructure RBL Monitor Hooks
+// ==========================================
+
+const invalidateRblQueries = (
+  queryClient: ReturnType<typeof useQueryClient>,
+  orgId: string | undefined,
+) => {
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rblStatus(orgId) })
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rblTargetStatus(orgId) })
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rblEvents(orgId) })
+  queryClient.invalidateQueries({ queryKey: QUERY_KEYS.rblTargets(orgId) })
+}
+
+export function useRblStatus() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.rblStatus(orgId),
+    queryFn: async () => {
+      const result = await get<{ data: RblMonitorStatus }>(
+        ENDPOINTS.REPUTATION.INFRA.STATUS(orgId!),
+      )
+      return result.data
+    },
+    enabled: !!orgId,
+    refetchInterval: 30000,
+  })
+}
+
+export function useRblTargetStatus(target: string | undefined) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.rblTargetStatus(orgId, target),
+    queryFn: async () => {
+      const result = await get<{ data: RblTargetStatus }>(
+        ENDPOINTS.REPUTATION.INFRA.TARGET_STATUS(orgId!, target!),
+      )
+      return result.data
+    },
+    enabled: !!orgId && !!target,
+  })
+}
+
+export function useRblEvents(filters?: {
+  limit?: number
+  event_type?: 'listed' | 'delisted'
+}) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.rblEvents(orgId, filters),
+    queryFn: async () => {
+      const params = new URLSearchParams()
+      if (filters?.limit) params.set('limit', String(filters.limit))
+      if (filters?.event_type) params.set('event_type', filters.event_type)
+      const query = params.toString()
+      const result = await get<{ data: RblEvent[] }>(
+        `${ENDPOINTS.REPUTATION.INFRA.EVENTS(orgId!)}${query ? `?${query}` : ''}`,
+      )
+      return result.data
+    },
+    enabled: !!orgId,
+    refetchInterval: 60000,
+  })
+}
+
+export function useRblTargets() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.rblTargets(orgId),
+    queryFn: async () => {
+      const result = await get<{ data: RblTarget[] }>(
+        ENDPOINTS.REPUTATION.INFRA.TARGETS(orgId!),
+      )
+      return result.data
+    },
+    enabled: !!orgId,
+  })
+}
+
+export function useRunRblCheck() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (target?: string) => {
+      const params = new URLSearchParams()
+      if (target) params.set('target', target)
+      const query = params.toString()
+      const result = await post<{ data: RblCheckSummary }>(
+        `${ENDPOINTS.REPUTATION.INFRA.CHECK(orgId!)}${query ? `?${query}` : ''}`,
+      )
+      return result.data
+    },
+    onSuccess: () => invalidateRblQueries(queryClient, orgId),
+  })
+}
+
+export function useRunRblInfrastructureCheck() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (targetType: 'ip' | 'domain' | 'all' = 'all') => {
+      const result = await post<{ data: RblCheckSummary }>(
+        `${ENDPOINTS.REPUTATION.INFRA.CHECK_INFRASTRUCTURE(orgId!)}?target_type=${targetType}`,
+      )
+      return result.data
+    },
+    onSuccess: () => invalidateRblQueries(queryClient, orgId),
+  })
+}
+
+export function useDiscoverRblTargets() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (domains: string[]) => {
+      const result = await post<{ data: RblDiscoverResponse }>(
+        ENDPOINTS.REPUTATION.INFRA.DISCOVER(orgId!),
+        { domains },
+      )
+      return result.data
+    },
+    onSuccess: () => invalidateRblQueries(queryClient, orgId),
+  })
+}
+
+export function useAddRblTarget() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (body: {
+      value: string
+      type: 'ip' | 'domain'
+      label?: string
+    }) => {
+      const result = await post<{ data: RblTarget }>(
+        ENDPOINTS.REPUTATION.INFRA.TARGETS(orgId!),
+        body,
+      )
+      return result.data
+    },
+    onSuccess: () => invalidateRblQueries(queryClient, orgId),
+  })
+}
+
+export function useRemoveRblTarget() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: async (target: string) => {
+      await del<{ success: boolean }>(
+        `${ENDPOINTS.REPUTATION.INFRA.TARGETS(orgId!)}/${encodeURIComponent(target)}`,
+      )
+    },
+    onSuccess: () => invalidateRblQueries(queryClient, orgId),
+  })
+}
+
+export function useRblDelistUrl(
+  target: string | undefined,
+  rbl: string | undefined,
+) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: ['reputation', 'rbl', 'delist', orgId, target, rbl] as const,
+    queryFn: async () => {
+      const result = await get<{ data: { url: string | null } }>(
+        ENDPOINTS.REPUTATION.INFRA.DELIST(orgId!, target!, rbl!),
+      )
+      return result.data
+    },
+    enabled: !!orgId && !!target && !!rbl,
   })
 }

@@ -30,6 +30,43 @@ export interface FindThreadsOptions extends PaginationRequest {
   search?: string
 }
 
+const isOutboundEmail = (organizationId: string) =>
+  sql<boolean>`lower("fromAddress") in (select lower("email") from "inbox" where "organizationId" = ${organizationId})`
+
+const isInboundEmail = (organizationId: string) =>
+  sql<boolean>`not (${isOutboundEmail(organizationId)})`
+
+const threadIdsMatchingEmails = (
+  organizationId: string,
+  options: {
+    direction?: 'inbound' | 'outbound'
+    campaignOnly?: boolean
+    unreadOnly?: boolean
+  } = {},
+) => {
+  let query = db
+    .selectFrom('inbound_email')
+    .select('threadId')
+    .where('organizationId', '=', organizationId)
+    .where('isArchived', '=', false)
+
+  if (options.direction === 'outbound') {
+    query = query.where(isOutboundEmail(organizationId))
+  } else if (options.direction === 'inbound') {
+    query = query.where(isInboundEmail(organizationId))
+  }
+
+  if (options.campaignOnly) {
+    query = query.where('campaignId', 'is not', null)
+  }
+
+  if (options.unreadOnly) {
+    query = query.where('isRead', '=', false)
+  }
+
+  return query.distinct()
+}
+
 export const findThreads = async (
   options: FindThreadsOptions,
 ): Promise<PaginatedResponse<DBEmailThread>> => {
@@ -48,31 +85,74 @@ export const findThreads = async (
     .selectFrom('email_thread')
     .where('organizationId', '=', organizationId)
 
-  const organizationInboxEmails = db
-    .selectFrom('inbox')
-    .select('email')
-    .where('organizationId', '=', organizationId)
-
   // Apply view filters
-  if (view === 'starred') {
-    query = query.where('isStarred', '=', true)
-  } else if (view === 'archived') {
+  const selectedView = view ?? 'all'
+  if (selectedView === 'archived') {
     query = query.where('isArchived', '=', true)
-  } else if (view === 'sent') {
+  } else {
+    query = query.where('isArchived', '=', false)
+  }
+
+  if (selectedView === 'starred') {
+    query = query.where('isStarred', '=', true)
+  } else if (selectedView === 'important') {
+    query = query.where('isImportant', '=', true)
+  } else if (selectedView === 'snoozed') {
+    query = query.where('isSnoozed', '=', true)
+  } else if (selectedView === 'reminders') {
+    query = query.where('reminderAt', 'is not', null)
+  } else if (selectedView === 'untracked') {
     query = query
-      .where('isArchived', '=', false)
+      .where('isTracked', '=', false)
       .where(
         'id',
         'in',
-        db
-          .selectFrom('inbound_email')
-          .select('threadId')
-          .where('organizationId', '=', organizationId)
-          .where('fromAddress', 'in', organizationInboxEmails)
-          .distinct(),
+        threadIdsMatchingEmails(organizationId, { direction: 'inbound' }),
       )
-  } else if (view !== 'all') {
-    query = query.where('isArchived', '=', false)
+  } else if (selectedView === 'drafts') {
+    query = query.where(
+      'id',
+      'in',
+      db
+        .selectFrom('reply_draft')
+        .select('threadId')
+        .where('organizationId', '=', organizationId)
+        .where('status', '=', 'draft')
+        .distinct(),
+    )
+  } else if (selectedView === 'scheduled') {
+    query = query.where(
+      'id',
+      'in',
+      db
+        .selectFrom('reply_draft')
+        .select('threadId')
+        .where('organizationId', '=', organizationId)
+        .where('status', '=', 'scheduled')
+        .distinct(),
+    )
+  } else if (selectedView === 'sent') {
+    query = query.where(
+      'id',
+      'in',
+      threadIdsMatchingEmails(organizationId, { direction: 'outbound' }),
+    )
+  } else if (selectedView === 'inbox') {
+    query = query.where(
+      'id',
+      'in',
+      threadIdsMatchingEmails(organizationId, { direction: 'inbound' }),
+    )
+  } else if (selectedView === 'replies') {
+    query = query.where(
+      'id',
+      'in',
+      threadIdsMatchingEmails(organizationId, {
+        direction: 'inbound',
+        campaignOnly: true,
+        unreadOnly: true,
+      }),
+    )
   }
 
   // Filter by read status
@@ -94,7 +174,7 @@ export const findThreads = async (
     )
   }
 
-  // Filter by inbox (threads that have at least one email from this inbox)
+  // Filter by inbox (threads that have at least one email for this inbox)
   if (inboxId) {
     query = query.where(
       'id',
@@ -124,6 +204,56 @@ export const findThreads = async (
   const offset = (page - 1) * limit
   const threads = await query
     .selectAll()
+    .select([
+      sql<string>`(
+        select case
+          when lower(latest."fromAddress") in (
+            select lower("email") from "inbox" where "organizationId" = ${organizationId}
+          )
+            then 'outbound'
+          else 'inbound'
+        end
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailDirection'),
+      sql<string>`(
+        select latest."fromAddress"
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailFromAddress'),
+      sql<string>`(
+        select latest."toAddress"
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailToAddress'),
+      sql<string>`(
+        select latest."subject"
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailSubject'),
+      sql<string>`(
+        select latest."bodyPreview"
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailPreview'),
+      sql<boolean>`(
+        select latest."isRead"
+        from "inbound_email" latest
+        where latest."threadId" = "email_thread"."id"
+        order by latest."receivedAt" desc, latest."createdAt" desc
+        limit 1
+      )`.as('latestEmailIsRead'),
+    ])
     .orderBy('lastEmailAt', 'desc')
     .limit(limit)
     .offset(offset)
@@ -164,6 +294,7 @@ export const findThreadByContactEmail = async (
     .selectFrom('email_thread')
     .where('organizationId', '=', organizationId)
     .where('contactEmail', '=', contactEmail)
+    .orderBy('lastEmailAt', 'desc')
     .selectAll()
     .executeTakeFirst()
 }
@@ -267,22 +398,81 @@ export const findEmails = async (
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
 
-  const organizationInboxEmails = db
-    .selectFrom('inbox')
-    .select('email')
-    .where('organizationId', '=', organizationId)
-
   // Apply view filters
-  if (view === 'starred') {
-    query = query.where('isStarred', '=', true)
-  } else if (view === 'archived') {
+  const selectedView = view ?? 'all'
+  if (selectedView === 'archived') {
     query = query.where('isArchived', '=', true)
-  } else if (view === 'sent') {
-    query = query
-      .where('isArchived', '=', false)
-      .where('fromAddress', 'in', organizationInboxEmails)
-  } else if (view !== 'all') {
+  } else {
     query = query.where('isArchived', '=', false)
+  }
+
+  if (selectedView === 'starred') {
+    query = query.where('isStarred', '=', true)
+  } else if (selectedView === 'sent') {
+    query = query.where(isOutboundEmail(organizationId))
+  } else if (selectedView === 'inbox') {
+    query = query.where(isInboundEmail(organizationId))
+  } else if (selectedView === 'replies') {
+    query = query
+      .where(isInboundEmail(organizationId))
+      .where('campaignId', 'is not', null)
+      .where('isRead', '=', false)
+  } else if (selectedView === 'important') {
+    query = query.where(
+      'threadId',
+      'in',
+      db
+        .selectFrom('email_thread')
+        .select('id')
+        .where('organizationId', '=', organizationId)
+        .where('isImportant', '=', true),
+    )
+  } else if (selectedView === 'snoozed') {
+    query = query.where(
+      'threadId',
+      'in',
+      db
+        .selectFrom('email_thread')
+        .select('id')
+        .where('organizationId', '=', organizationId)
+        .where('isSnoozed', '=', true),
+    )
+  } else if (selectedView === 'reminders') {
+    query = query.where(
+      'threadId',
+      'in',
+      db
+        .selectFrom('email_thread')
+        .select('id')
+        .where('organizationId', '=', organizationId)
+        .where('reminderAt', 'is not', null),
+    )
+  } else if (selectedView === 'untracked') {
+    query = query
+      .where(isInboundEmail(organizationId))
+      .where(
+        'threadId',
+        'in',
+        db
+          .selectFrom('email_thread')
+          .select('id')
+          .where('organizationId', '=', organizationId)
+          .where('isTracked', '=', false),
+      )
+  } else if (selectedView === 'drafts' || selectedView === 'scheduled') {
+    query = query.where(
+      'threadId',
+      'in',
+      db
+        .selectFrom('reply_draft')
+        .select('threadId')
+        .where('organizationId', '=', organizationId)
+        .where(
+          'status',
+          '=',
+          selectedView === 'drafts' ? 'draft' : 'scheduled',
+        ),
+    )
   }
 
   // Filter by inbox
@@ -354,6 +544,21 @@ export const findEmailById = async (
     .selectFrom('inbound_email')
     .where('id', '=', emailId)
     .where('organizationId', '=', organizationId)
+    .selectAll()
+    .executeTakeFirst()
+}
+
+export const findEmailByMessageIds = async (
+  organizationId: string,
+  messageIds: string[],
+): Promise<DBInboundEmail | undefined> => {
+  if (messageIds.length === 0) return undefined
+
+  return db
+    .selectFrom('inbound_email')
+    .where('organizationId', '=', organizationId)
+    .where('messageId', 'in', messageIds)
+    .orderBy('receivedAt', 'desc')
     .selectAll()
     .executeTakeFirst()
 }
@@ -528,16 +733,12 @@ export interface UniboxStatsResult {
 export const getUniboxStats = async (
   organizationId: string,
 ): Promise<UniboxStatsResult> => {
-  const organizationInboxEmails = db
-    .selectFrom('inbox')
-    .select('email')
-    .where('organizationId', '=', organizationId)
-
   const unreadResult = await db
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
     .where('isRead', '=', false)
     .where('isArchived', '=', false)
+    .where(isInboundEmail(organizationId))
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 
@@ -545,7 +746,9 @@ export const getUniboxStats = async (
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
     .where('campaignId', 'is not', null)
-    .where('fromAddress', 'not in', organizationInboxEmails)
+    .where('isRead', '=', false)
+    .where('isArchived', '=', false)
+    .where(isInboundEmail(organizationId))
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 
@@ -559,7 +762,8 @@ export const getUniboxStats = async (
   const sentResult = await db
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
-    .where('fromAddress', 'in', organizationInboxEmails)
+    .where('isArchived', '=', false)
+    .where(isOutboundEmail(organizationId))
     .select(sql<number>`count(*)::int`.as('count'))
     .executeTakeFirst()
 
@@ -576,6 +780,8 @@ export interface InboxStatsResult {
   inboxEmail: string
   totalEmails: number
   unreadCount: number
+  repliesCount: number
+  sentCount: number
 }
 
 export const getInboxStats = async (
@@ -590,9 +796,27 @@ export const getInboxStats = async (
       'inbound_email.inboxId as inboxId',
       'inbox.email as inboxEmail',
       sql<number>`count(*)::int`.as('totalEmails'),
-      sql<number>`count(*) FILTER (WHERE "inbound_email"."isRead" = false)::int`.as(
-        'unreadCount',
-      ),
+      sql<number>`count(*) filter (
+        where "inbound_email"."isRead" = false
+          and "inbound_email"."isArchived" = false
+          and lower("inbound_email"."fromAddress") not in (
+            select lower("email") from "inbox" where "organizationId" = ${organizationId}
+          )
+      )::int`.as('unreadCount'),
+      sql<number>`count(*) filter (
+        where "inbound_email"."campaignId" is not null
+          and "inbound_email"."isRead" = false
+          and "inbound_email"."isArchived" = false
+          and lower("inbound_email"."fromAddress") not in (
+            select lower("email") from "inbox" where "organizationId" = ${organizationId}
+          )
+      )::int`.as('repliesCount'),
+      sql<number>`count(*) filter (
+        where "inbound_email"."isArchived" = false
+          and lower("inbound_email"."fromAddress") in (
+            select lower("email") from "inbox" where "organizationId" = ${organizationId}
+          )
+      )::int`.as('sentCount'),
     ])
     .execute()
 

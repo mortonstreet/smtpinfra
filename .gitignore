@@ -2,6 +2,9 @@ node_modules
 build
 dist
 .next
+.venv/
+.venv*/
+__pycache__/
 .env
 .env.local
 .env*.local

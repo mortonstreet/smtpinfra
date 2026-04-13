@@ -48,6 +48,7 @@ export interface ServerProvisioningStep {
     | 'mailbox_add_script'
     | 'mailbox_remove_script'
     | 'powerdns'
+    | 'authoritative_dns'
   success: boolean
   detail?: string
   error?: string
@@ -361,6 +362,10 @@ interface BulkImportInboxesData {
   domains: string
   serverId: string
   clientId?: string
+  inboxNames?: Array<{
+    firstName: string
+    lastName: string
+  }>
   firstName?: string
   lastName?: string
   skipExisting?: boolean
@@ -758,6 +763,37 @@ export function useDeleteDomain() {
       invalidateInboxLists(queryClient, orgId)
       invalidateInfrastructureCounts(queryClient, orgId)
       invalidateMailboxLists(queryClient, orgId)
+    },
+  })
+}
+
+export function useProvisionDomainDns() {
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (domainId: string) => {
+      return await post<{
+        domain?: Domain
+        provisioning: {
+          success: boolean
+          steps: Array<{
+            step: string
+            success: boolean
+            error?: string
+            detail?: string
+            target?: string
+          }>
+        }
+      }>(ENDPOINTS.DOMAINS.PROVISION(orgId!, domainId))
+    },
+    onSuccess: (_, domainId) => {
+      invalidateDomainLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId)
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.domain(orgId, domainId),
+      })
     },
   })
 }

@@ -1,0 +1,38 @@
+version: "3.9"
+
+services:
+  rbl-monitor:
+    build: .
+    container_name: rbl-monitor
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY}
+      ABUSIX_KEY: ${ABUSIX_KEY}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL}
+      SEED_DOMAINS: ${SEED_DOMAINS}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+
+  db:
+    image: postgres:16-alpine
+    container_name: rbl-monitor-db
+    environment:
+      POSTGRES_DB: rbl_monitor
+      POSTGRES_USER: rbl
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rbl -d rbl_monitor"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: always
+
+volumes:
+  pgdata:

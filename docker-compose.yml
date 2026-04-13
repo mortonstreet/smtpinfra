@@ -19,6 +19,24 @@ services:
       timeout: 5s
       retries: 5
 
+  rbl-monitor:
+    build:
+      context: ./rbl-monitor
+    container_name: dev-rbl-monitor
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - '8001:8000'
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/dev_db
+      SPAMHAUS_DQS_KEY: ${SPAMHAUS_DQS_KEY:-dev-dqs-key}
+      ABUSIX_KEY: ${ABUSIX_KEY:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      SEED_DOMAINS: ${SEED_DOMAINS:-}
+      LOG_LEVEL: ${RBL_MONITOR_LOG_LEVEL:-INFO}
+
   redis:
     image: redis:7-alpine
     container_name: dev-redis
@@ -159,4 +177,3 @@ volumes:
   redis_data:
   glitchtip_postgres_data:
   glitchtip_redis_data:
-

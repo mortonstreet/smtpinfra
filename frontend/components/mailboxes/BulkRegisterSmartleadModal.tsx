@@ -16,7 +16,7 @@ export function BulkRegisterSmartleadModal({
   onClose,
   selectedIds,
 }: BulkRegisterSmartleadModalProps) {
-  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(40);
+  const [totalWarmupPerDay, setTotalWarmupPerDay] = useState(15);
   const [dailyRampUp, setDailyRampUp] = useState(5);
   const [replyRatePercent, setReplyRatePercent] = useState(30);
   const [result, setResult] = useState<{
@@ -60,8 +60,8 @@ export function BulkRegisterSmartleadModal({
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title="Register Inboxes in Smartlead"
-      subtitle="This enables Smartlead warmup and syncs SMTP and IMAP credentials for the selected inboxes."
+      title="Push Inboxes to Smartlead"
+      subtitle="Upload inbox SMTP and IMAP credentials, then enable Smartlead warmup."
       className="max-w-2xl"
     >
       <div className="space-y-5">
@@ -70,7 +70,7 @@ export function BulkRegisterSmartleadModal({
             {selectedIds.length} inbox{selectedIds.length === 1 ? "" : "es"} selected
           </p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Smartlead requires a configured client or workspace API key and valid IMAP credentials for each mailbox.
+            Uses each inbox client Smartlead key when configured, then falls back to the workspace Smartlead integration.
           </p>
         </div>
 
@@ -80,9 +80,13 @@ export function BulkRegisterSmartleadModal({
             <input
               type="number"
               min={1}
-              max={200}
+              max={50}
               value={totalWarmupPerDay}
-              onChange={(event) => setTotalWarmupPerDay(Number(event.target.value) || 40)}
+              onChange={(event) =>
+                setTotalWarmupPerDay(
+                  Math.min(50, Math.max(1, Number(event.target.value) || 15)),
+                )
+              }
               className="w-full rounded-lg border border-border bg-background px-3 py-2"
             />
           </label>
@@ -91,10 +95,14 @@ export function BulkRegisterSmartleadModal({
             <span className="font-medium text-foreground">Daily ramp up</span>
             <input
               type="number"
-              min={1}
+              min={5}
               max={20}
               value={dailyRampUp}
-              onChange={(event) => setDailyRampUp(Number(event.target.value) || 5)}
+              onChange={(event) =>
+                setDailyRampUp(
+                  Math.min(20, Math.max(5, Number(event.target.value) || 5)),
+                )
+              }
               className="w-full rounded-lg border border-border bg-background px-3 py-2"
             />
           </label>
@@ -103,10 +111,14 @@ export function BulkRegisterSmartleadModal({
             <span className="font-medium text-foreground">Reply rate %</span>
             <input
               type="number"
-              min={0}
+              min={20}
               max={100}
               value={replyRatePercent}
-              onChange={(event) => setReplyRatePercent(Number(event.target.value) || 30)}
+              onChange={(event) =>
+                setReplyRatePercent(
+                  Math.min(100, Math.max(20, Number(event.target.value) || 30)),
+                )
+              }
               className="w-full rounded-lg border border-border bg-background px-3 py-2"
             />
           </label>
@@ -161,7 +173,7 @@ export function BulkRegisterSmartleadModal({
             disabled={selectedIds.length === 0 || registerSmartlead.isPending}
             className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {registerSmartlead.isPending ? "Registering..." : "Register in Smartlead"}
+            {registerSmartlead.isPending ? "Pushing..." : "Push to Smartlead"}
           </button>
         </div>
       </div>

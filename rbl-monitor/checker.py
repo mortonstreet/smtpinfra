@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import logging
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+import aiodns
+
+from models import CheckResult, LookupResult, RblDefinition, TargetType
+
+SPAMHAUS_ERROR_CODES = {"127.255.255.254", "127.255.255.255"}
+logger = logging.getLogger("rbl_monitor.checker")
+
+
+def _with_optional_abusix(
+    rbls: list[tuple[str, str]],
+    abusix_key: str | None,
+) -> list[tuple[str, str]]:
+    if not abusix_key:
+        return [
+            (host, name)
+            for host, name in rbls
+            if "ABUSIX_KEY_PLACEHOLDER" not in host
+        ]
+
+    return [
+        (host.replace("ABUSIX_KEY_PLACEHOLDER", abusix_key), name)
+        for host, name in rbls
+    ]
+
+
+def build_ip_rbls(
+    dqs_key: str,
+    abusix_key: str | None = None,
+) -> list[RblDefinition]:
+    rbls = [
+        (f"{{rev}}.{dqs_key}.zen.dq.spamhaus.net", "Spamhaus ZEN"),
+        (f"{{rev}}.{dqs_key}.sbl.dq.spamhaus.net", "Spamhaus SBL"),
+        (f"{{rev}}.{dqs_key}.xbl.dq.spamhaus.net", "Spamhaus XBL"),
+        (f"{{rev}}.{dqs_key}.pbl.dq.spamhaus.net", "Spamhaus PBL"),
+        (f"{{rev}}.{dqs_key}.authbl.dq.spamhaus.net", "Spamhaus AuthBL"),
+        (
+            "{rev}.ABUSIX_KEY_PLACEHOLDER.combined.mail.abusix.zone",
+            "Abusix Combined",
+        ),
+        (
+            "{rev}.ABUSIX_KEY_PLACEHOLDER.exploit.mail.abusix.zone",
+            "Abusix Exploit",
+        ),
+        ("{rev}.b.barracudacentral.org", "Barracuda"),
+        ("{rev}.bl.spamcop.net", "SpamCop"),
+        ("{rev}.dnsbl-1.uceprotect.net", "UCEPROTECT L1"),
+        ("{rev}.dnsbl-2.uceprotect.net", "UCEPROTECT L2"),
+        ("{rev}.dnsbl-3.uceprotect.net", "UCEPROTECT L3"),
+        ("{rev}.ips.backscatterer.org", "Backscatterer"),
+        ("{rev}.bl.blocklist.de", "Blocklist.de"),
+        ("{rev}.bl.mailspike.net", "Mailspike BL"),
+        ("{rev}.z.mailspike.net", "Mailspike Z"),
+        ("{rev}.psbl.surriel.com", "PSBL"),
+        ("{rev}.spam.spamrats.com", "RATS Spam"),
+        ("{rev}.dyna.spamrats.com", "RATS Dyna"),
+        ("{rev}.noptr.spamrats.com", "RATS NoPtr"),
+        ("{rev}.bl.spameatingmonkey.net", "SEM Black"),
+        ("{rev}.backscatter.spameatingmonkey.net", "SEM Backscatter"),
+        ("{rev}.truncate.gbudb.net", "Truncate"),
+        ("{rev}.dnsbl.spfbl.net", "SPFBL"),
+        ("{rev}.ubl.lashback.com", "Lashback UBL"),
+        ("{rev}.sip.invaluement.com", "ivmSIP"),
+        ("{rev}.sip24.invaluement.com", "ivmSIP/24"),
+        ("{rev}.bl.score.senderscore.com", "Sender Score"),
+        ("{rev}.b.hostkarma.junkemailfilter.com", "Hostkarma Black"),
+        ("{rev}.bogons.cymru.com", "Cymru Bogons"),
+        ("{rev}.drone.abuse.ch", "Drone BL"),
+        ("{rev}.torexit.dan.me.uk", "DAN Tor"),
+        ("{rev}.ix.dnsbl.manitu.net", "NiX Spam"),
+        ("{rev}.dnsbl.zapbl.net", "ZapBL"),
+        ("{rev}.dnsbl.cobion.com", "IBM DNS BL"),
+        ("{rev}.bl.nordspam.com", "Nordspam BL"),
+    ]
+
+    return [
+        RblDefinition(host_template=host, name=name, target_type="ip")
+        for host, name in _with_optional_abusix(rbls, abusix_key)
+    ]
+
+
+def build_domain_rbls(
+    dqs_key: str,
+    abusix_key: str | None = None,
+) -> list[RblDefinition]:
+    rbls = [
+        (f"{{domain}}.{dqs_key}.dbl.dq.spamhaus.net", "Spamhaus DBL"),
+        (f"{{domain}}.{dqs_key}.zrd.dq.spamhaus.net", "Spamhaus ZRD"),
+        (
+            "{domain}.ABUSIX_KEY_PLACEHOLDER.combined.mail.abusix.zone",
+            "Abusix Domain",
+        ),
+        ("{domain}.black.uribl.com", "URIBL Black"),
+        ("{domain}.grey.uribl.com", "URIBL Grey"),
+        ("{domain}.red.uribl.com", "URIBL Red"),
+        ("{domain}.multi.uribl.com", "URIBL Multi"),
+        ("{domain}.multi.surbl.org", "SURBL Multi"),
+        ("{domain}.jp.surbl.org", "SURBL JP"),
+        ("{domain}.ab.surbl.org", "SURBL AB"),
+        ("{domain}.cr.surbl.org", "SURBL CR"),
+        ("{domain}.uri.invaluement.com", "ivmURI"),
+        ("{domain}.dbl.nordspam.com", "Nordspam DBL"),
+        ("{domain}.fresh.spameatingmonkey.net", "SEM FRESH"),
+        ("{domain}.uribl.spameatingmonkey.net", "SEM URI"),
+        ("{domain}.urired.spameatingmonkey.net", "SEM URIRED"),
+        ("{domain}.badconf.rhsbl.sorbs.net", "SORBS RHSBL BADCONF"),
+        ("{domain}.nomail.rhsbl.sorbs.net", "SORBS RHSBL NOMAIL"),
+        ("{domain}.b.hostkarma.junkemailfilter.com", "Hostkarma Domain"),
+        ("{domain}.dnsbl.spfbl.net", "SPFBL Domain"),
+    ]
+
+    return [
+        RblDefinition(host_template=host, name=name, target_type="domain")
+        for host, name in _with_optional_abusix(rbls, abusix_key)
+    ]
+
+
+def reverse_ip(ip: str) -> str:
+    parsed = ipaddress.ip_address(ip)
+    if parsed.version != 4:
+        raise ValueError("Only IPv4 RBL lookups are supported")
+    return ".".join(reversed(ip.split(".")))
+
+
+async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
+    started_at = time.perf_counter()
+
+    def elapsed_ms() -> int:
+        return max(0, round((time.perf_counter() - started_at) * 1000))
+
+    try:
+        result = await resolver.query(fqdn, "A")
+        addresses = [answer.host for answer in result]
+
+        if any(address in SPAMHAUS_ERROR_CODES for address in addresses):
+            error_code = next(
+                address for address in addresses if address in SPAMHAUS_ERROR_CODES
+            )
+            return LookupResult(
+                status="error",
+                error=f"ratelimit:{error_code}",
+                response_time_ms=elapsed_ms(),
+            )
+
+        return LookupResult(
+            status="listed",
+            response=addresses[0],
+            error=None,
+            response_time_ms=elapsed_ms(),
+        )
+
+    except aiodns.error.DNSError as exc:
+        if exc.args and exc.args[0] == 4:
+            return LookupResult(
+                status="clean",
+                response=None,
+                error=None,
+                response_time_ms=elapsed_ms(),
+            )
+        code = exc.args[0] if exc.args else "unknown"
+        return LookupResult(
+            status="error",
+            response=None,
+            error=f"dns_error:{code}",
+            response_time_ms=elapsed_ms(),
+        )
+    except Exception as exc:
+        return LookupResult(
+            status="error",
+            response=None,
+            error=f"error:{exc}",
+            response_time_ms=elapsed_ms(),
+        )
+
+
+def _make_lookup_host(target: str, target_type: TargetType, rbl: RblDefinition) -> str:
+    if target_type == "ip":
+        return rbl.host_template.replace("{rev}", reverse_ip(target))
+    return rbl.host_template.replace("{domain}", target.rstrip(".").lower())
+
+
+def redact_lookup_host(
+    fqdn: str,
+    dqs_key: str,
+    abusix_key: str | None = None,
+) -> str:
+    redacted = fqdn
+    if dqs_key:
+        redacted = redacted.replace(dqs_key, "REDACTED")
+    if abusix_key:
+        redacted = redacted.replace(abusix_key, "REDACTED")
+    return redacted
+
+
+def rbl_catalog(
+    target_type: TargetType,
+    dqs_key: str,
+    abusix_key: str | None,
+) -> list[RblDefinition]:
+    if target_type == "ip":
+        return build_ip_rbls(dqs_key, abusix_key)
+    return build_domain_rbls(dqs_key, abusix_key)
+
+
+async def check_target(
+    target: str,
+    target_type: TargetType,
+    dqs_key: str,
+    abusix_key: str | None = None,
+    concurrency: int = 80,
+    resolver: Any | None = None,
+) -> list[CheckResult]:
+    if target_type == "ip":
+        target = str(ipaddress.ip_address(target))
+    else:
+        target = target.rstrip(".").lower()
+
+    owns_resolver = resolver is None
+    resolver = resolver or aiodns.DNSResolver()
+    sem = asyncio.Semaphore(concurrency)
+    checked_at = datetime.now(timezone.utc)
+    rbls = rbl_catalog(target_type, dqs_key, abusix_key)
+    logger.info(
+        "Starting RBL target check target=%s target_type=%s rbl_count=%s abusix_enabled=%s",
+        target,
+        target_type,
+        len(rbls),
+        abusix_key is not None,
+    )
+
+    async def check_one(rbl: RblDefinition) -> CheckResult:
+        fqdn = _make_lookup_host(target, target_type, rbl)
+        async with sem:
+            lookup = await dns_lookup(resolver, fqdn)
+        log_level = logging.DEBUG
+        if lookup.status == "error":
+            log_level = logging.WARNING
+        elif lookup.status == "listed":
+            log_level = logging.INFO
+        logger.log(
+            log_level,
+            "RBL lookup completed target=%s target_type=%s rbl=%s status=%s listed=%s response=%s error=%s response_time_ms=%s lookup_host=%s",
+            target,
+            target_type,
+            rbl.name,
+            lookup.status,
+            lookup.listed,
+            lookup.response,
+            lookup.error,
+            lookup.response_time_ms,
+            redact_lookup_host(fqdn, dqs_key, abusix_key),
+        )
+        return CheckResult(
+            target=target,
+            target_type=target_type,
+            rbl=rbl.name,
+            status=lookup.status,
+            listed=lookup.listed,
+            response=lookup.response,
+            error=lookup.error,
+            response_time_ms=lookup.response_time_ms,
+            checked_at=checked_at,
+        )
+
+    try:
+        results = await asyncio.gather(*(check_one(rbl) for rbl in rbls))
+        logger.info(
+            "Finished RBL target check target=%s target_type=%s checked_rbls=%s listed=%s errors=%s",
+            target,
+            target_type,
+            len(results),
+            sum(1 for result in results if result.listed),
+            sum(1 for result in results if result.error),
+        )
+        return results
+    finally:
+        if owns_resolver and hasattr(resolver, "cancel"):
+            resolver.cancel()

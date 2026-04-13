@@ -1,6 +1,5 @@
 import {
   reputationQueue,
-  scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
   scheduleRecurringWarmupStatsSync,
   removeScheduledReputationJobs,
@@ -38,10 +37,6 @@ export const startWorker = async () => {
     try {
       // Remove existing scheduled jobs to ensure clean state
       await removeScheduledReputationJobs()
-
-      // Schedule recurring blacklist check (every 6 hours)
-      await scheduleRecurringBlacklistCheck()
-      logger.info('Scheduled recurring blacklist check (every 6 hours)')
 
       // Schedule recurring score calculation (every hour)
       await scheduleRecurringScoreCalculation()

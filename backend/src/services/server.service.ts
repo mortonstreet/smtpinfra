@@ -44,6 +44,7 @@ import { logServerConnection } from '@/services/log.service'
 import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
 import { ImapFlow } from 'imapflow'
+import { createSocket } from 'dgram'
 import dns from 'dns/promises'
 import { parse } from 'csv-parse/sync'
 import type { ProvisionResult as DomainProvisionResult } from '@/services/dns-provision.service'
@@ -82,6 +83,7 @@ export interface ServerProvisioningTestStep {
     | 'mailbox_add_script'
     | 'mailbox_remove_script'
     | 'powerdns'
+    | 'authoritative_dns'
   success: boolean
   detail?: string
   error?: string
@@ -271,6 +273,211 @@ function summarizeNameservers(value: unknown, hostname?: string | null) {
       : 'Platform defaults'
   }
   return nameservers.map((nameserver) => nameserver.host).join(', ')
+}
+
+const DNS_PROBE_TIMEOUT_MS = 3000
+
+const DNS_RCODE_LABELS: Record<number, string> = {
+  0: 'NOERROR',
+  1: 'FORMERR',
+  2: 'SERVFAIL',
+  3: 'NXDOMAIN',
+  4: 'NOTIMP',
+  5: 'REFUSED',
+}
+
+type NameserverProbeTarget = {
+  target: string
+  labels: string[]
+}
+
+type DnsProbeResult = {
+  target: string
+  address?: string
+  success: boolean
+  detail?: string
+  error?: string
+}
+
+function buildDnsProbeQuery() {
+  const id = Math.floor(Math.random() * 0xffff)
+  const message = Buffer.alloc(17)
+
+  message.writeUInt16BE(id, 0)
+  message.writeUInt16BE(0, 2)
+  message.writeUInt16BE(1, 4)
+  message.writeUInt16BE(0, 6)
+  message.writeUInt16BE(0, 8)
+  message.writeUInt16BE(0, 10)
+  message.writeUInt8(0, 12)
+  message.writeUInt16BE(6, 13)
+  message.writeUInt16BE(1, 15)
+
+  return { id, message }
+}
+
+function describeDnsProbeResponse(message: Buffer) {
+  const rcode = message.readUInt16BE(2) & 0x000f
+  return DNS_RCODE_LABELS[rcode] ?? `RCODE ${rcode}`
+}
+
+async function probeUdpDnsPort(
+  target: string,
+  timeoutMs = DNS_PROBE_TIMEOUT_MS,
+): Promise<DnsProbeResult> {
+  let lookup: Awaited<ReturnType<typeof dns.lookup>>
+  try {
+    lookup = await dns.lookup(target)
+  } catch (error) {
+    return {
+      target,
+      success: false,
+      error: `Could not resolve ${target}: ${
+        error instanceof Error ? error.message : 'lookup failed'
+      }`,
+    }
+  }
+
+  const { id, message } = buildDnsProbeQuery()
+
+  return new Promise((resolve) => {
+    const socket = createSocket(lookup.family === 6 ? 'udp6' : 'udp4')
+    let settled = false
+    let timeout: NodeJS.Timeout | undefined
+
+    const finish = (result: DnsProbeResult) => {
+      if (settled) return
+      settled = true
+      if (timeout) clearTimeout(timeout)
+      try {
+        socket.close()
+      } catch {
+        // Socket may already be closed after an early send error.
+      }
+      resolve(result)
+    }
+
+    timeout = setTimeout(() => {
+      finish({
+        target,
+        address: lookup.address,
+        success: false,
+        error: `No UDP DNS response from ${lookup.address}:53 within ${timeoutMs}ms`,
+      })
+    }, timeoutMs)
+
+    socket.once('message', (response) => {
+      if (response.length < 4) {
+        finish({
+          target,
+          address: lookup.address,
+          success: false,
+          error: `Malformed DNS response from ${lookup.address}:53`,
+        })
+        return
+      }
+
+      const responseId = response.readUInt16BE(0)
+      if (responseId !== id) return
+
+      finish({
+        target,
+        address: lookup.address,
+        success: true,
+        detail: `UDP 53 answered from ${lookup.address} (${describeDnsProbeResponse(
+          response,
+        )})`,
+      })
+    })
+
+    socket.once('error', (error) => {
+      finish({
+        target,
+        address: lookup.address,
+        success: false,
+        error: `UDP DNS probe failed for ${lookup.address}:53: ${error.message}`,
+      })
+    })
+
+    socket.send(message, 53, lookup.address, (error) => {
+      if (!error) return
+      finish({
+        target,
+        address: lookup.address,
+        success: false,
+        error: `UDP DNS probe failed for ${lookup.address}:53: ${error.message}`,
+      })
+    })
+  })
+}
+
+function getNameserverProbeTargets(
+  nameservers: Array<{ host: string; ip?: string }>,
+) {
+  const targets = new Map<string, NameserverProbeTarget>()
+
+  for (const nameserver of nameservers) {
+    const host = nameserver.host.trim()
+    const target = nameserver.ip?.trim() || host
+    if (!host || !target) continue
+
+    const label = nameserver.ip?.trim()
+      ? `${host} (${nameserver.ip.trim()})`
+      : host
+    const existing = targets.get(target)
+    if (existing) {
+      existing.labels.push(label)
+    } else {
+      targets.set(target, { target, labels: [label] })
+    }
+  }
+
+  return [...targets.values()]
+}
+
+async function checkAdvertisedNameserverReachability(
+  nameservers: Array<{ host: string; ip?: string }>,
+): Promise<ServerProvisioningTestStep | null> {
+  const targets = getNameserverProbeTargets(nameservers)
+  if (targets.length === 0) return null
+
+  const probes = await Promise.all(
+    targets.map(async (probeTarget) => ({
+      probeTarget,
+      result: await probeUdpDnsPort(probeTarget.target),
+    })),
+  )
+  const failures = probes.filter(({ result }) => !result.success)
+
+  if (failures.length > 0) {
+    return {
+      step: 'authoritative_dns',
+      success: false,
+      error: `${failures
+        .map(
+          ({ probeTarget, result }) =>
+            `${probeTarget.labels.join(', ')}: ${
+              result.error ?? 'DNS probe failed'
+            }`,
+        )
+        .join(
+          '; ',
+        )}. Open inbound UDP/TCP 53 and confirm PowerDNS listens on the public interface.`,
+    }
+  }
+
+  return {
+    step: 'authoritative_dns',
+    success: true,
+    detail: probes
+      .map(
+        ({ probeTarget, result }) =>
+          `${probeTarget.labels.join(', ')}: ${
+            result.detail ?? `UDP 53 answered from ${result.address}`
+          }`,
+      )
+      .join('; '),
+  }
 }
 
 function getStringValue(value: unknown): string | undefined {
@@ -2080,6 +2287,12 @@ export const testServerProvisioning = async (
     }
   }
 
+  const authoritativeDnsStep =
+    await checkAdvertisedNameserverReachability(nameservers)
+  if (authoritativeDnsStep) {
+    steps.push(authoritativeDnsStep)
+  }
+
   return finalizeProvisioningResult({
     success: steps.every((step) => step.success),
     target,
@@ -2411,13 +2624,40 @@ export const completeDomainProvisioning = async (
     'organizationId' | 'serverId' | 'clientId' | 'name' | 'dnsRecords'
   >,
 ): Promise<DomainProvisionResult> => {
-  const result = await provisionDomainDns(
-    data.organizationId,
-    data.serverId,
-    data.name,
-    undefined,
-    data.clientId,
-  )
+  let result: DomainProvisionResult
+
+  try {
+    result = await provisionDomainDns(
+      data.organizationId,
+      data.serverId,
+      data.name,
+      undefined,
+      data.clientId,
+    )
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'Unknown provisioning error'
+    result = {
+      success: false,
+      dkimSelector: 'default',
+      dkimPublicKey: null,
+      steps: [
+        {
+          step: 'domain_provisioning',
+          success: false,
+          error: message,
+        },
+      ],
+      dnsRecords: {
+        a: null,
+        nameservers: [],
+        spf: '',
+        dkim: null,
+        dmarc: '',
+        mx: [],
+      },
+    }
+  }
 
   const dnsRecords = {
     ...(data.dnsRecords || {}),
@@ -2435,17 +2675,15 @@ export const completeDomainProvisioning = async (
     mx: result.dnsRecords.mx,
   }
 
-  const failedPowerDnsSteps = result.steps.filter(
-    (step) => step.step === 'powerdns_zone' && !step.success,
-  )
+  const failedSteps = result.steps.filter((step) => !step.success)
   const dnsStatus: Record<string, unknown> = {
     provisioned: result.success,
     provisionedAt: new Date().toISOString(),
     provisionSteps: result.steps,
   }
 
-  if (failedPowerDnsSteps.length > 0) {
-    dnsStatus.provisionError = failedPowerDnsSteps
+  if (failedSteps.length > 0) {
+    dnsStatus.provisionError = failedSteps
       .map((step) =>
         step.target ? `${step.target}: ${step.error}` : step.error,
       )
@@ -2458,7 +2696,6 @@ export const completeDomainProvisioning = async (
     dnsStatus,
   })
 
-  const failedSteps = result.steps.filter((step) => !step.success)
   if (failedSteps.length > 0) {
     await createLog({
       organizationId: data.organizationId,
@@ -3664,14 +3901,12 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
       const inboxResult = await createStandardInboxesForDomain({
         organizationId: data.organizationId,
         rowNumber: 0,
-        row: {
-          firstName: data.firstName,
-          lastName: data.lastName,
-        },
+        row: {},
         server,
         domain,
         ...(client ? { client } : {}),
         request: {
+          inboxNames: data.inboxNames,
           inboxFirstName: data.firstName,
           inboxLastName: data.lastName,
         },

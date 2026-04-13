@@ -103,26 +103,117 @@ export const DismissAlertRequestSchema = z.object({
 })
 
 // ==========================================
+// Infrastructure RBL Monitor Request Schemas
+// ==========================================
+
+export const RblOrganizationRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+export const RblTargetRequestSchema = z.object({
+  organizationId: z.string(),
+  target: z.string(),
+})
+
+export const RblEventsRequestSchema = z.object({
+  organizationId: z.string(),
+  limit: z.coerce.number().min(1).max(500).optional().default(50),
+  event_type: z.enum(['listed', 'delisted']).optional(),
+})
+
+export const RblTargetCreateRequestSchema = z.object({
+  organizationId: z.string(),
+  value: z.string().min(1),
+  type: z.enum(['ip', 'domain']),
+  label: z.string().optional().nullable(),
+  client_id: z.string().optional().nullable(),
+  metadata: z.record(z.string(), z.unknown()).optional(),
+})
+
+export const RblDiscoverRequestSchema = z.object({
+  organizationId: z.string(),
+  domains: z.array(z.string().min(1)).min(1),
+  client_id: z.string().optional().nullable(),
+})
+
+export const RblRunCheckRequestSchema = z.object({
+  organizationId: z.string(),
+  target: z.string().optional(),
+})
+
+export const RblInfrastructureCheckRequestSchema = z.object({
+  organizationId: z.string(),
+  target_type: z.enum(['ip', 'domain', 'all']).optional().default('all'),
+})
+
+export const RblDelistRequestSchema = z.object({
+  organizationId: z.string(),
+  target: z.string(),
+  rbl: z.string(),
+})
+
+// ==========================================
 // Type Exports
 // ==========================================
 
-export type ListIpReputationsRequest = z.infer<typeof ListIpReputationsRequestSchema>
-export type GetIpReputationRequest = z.infer<typeof GetIpReputationRequestSchema>
-export type GetIpReputationHistoryRequest = z.infer<typeof GetIpReputationHistoryRequestSchema>
-export type TriggerBlacklistCheckRequest = z.infer<typeof TriggerBlacklistCheckRequestSchema>
+export type ListIpReputationsRequest = z.infer<
+  typeof ListIpReputationsRequestSchema
+>
+export type GetIpReputationRequest = z.infer<
+  typeof GetIpReputationRequestSchema
+>
+export type GetIpReputationHistoryRequest = z.infer<
+  typeof GetIpReputationHistoryRequestSchema
+>
+export type TriggerBlacklistCheckRequest = z.infer<
+  typeof TriggerBlacklistCheckRequestSchema
+>
 
-export type ListDomainHealthRequest = z.infer<typeof ListDomainHealthRequestSchema>
-export type GetDomainHealthRequest = z.infer<typeof GetDomainHealthRequestSchema>
-export type GetDomainHealthHistoryRequest = z.infer<typeof GetDomainHealthHistoryRequestSchema>
-export type TriggerDnsCheckRequest = z.infer<typeof TriggerDnsCheckRequestSchema>
+export type ListDomainHealthRequest = z.infer<
+  typeof ListDomainHealthRequestSchema
+>
+export type GetDomainHealthRequest = z.infer<
+  typeof GetDomainHealthRequestSchema
+>
+export type GetDomainHealthHistoryRequest = z.infer<
+  typeof GetDomainHealthHistoryRequestSchema
+>
+export type TriggerDnsCheckRequest = z.infer<
+  typeof TriggerDnsCheckRequestSchema
+>
 
-export type ListWarmupOverviewRequest = z.infer<typeof ListWarmupOverviewRequestSchema>
+export type ListWarmupOverviewRequest = z.infer<
+  typeof ListWarmupOverviewRequestSchema
+>
 export type GetWarmupStatsRequest = z.infer<typeof GetWarmupStatsRequestSchema>
-export type GetWarmupHistoryRequest = z.infer<typeof GetWarmupHistoryRequestSchema>
+export type GetWarmupHistoryRequest = z.infer<
+  typeof GetWarmupHistoryRequestSchema
+>
 
-export type ListDeliverabilityRequest = z.infer<typeof ListDeliverabilityRequestSchema>
-export type GetProviderDeliverabilityRequest = z.infer<typeof GetProviderDeliverabilityRequestSchema>
+export type ListDeliverabilityRequest = z.infer<
+  typeof ListDeliverabilityRequestSchema
+>
+export type GetProviderDeliverabilityRequest = z.infer<
+  typeof GetProviderDeliverabilityRequestSchema
+>
 
 export type ListAlertsRequest = z.infer<typeof ListAlertsRequestSchema>
-export type AcknowledgeAlertRequest = z.infer<typeof AcknowledgeAlertRequestSchema>
+export type AcknowledgeAlertRequest = z.infer<
+  typeof AcknowledgeAlertRequestSchema
+>
 export type DismissAlertRequest = z.infer<typeof DismissAlertRequestSchema>
+
+export type RblOrganizationRequest = z.infer<
+  typeof RblOrganizationRequestSchema
+>
+export type RblTargetRequest = z.infer<typeof RblTargetRequestSchema>
+export type RblEventsRequest = z.infer<typeof RblEventsRequestSchema>
+export type RblTargetCreateRequest = z.infer<
+  typeof RblTargetCreateRequestSchema
+>
+export type RblDiscoverRequest = z.infer<typeof RblDiscoverRequestSchema>
+export type RblRunCheckRequest = z.infer<typeof RblRunCheckRequestSchema>
+export type RblInfrastructureCheckRequest = z.infer<
+  typeof RblInfrastructureCheckRequestSchema
+>
+export type RblDelistRequest = z.infer<typeof RblDelistRequestSchema>

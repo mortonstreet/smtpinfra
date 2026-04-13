@@ -21,6 +21,20 @@ interface AddServerModalProps {
   clientId?: string
 }
 
+const SMTPINFRA_SERVER_NAMESERVERS: Record<string, string[]> = {
+  smtp1: ['ns1.smtpinfra.com', 'ns2.smtpinfra.com'],
+  smtp2: ['ns3.smtpinfra.com', 'ns4.smtpinfra.com'],
+}
+
+function getDefaultNameservers(hostname: string, ipAddress: string) {
+  const serverLabel = hostname.trim().toLowerCase().split('.')[0]
+  const nameservers =
+    SMTPINFRA_SERVER_NAMESERVERS[serverLabel] ??
+    SMTPINFRA_SERVER_NAMESERVERS.smtp1
+
+  return nameservers.map((host) => ({ host, ip: ipAddress }))
+}
+
 export default function AddServerModal({
   isOpen,
   onClose,
@@ -62,10 +76,10 @@ export default function AddServerModal({
         },
         sshConfig: {
           port: 22,
-          nameservers: [
-            { host: 'ns1.smtpinfra.com', ip: formData.ipAddress },
-            { host: 'ns2.smtpinfra.com', ip: formData.ipAddress },
-          ],
+          nameservers: getDefaultNameservers(
+            formData.hostname,
+            formData.ipAddress,
+          ),
         },
       })
       const serverName = formData.name

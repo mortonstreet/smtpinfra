@@ -10,6 +10,8 @@ import {
   ChevronRight,
   Copy,
   Check,
+  Plus,
+  X,
 } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import {
@@ -33,6 +35,17 @@ interface BulkImportInboxesModalProps {
   serverId?: string
   clientId?: string
 }
+
+type InboxNameField = {
+  id: string
+  firstName: string
+  lastName: string
+}
+
+const MAX_INBOX_NAMES = 4
+const INITIAL_INBOX_NAMES: InboxNameField[] = [
+  { id: 'inbox-name-1', firstName: 'firstname', lastName: 'lastname' },
+]
 
 function DnsRecordRow({
   label,
@@ -76,11 +89,51 @@ function DnsRecordRow({
   )
 }
 
+function sanitizeLocalPartSegment(value: string) {
+  return value
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '')
+    .toLowerCase()
+}
+
+function buildPreviewLocalParts(
+  names: Array<{ firstName: string; lastName: string }>,
+) {
+  const identities = names
+    .map((name) => ({
+      firstName: sanitizeLocalPartSegment(name.firstName),
+      lastName: sanitizeLocalPartSegment(name.lastName),
+    }))
+    .filter((name) => name.firstName && name.lastName)
+
+  if (identities.length === 0) return []
+
+  const builders = [
+    (identity: (typeof identities)[number]) =>
+      `${identity.firstName.slice(0, 1)}${identity.lastName}`,
+    (identity: (typeof identities)[number]) =>
+      [identity.firstName, identity.lastName].filter(Boolean).join('.'),
+    (identity: (typeof identities)[number]) => identity.firstName,
+    (identity: (typeof identities)[number]) =>
+      `${identity.firstName}${identity.lastName}`,
+  ]
+
+  const localParts = builders
+    .map((build, index) => build(identities[index % identities.length]))
+    .filter(Boolean)
+
+  return Array.from(new Set(localParts))
+}
+
 function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
   const [expanded, setExpanded] = useState(false)
+  const hasInboxFailures = (result.inboxes?.failed ?? 0) > 0
 
   const statusIcon =
-    result.status === 'created' ? (
+    result.status === 'failed' || hasInboxFailures ? (
+      <XCircle className="h-4 w-4 text-red-500" />
+    ) : result.status === 'created' ? (
       <CheckCircle2 className="h-4 w-4 text-green-600" />
     ) : result.status === 'skipped' ? (
       <AlertTriangle className="h-4 w-4 text-amber-500" />
@@ -88,7 +141,13 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
       <XCircle className="h-4 w-4 text-red-500" />
     )
 
+  const hasDnsSteps = Boolean(result.dnsSteps?.length)
   const dnsOk = result.dnsSteps?.every((step) => step.success) ?? false
+  const dnsBadgeTone = hasDnsSteps
+    ? dnsOk
+      ? 'bg-green-100 text-green-700'
+      : 'bg-amber-100 text-amber-700'
+    : 'bg-muted text-muted-foreground'
 
   return (
     <div className="rounded-lg border border-border">
@@ -111,13 +170,9 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
         </span>
         {result.dnsRecords && (
           <span
-            className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-              dnsOk
-                ? 'bg-green-100 text-green-700'
-                : 'bg-amber-100 text-amber-700'
-            }`}
+            className={`rounded-full px-2 py-0.5 text-xs font-medium ${dnsBadgeTone}`}
           >
-            {dnsOk ? 'DNS ready' : 'DNS warnings'}
+            {hasDnsSteps ? (dnsOk ? 'DNS ready' : 'DNS warnings') : 'DNS saved'}
           </span>
         )}
         {expanded ? (
@@ -131,7 +186,37 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
         <div className="space-y-3 border-t border-border px-3 py-3">
           <p className="text-xs text-muted-foreground">{result.detail}</p>
 
-          {result.inboxes && result.inboxes.emails.length > 0 && (
+          {result.inboxes?.results && result.inboxes.results.length > 0 ? (
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-foreground">
+                Inbox Attempts
+              </p>
+              <div className="space-y-1">
+                {result.inboxes.results.map((inbox, index) => (
+                  <div
+                    key={`${inbox.email ?? result.domain}-${index}`}
+                    className="rounded bg-muted/30 px-2 py-1.5 text-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      {inbox.status === 'created' ? (
+                        <CheckCircle2 className="h-3 w-3 text-green-600" />
+                      ) : inbox.status === 'skipped' ? (
+                        <AlertTriangle className="h-3 w-3 text-amber-500" />
+                      ) : (
+                        <XCircle className="h-3 w-3 text-red-500" />
+                      )}
+                      <span className="font-mono text-foreground">
+                        {inbox.email ?? result.domain}
+                      </span>
+                    </div>
+                    <p className="mt-1 pl-5 text-muted-foreground">
+                      {inbox.detail}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : result.inboxes && result.inboxes.emails.length > 0 ? (
             <div className="space-y-1">
               <p className="text-xs font-medium text-foreground">Inboxes</p>
               <div className="flex flex-wrap gap-1.5">
@@ -145,7 +230,7 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
                 ))}
               </div>
             </div>
-          )}
+          ) : null}
 
           {result.dnsRecords && (
             <div className="space-y-1.5">
@@ -251,8 +336,9 @@ export default function BulkImportInboxesModal({
 }: BulkImportInboxesModalProps) {
   const [selectedServerId, setSelectedServerId] = useState(serverId ?? '')
   const [domainList, setDomainList] = useState('')
-  const [firstName, setFirstName] = useState('firstname')
-  const [lastName, setLastName] = useState('lastname')
+  const [inboxNames, setInboxNames] =
+    useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
+  const [nextInboxNameId, setNextInboxNameId] = useState(2)
   const [result, setResult] = useState<BulkInboxImportSummary | null>(null)
 
   const { data: servers } = useServers()
@@ -271,36 +357,105 @@ export default function BulkImportInboxesModal({
     [parsedDomains],
   )
 
+  const completeInboxNames = useMemo(() => {
+    const seen = new Set<string>()
+
+    return inboxNames
+      .map((name) => ({
+        firstName: name.firstName.trim(),
+        lastName: name.lastName.trim(),
+      }))
+      .filter((name) => name.firstName && name.lastName)
+      .filter((name) => {
+        const key = `${name.firstName.toLowerCase()}:${name.lastName.toLowerCase()}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, MAX_INBOX_NAMES)
+  }, [inboxNames])
+
+  const hasPartialInboxName = useMemo(
+    () =>
+      inboxNames.some((name) => {
+        const hasFirstName = Boolean(name.firstName.trim())
+        const hasLastName = Boolean(name.lastName.trim())
+        return (hasFirstName || hasLastName) && !(hasFirstName && hasLastName)
+      }),
+    [inboxNames],
+  )
+
+  const previewLocalParts = useMemo(
+    () => buildPreviewLocalParts(completeInboxNames),
+    [completeInboxNames],
+  )
+
   const previewInboxes = useMemo(() => {
-    if (uniqueDomains.length === 0 || !firstName.trim() || !lastName.trim())
-      return []
-    const f = firstName.trim().toLowerCase()
-    const l = lastName.trim().toLowerCase()
+    if (uniqueDomains.length === 0) return []
     const first = uniqueDomains[0]
-    return [
-      `${f}@${first}`,
-      `${f.charAt(0)}${l}@${first}`,
-      `${f}.${l}@${first}`,
-      `${f}${l}@${first}`,
-    ]
-  }, [uniqueDomains, firstName, lastName])
+    return previewLocalParts.map((localPart) => `${localPart}@${first}`)
+  }, [uniqueDomains, previewLocalParts])
+
+  const plannedInboxCount = uniqueDomains.length * previewLocalParts.length
 
   const canSubmit = useMemo(() => {
     return Boolean(
       uniqueDomains.length > 0 &&
         effectiveServerId &&
-        firstName.trim() &&
-        lastName.trim(),
+        !hasPartialInboxName &&
+        previewLocalParts.length > 0,
     )
-  }, [uniqueDomains, effectiveServerId, firstName, lastName])
+  }, [
+    uniqueDomains,
+    effectiveServerId,
+    hasPartialInboxName,
+    previewLocalParts.length,
+  ])
 
   const handleClose = () => {
     setDomainList('')
-    setFirstName('firstname')
-    setLastName('lastname')
+    setInboxNames(INITIAL_INBOX_NAMES)
+    setNextInboxNameId(2)
     setResult(null)
     setSelectedServerId(serverId ?? '')
     onClose()
+  }
+
+  const handleInboxNameChange = (
+    id: string,
+    field: 'firstName' | 'lastName',
+    value: string,
+  ) => {
+    setInboxNames((current) =>
+      current.map((name) =>
+        name.id === id ? { ...name, [field]: value } : name,
+      ),
+    )
+    setResult(null)
+  }
+
+  const handleAddInboxName = () => {
+    if (inboxNames.length >= MAX_INBOX_NAMES) return
+
+    setInboxNames((current) => [
+      ...current,
+      {
+        id: `inbox-name-${nextInboxNameId}`,
+        firstName: '',
+        lastName: '',
+      },
+    ])
+    setNextInboxNameId((current) => current + 1)
+    setResult(null)
+  }
+
+  const handleRemoveInboxName = (id: string) => {
+    setInboxNames((current) =>
+      current.length === 1
+        ? INITIAL_INBOX_NAMES
+        : current.filter((name) => name.id !== id),
+    )
+    setResult(null)
   }
 
   const handleImport = async () => {
@@ -309,8 +464,7 @@ export default function BulkImportInboxesModal({
         domains: domainList,
         serverId: effectiveServerId,
         clientId: clientId || undefined,
-        firstName,
-        lastName,
+        inboxNames: completeInboxNames,
       })
 
       setResult(response)
@@ -400,34 +554,86 @@ export default function BulkImportInboxesModal({
                   <span className="font-medium text-foreground">
                     {uniqueDomains.length} domain
                     {uniqueDomains.length !== 1 ? 's' : ''} &middot;{' '}
-                    {uniqueDomains.length * 4} inboxes will be created
+                    {plannedInboxCount} inbox
+                    {plannedInboxCount !== 1 ? 'es' : ''} will be created
                   </span>
                 )}
               </p>
             </div>
 
             <div className="space-y-1.5">
-              <label className="text-sm font-medium text-foreground">
-                Inbox name
-              </label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <input
-                  value={firstName}
-                  onChange={(event) => setFirstName(event.target.value)}
-                  placeholder="firstname"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                />
-                <input
-                  value={lastName}
-                  onChange={(event) => setLastName(event.target.value)}
-                  placeholder="lastname"
-                  className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                />
+              <div className="flex items-center justify-between gap-3">
+                <label className="text-sm font-medium text-foreground">
+                  Inbox names
+                </label>
+                <button
+                  type="button"
+                  onClick={handleAddInboxName}
+                  disabled={inboxNames.length >= MAX_INBOX_NAMES}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Add name
+                </button>
+              </div>
+              <div className="space-y-2">
+                <div className="grid gap-3 px-0.5 text-xs text-muted-foreground sm:grid-cols-[1fr_1fr_36px]">
+                  <span>First</span>
+                  <span>Last</span>
+                  <span className="sr-only">Remove</span>
+                </div>
+                {inboxNames.map((name) => (
+                  <div
+                    key={name.id}
+                    className="grid items-center gap-3 sm:grid-cols-[1fr_1fr_36px]"
+                  >
+                    <input
+                      value={name.firstName}
+                      onChange={(event) =>
+                        handleInboxNameChange(
+                          name.id,
+                          'firstName',
+                          event.target.value,
+                        )
+                      }
+                      aria-label="Inbox first name"
+                      placeholder="firstname"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    />
+                    <input
+                      value={name.lastName}
+                      onChange={(event) =>
+                        handleInboxNameChange(
+                          name.id,
+                          'lastName',
+                          event.target.value,
+                        )
+                      }
+                      aria-label="Inbox last name"
+                      placeholder="lastname"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveInboxName(name.id)}
+                      disabled={inboxNames.length === 1}
+                      aria-label="Remove inbox name"
+                      className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                ))}
               </div>
               <p className="text-xs text-muted-foreground">
-                First and last name used to generate 4 inbox variants per
-                domain.
+                Add up to four names. The four standard inbox patterns are split
+                across the names you add.
               </p>
+              {hasPartialInboxName && (
+                <p className="text-xs text-red-600">
+                  Complete both fields for each name before provisioning.
+                </p>
+              )}
             </div>
 
             {previewInboxes.length > 0 && (
@@ -549,7 +755,7 @@ export default function BulkImportInboxesModal({
                 <Upload className="h-4 w-4" />
                 {importInboxes.isPending
                   ? 'Provisioning...'
-                  : `Provision ${uniqueDomains.length * 4 || ''} inboxes`}
+                  : `Provision ${plannedInboxCount || ''} inboxes`}
               </button>
             </>
           )}

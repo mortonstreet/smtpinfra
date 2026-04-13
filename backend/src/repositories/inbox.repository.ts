@@ -412,6 +412,50 @@ export const getDailyStats = async (
   }
 }
 
+export const incrementDailySendStats = async (
+  inboxId: string,
+  options: { campaign?: boolean; warmup?: boolean; failed?: boolean } = {},
+) => {
+  const today = new Date()
+  today.setHours(0, 0, 0, 0)
+
+  const now = new Date()
+  const sentIncrement = options.failed ? 0 : 1
+  const campaignIncrement =
+    !options.failed && options.campaign && !options.warmup ? 1 : 0
+  const warmupIncrement = !options.failed && options.warmup ? 1 : 0
+  const failedIncrement = options.failed ? 1 : 0
+
+  await db
+    .insertInto('inbox_daily_stats')
+    .values(
+      withIdAndTimestamps(
+        {
+          inboxId,
+          date: today,
+          sentCount: sentIncrement,
+          warmupSent: warmupIncrement,
+          campaignSent: campaignIncrement,
+          failedCount: failedIncrement,
+          openedCount: 0,
+          repliedCount: 0,
+          bouncedCount: 0,
+        },
+        true,
+      ),
+    )
+    .onConflict((oc) =>
+      oc.columns(['inboxId', 'date']).doUpdateSet({
+        sentCount: sql<number>`"inbox_daily_stats"."sentCount" + ${sentIncrement}`,
+        warmupSent: sql<number>`"inbox_daily_stats"."warmupSent" + ${warmupIncrement}`,
+        campaignSent: sql<number>`"inbox_daily_stats"."campaignSent" + ${campaignIncrement}`,
+        failedCount: sql<number>`"inbox_daily_stats"."failedCount" + ${failedIncrement}`,
+        updatedAt: now,
+      }),
+    )
+    .execute()
+}
+
 // Get active issues for an inbox
 export const getIssues = async (organizationId: string, inboxId: string) => {
   return await db

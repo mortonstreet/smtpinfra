@@ -1396,7 +1396,64 @@ grep -q '^127.0.1.1' /etc/hosts && sed -i 's/^127.0.1.1.*/127.0.1.1 ${fqdn} ${sh
 
 printf 'postfix postfix/mailname string ${fqdn}\\npostfix postfix/main_mailer_type string Internet Site\\n' | debconf-set-selections
 apt-get update
-apt-get install -y postfix postfix-pcre dovecot-core dovecot-imapd dovecot-lmtpd opendkim opendkim-tools openssl ufw
+apt-get install -y postfix postfix-pcre dovecot-core dovecot-imapd dovecot-lmtpd opendkim opendkim-tools pdns-server pdns-backend-sqlite3 sqlite3 curl openssl ufw
+
+pdns_api_key_file=/etc/powerdns/smtpinfra-api-key
+if [ ! -s "$pdns_api_key_file" ]; then
+  install -m 0600 -o root -g root /dev/null "$pdns_api_key_file"
+  openssl rand -hex 24 > "$pdns_api_key_file"
+fi
+pdns_api_key="$(tr -d '\\n' < "$pdns_api_key_file")"
+pdns_local_address="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')"
+[ -n "$pdns_local_address" ] || pdns_local_address="0.0.0.0"
+
+install -d -m 0755 /etc/powerdns/pdns.d
+install -d -m 0755 /var/lib/powerdns
+if [ ! -s /var/lib/powerdns/pdns.sqlite3 ]; then
+  pdns_schema_path="$(find /usr/share/doc /usr/share/pdns-backend-sqlite3 /usr/share/pdns -path '*schema.sqlite3.sql*' -type f 2>/dev/null | head -1 || true)"
+  if [ -n "$pdns_schema_path" ]; then
+    zcat -f "$pdns_schema_path" | sqlite3 /var/lib/powerdns/pdns.sqlite3
+  else
+    sqlite3 /var/lib/powerdns/pdns.sqlite3 <<'SMTPINFRA_PDNS_SCHEMA'
+CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS name_index ON domains(name);
+CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, domain_id INTEGER DEFAULT NULL, name VARCHAR(255) DEFAULT NULL, type VARCHAR(10) DEFAULT NULL, content VARCHAR(65535) DEFAULT NULL, ttl INTEGER DEFAULT NULL, prio INTEGER DEFAULT NULL, disabled BOOLEAN DEFAULT 0, ordername VARCHAR(255), auth BOOL DEFAULT 1);
+CREATE INDEX IF NOT EXISTS rec_name_index ON records(name);
+CREATE INDEX IF NOT EXISTS nametype_index ON records(name,type);
+CREATE INDEX IF NOT EXISTS domain_id ON records(domain_id);
+CREATE TABLE IF NOT EXISTS supermasters (ip VARCHAR(64) NOT NULL, nameserver VARCHAR(255) NOT NULL COLLATE NOCASE, account VARCHAR(40) NOT NULL);
+CREATE TABLE IF NOT EXISTS comments (id INTEGER PRIMARY KEY, domain_id INTEGER NOT NULL, name VARCHAR(255) NOT NULL, type VARCHAR(10) NOT NULL, modified_at INTEGER NOT NULL, account VARCHAR(40) DEFAULT NULL, comment VARCHAR(65535) NOT NULL);
+CREATE INDEX IF NOT EXISTS comments_name_type_idx ON comments(name, type);
+CREATE INDEX IF NOT EXISTS comments_order_idx ON comments(domain_id, modified_at);
+CREATE TABLE IF NOT EXISTS domainmetadata (id INTEGER PRIMARY KEY, domain_id INT NOT NULL, kind VARCHAR(32), content TEXT);
+CREATE INDEX IF NOT EXISTS domainmetadata_idx ON domainmetadata(domain_id, kind);
+CREATE TABLE IF NOT EXISTS cryptokeys (id INTEGER PRIMARY KEY, domain_id INT NOT NULL, flags INT NOT NULL, active BOOL, published BOOL DEFAULT 1, content TEXT);
+CREATE INDEX IF NOT EXISTS domainidindex ON cryptokeys(domain_id);
+CREATE TABLE IF NOT EXISTS tsigkeys (id INTEGER PRIMARY KEY, name VARCHAR(255), algorithm VARCHAR(50), secret VARCHAR(255));
+CREATE UNIQUE INDEX IF NOT EXISTS namealgoindex ON tsigkeys(name, algorithm);
+SMTPINFRA_PDNS_SCHEMA
+  fi
+fi
+chown -R pdns:pdns /var/lib/powerdns
+
+for pdns_conf in /etc/powerdns/pdns.conf /etc/powerdns/pdns.d/*.conf; do
+  [ "$pdns_conf" = "/etc/powerdns/pdns.d/smtpinfra.conf" ] && continue
+  [ -f "$pdns_conf" ] || continue
+  sed -i -E 's/^[[:space:]]*launch[+]*[[:space:]]*=/# smtpinfra disabled: &/' "$pdns_conf"
+done
+
+cat > /etc/powerdns/pdns.d/smtpinfra.conf <<SMTPINFRA_PDNS_CONF
+launch=gsqlite3
+gsqlite3-database=/var/lib/powerdns/pdns.sqlite3
+local-address=$pdns_local_address
+local-port=53
+webserver=yes
+webserver-address=127.0.0.1
+webserver-port=8081
+webserver-allow-from=127.0.0.1,::1
+api=yes
+api-key=$pdns_api_key
+SMTPINFRA_PDNS_CONF
 
 groupadd -g 5000 vmail 2>/dev/null || true
 id -u vmail >/dev/null 2>&1 || useradd -u 5000 -g vmail -s /usr/sbin/nologin -d /var/mail/vhosts vmail
@@ -1514,10 +1571,12 @@ postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authentica
 
 postmap /etc/postfix/virtual/domains
 postmap /etc/postfix/virtual/mailboxes
-systemctl enable postfix dovecot opendkim
-systemctl restart postfix dovecot opendkim
+systemctl enable postfix dovecot opendkim pdns
+systemctl restart postfix dovecot opendkim pdns
 
 ufw allow 22/tcp
+ufw allow 53/tcp
+ufw allow 53/udp
 ufw allow 25/tcp
 ufw allow 465/tcp
 ufw allow 587/tcp
@@ -2481,7 +2540,7 @@ export const bootstrapExistingServer = async (
       success: result.code === 0,
       detail:
         result.code === 0
-          ? 'Postfix, Dovecot, OpenDKIM, firewall rules, and mailbox scripts installed'
+          ? 'Postfix, Dovecot, OpenDKIM, PowerDNS, firewall rules, and mailbox scripts installed'
           : undefined,
       ...(result.code !== 0
         ? {
@@ -4509,7 +4568,19 @@ export const sendInboxEmail = async (
   })
 
   if (!sendResult.success) {
+    try {
+      await inboxRepository.incrementDailySendStats(inboxId, { failed: true })
+    } catch (error) {
+      logger.error({ error, inboxId }, 'Failed to update inbox failed stats')
+    }
+
     return sendResult
+  }
+
+  try {
+    await inboxRepository.incrementDailySendStats(inboxId)
+  } catch (error) {
+    logger.error({ error, inboxId }, 'Failed to update inbox sent stats')
   }
 
   if (sendResult.host && sendResult.host !== smtpConfig.host) {

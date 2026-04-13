@@ -418,7 +418,7 @@ export default function ServerDetailPage() {
   const handleBootstrap = async () => {
     if (
       !confirm(
-        'Repair mailbox provisioning on this server? This installs or refreshes Postfix, Dovecot, OpenDKIM, firewall rules, DNS/PTR settings when available, and the mailbox helper scripts.',
+        'Repair mailbox provisioning on this server? This installs or refreshes Postfix, Dovecot, OpenDKIM, PowerDNS, firewall rules, DNS/PTR settings when available, and the mailbox helper scripts.',
       )
     ) {
       return
@@ -490,9 +490,7 @@ export default function ServerDetailPage() {
         return
       }
 
-      const failedStep = result.provisioning.steps.find(
-        (step) => !step.success,
-      )
+      const failedStep = result.provisioning.steps.find((step) => !step.success)
       toast.warning(
         failedStep?.error
           ? `DNS repair finished with warnings: ${failedStep.error}`

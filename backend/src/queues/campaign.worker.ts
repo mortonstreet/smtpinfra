@@ -11,6 +11,7 @@ import { setRequestContext } from '@/lib/context'
 import logger from '@/lib/logger'
 import Sentry from '@/lib/sentry'
 import * as campaignRepository from '@/repositories/campaign.repository'
+import * as inboxRepository from '@/repositories/inbox.repository'
 import * as campaignService from '@/services/campaign.service'
 import * as spintaxService from '@/services/spintax.service'
 import * as smtpSendService from '@/services/smtp-send.service'
@@ -369,6 +370,17 @@ const sendEmail = async (event: SendEmailEvent) => {
         .execute()
     }
 
+    try {
+      await inboxRepository.incrementDailySendStats(event.inboxId, {
+        campaign: true,
+      })
+    } catch (error) {
+      logger.error(
+        { error, inboxId: event.inboxId, campaignId: event.campaignId },
+        'Failed to update inbox sent stats',
+      )
+    }
+
     // Create email record
     const email = await campaignRepository.createEmail({
       organizationId: campaign!.organizationId,
@@ -450,6 +462,21 @@ const sendEmail = async (event: SendEmailEvent) => {
       { error, campaignId: event.campaignId, leadId: event.leadId },
       'Failed to send email',
     )
+
+    try {
+      await inboxRepository.incrementDailySendStats(event.inboxId, {
+        failed: true,
+      })
+    } catch (statsError) {
+      logger.error(
+        {
+          error: statsError,
+          inboxId: event.inboxId,
+          campaignId: event.campaignId,
+        },
+        'Failed to update inbox failed stats',
+      )
+    }
 
     // Create failed email record
     await campaignRepository.createEmail({

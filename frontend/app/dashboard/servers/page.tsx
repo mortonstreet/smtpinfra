@@ -31,7 +31,10 @@ import AddServerModal from '@/components/servers/AddServerModal'
 function StatusBadge({ status }: { status: string }) {
   const statusConfig: Record<string, { color: string; label: string }> = {
     connected: { color: 'bg-green-500/10 text-green-700', label: 'Connected' },
-    disconnected: { color: 'bg-muted text-muted-foreground', label: 'Disconnected' },
+    disconnected: {
+      color: 'bg-muted text-muted-foreground',
+      label: 'Disconnected',
+    },
     error: { color: 'bg-destructive/10 text-destructive', label: 'Error' },
     warning: { color: 'bg-amber-500/10 text-amber-700', label: 'Warning' },
     degraded: { color: 'bg-amber-500/10 text-amber-700', label: 'Warning' },
@@ -253,7 +256,7 @@ export default function ServersPage() {
   const handleBootstrap = async (serverId: string) => {
     if (
       !confirm(
-        'Bootstrap this VPS for mailbox provisioning? This installs and configures Postfix, Dovecot, OpenDKIM, firewall rules, platform DNS, and Hetzner PTR when credentials are configured.',
+        'Bootstrap this VPS for mailbox provisioning? This installs and configures Postfix, Dovecot, OpenDKIM, PowerDNS, firewall rules, platform DNS, and Hetzner PTR when credentials are configured.',
       )
     ) {
       return
@@ -305,7 +308,9 @@ export default function ServersPage() {
       <div className="space-y-6">
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">Servers</h1>
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-foreground">
+              Servers
+            </h1>
             <p className="text-muted-foreground mt-1 text-sm">
               Manage your SMTP servers, domains, and inboxes
             </p>
@@ -381,4 +386,3 @@ export default function ServersPage() {
     </div>
   )
 }
-

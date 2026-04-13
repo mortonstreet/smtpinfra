@@ -44,6 +44,19 @@ function fqdn(name: string): string {
   return name.endsWith('.') ? name : `${name}.`
 }
 
+function isZoneLevelNsRecord(rrset: PdnsRRSet, zoneName: string): boolean {
+  return (
+    rrset.type.toUpperCase() === 'NS' && fqdn(rrset.name) === fqdn(zoneName)
+  )
+}
+
+function rrsetsForZoneCreate(
+  rrsets: PdnsRRSet[],
+  zoneName: string,
+): PdnsRRSet[] {
+  return rrsets.filter((rrset) => !isZoneLevelNsRecord(rrset, zoneName))
+}
+
 /**
  * Execute a curl command against the local PowerDNS API via SSH.
  * Uses base64-encoded body to avoid shell quoting issues.
@@ -98,7 +111,7 @@ async function pdnsCurl(
 async function readApiKeyFromConfig(target: SshTarget): Promise<string> {
   const result = await execSsh(
     target,
-    "sudo grep -E '^api-key=' /etc/powerdns/pdns.conf 2>/dev/null | head -1 | cut -d= -f2 | tr -d ' \\n'",
+    "sudo sh -c \"grep -hE '^api-key=' /etc/powerdns/pdns.conf /etc/powerdns/pdns.d/*.conf 2>/dev/null | tail -1 | cut -d= -f2- | tr -d ' \\n'\"",
   )
 
   if (result.code === 0 && result.stdout.trim()) {
@@ -190,14 +203,15 @@ export async function createZone(
   rrsets: PdnsRRSet[],
   nameservers?: string[],
 ): Promise<boolean> {
+  const zoneNameFqdn = fqdn(zoneName)
   const zone: PdnsZone = {
-    name: fqdn(zoneName),
+    name: zoneNameFqdn,
     kind: 'Master',
     nameservers:
       nameservers && nameservers.length > 0
         ? nameservers.map(fqdn)
         : ['ns1.smtpinfra.com.', 'ns2.smtpinfra.com.'],
-    rrsets,
+    rrsets: rrsetsForZoneCreate(rrsets, zoneNameFqdn),
   }
 
   const { status, data } = await pdnsCurl(

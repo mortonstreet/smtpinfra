@@ -36,6 +36,29 @@ const isOutboundEmail = (organizationId: string) =>
 const isInboundEmail = (organizationId: string) =>
   sql<boolean>`not (${isOutboundEmail(organizationId)})`
 
+const isLegacyContactThreadConflict = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') return false
+
+  const dbError = error as {
+    code?: unknown
+    constraint?: unknown
+    detail?: unknown
+    message?: unknown
+  }
+
+  if (dbError.code !== '23505') return false
+
+  const description = [
+    dbError.constraint,
+    dbError.detail,
+    dbError.message,
+  ]
+    .filter((value): value is string => typeof value === 'string')
+    .join(' ')
+
+  return /contactEmail|contact_email/i.test(description)
+}
+
 const threadIdsMatchingEmails = (
   organizationId: string,
   options: {
@@ -290,10 +313,12 @@ export const findThreadByContactEmail = async (
   organizationId: string,
   contactEmail: string,
 ): Promise<DBEmailThread | undefined> => {
+  const normalizedContactEmail = contactEmail.trim().toLowerCase()
+
   return db
     .selectFrom('email_thread')
     .where('organizationId', '=', organizationId)
-    .where('contactEmail', '=', contactEmail)
+    .where(sql<boolean>`lower("contactEmail") = ${normalizedContactEmail}`)
     .orderBy('lastEmailAt', 'desc')
     .selectAll()
     .executeTakeFirst()
@@ -302,12 +327,26 @@ export const findThreadByContactEmail = async (
 export const createThread = async (
   data: Omit<InsertDBEmailThread, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBEmailThread> => {
-  const result = await db
-    .insertInto('email_thread')
-    .values(withIdAndTimestamps(data, true))
-    .returningAll()
-    .executeTakeFirstOrThrow()
-  return result
+  try {
+    const result = await db
+      .insertInto('email_thread')
+      .values(withIdAndTimestamps(data, true))
+      .returningAll()
+      .executeTakeFirstOrThrow()
+    return result
+  } catch (error) {
+    if (!isLegacyContactThreadConflict(error)) {
+      throw error
+    }
+
+    const existingThread = await findThreadByContactEmail(
+      data.organizationId,
+      data.contactEmail,
+    )
+    if (existingThread) return existingThread
+
+    throw error
+  }
 }
 
 export const updateThread = async (

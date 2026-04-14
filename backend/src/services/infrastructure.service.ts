@@ -38,9 +38,19 @@ type ClientNameserver = {
 }
 
 type InfrastructureProviderName = 'hetzner' | 'cloudflare' | 'porkbun'
+type InfrastructureProviderSource = 'settings' | 'environment'
+type ResolvedInfrastructureProvider = DBInfrastructureProvider & {
+  source: InfrastructureProviderSource
+}
 
 const DEFAULT_SMTP_PORT = 587
 const DEFAULT_IMAP_PORT = 993
+const ENV_PROVIDER_DATE = new Date(0)
+const ENV_PROVIDER_IDS = {
+  hetzner: 'env:hetzner',
+  cloudflare: 'env:cloudflare',
+  porkbun: 'env:porkbun',
+} satisfies Record<InfrastructureProviderName, string>
 
 const HETZNER_MAIL_SERVER_BUDGETS = {
   usd_5: {
@@ -109,6 +119,134 @@ const parseNumber = (
     if (Number.isFinite(parsed)) return parsed
   }
   return fallback
+}
+
+const compactRecord = (record: Record<string, unknown>) =>
+  Object.fromEntries(
+    Object.entries(record).filter(([, value]) => {
+      if (value === undefined || value === null) return false
+      if (typeof value === 'string') return value.trim().length > 0
+      if (Array.isArray(value)) return value.length > 0
+      return true
+    }),
+  ) as Record<string, unknown>
+
+const withSettingsSource = (
+  provider: DBInfrastructureProvider,
+): ResolvedInfrastructureProvider => ({
+  ...provider,
+  source: 'settings',
+})
+
+function buildEnvProvider(
+  organizationId: string,
+  providerName: InfrastructureProviderName,
+): ResolvedInfrastructureProvider | undefined {
+  const base = {
+    id: ENV_PROVIDER_IDS[providerName],
+    organizationId,
+    provider: providerName,
+    name: 'coolify-env',
+    isActive: true,
+    lastVerifiedAt: null,
+    createdAt: ENV_PROVIDER_DATE,
+    updatedAt: ENV_PROVIDER_DATE,
+    source: 'environment' as const,
+  }
+
+  if (providerName === 'hetzner') {
+    const providerConfig = config.infrastructureProviders.hetzner
+    if (!providerConfig.apiKey) return undefined
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(providerConfig.apiKey),
+      config: compactRecord({
+        defaultLocation: providerConfig.defaultLocation,
+        defaultServerType: providerConfig.defaultServerType,
+        defaultImage: providerConfig.defaultImage,
+        defaultSshKeyIds: providerConfig.defaultSshKeyIds,
+      }),
+    }
+  }
+
+  if (providerName === 'cloudflare') {
+    const providerConfig = config.infrastructureProviders.cloudflare
+    if (!providerConfig.apiKey) return undefined
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(providerConfig.apiKey),
+      config: compactRecord({
+        accountId: providerConfig.accountId,
+        zoneId: providerConfig.zoneId,
+        zoneName: providerConfig.zoneName,
+        ttl: providerConfig.ttl,
+      }),
+    }
+  }
+
+  const providerConfig = config.infrastructureProviders.porkbun
+  if (!providerConfig.apiKey || !providerConfig.secretApiKey) {
+    return undefined
+  }
+
+  return {
+    ...base,
+    encryptedApiKey: encryptSecret(
+      JSON.stringify({
+        apiKey: providerConfig.apiKey,
+        secretApiKey: providerConfig.secretApiKey,
+      }),
+    ),
+    config: compactRecord({
+      domain: providerConfig.domain,
+    }),
+  }
+}
+
+const providerNameFromEnvId = (
+  providerId: string,
+): InfrastructureProviderName | undefined =>
+  (Object.keys(ENV_PROVIDER_IDS) as InfrastructureProviderName[]).find(
+    (providerName) => ENV_PROVIDER_IDS[providerName] === providerId,
+  )
+
+const listEnvProviders = (organizationId: string) =>
+  (Object.keys(ENV_PROVIDER_IDS) as InfrastructureProviderName[])
+    .map((providerName) => buildEnvProvider(organizationId, providerName))
+    .filter(
+      (provider): provider is ResolvedInfrastructureProvider =>
+        provider !== undefined,
+    )
+
+async function resolveProviderById(organizationId: string, providerId: string) {
+  const envProviderName = providerNameFromEnvId(providerId)
+  if (envProviderName) {
+    return buildEnvProvider(organizationId, envProviderName)
+  }
+
+  const provider = await infrastructureRepository.findProviderById(
+    organizationId,
+    providerId,
+  )
+
+  return provider ? withSettingsSource(provider) : undefined
+}
+
+async function resolveActiveProvider(
+  organizationId: string,
+  providerName: InfrastructureProviderName,
+) {
+  const envProvider = buildEnvProvider(organizationId, providerName)
+  if (envProvider) return envProvider
+
+  const provider = await infrastructureRepository.findActiveProvider(
+    organizationId,
+    providerName,
+  )
+
+  return provider ? withSettingsSource(provider) : undefined
 }
 
 const parseNameservers = (value: unknown): ClientNameserver[] => {
@@ -285,7 +423,7 @@ async function listActiveDnsTargetsForProvisioning(organizationId: string) {
   }
 }
 
-const mapProvider = (provider: DBInfrastructureProvider) => ({
+const mapProvider = (provider: ResolvedInfrastructureProvider) => ({
   id: provider.id,
   organizationId: provider.organizationId,
   provider: provider.provider,
@@ -296,6 +434,7 @@ const mapProvider = (provider: DBInfrastructureProvider) => ({
   createdAt: provider.createdAt,
   updatedAt: provider.updatedAt,
   hasApiKey: Boolean(provider.encryptedApiKey),
+  source: provider.source,
 })
 
 const mapDnsTarget = (target: DBDnsTarget) => ({
@@ -346,7 +485,10 @@ const mapNamespace = (namespace: DBClientDnsNamespace) => ({
 
 export const listProviders = async (organizationId: string) => {
   const providers = await infrastructureRepository.listProviders(organizationId)
-  return providers.map(mapProvider)
+  return [
+    ...listEnvProviders(organizationId),
+    ...providers.map(withSettingsSource),
+  ].map(mapProvider)
 }
 
 export const upsertProvider = async (
@@ -375,17 +517,14 @@ export const upsertProvider = async (
         : (existing?.lastVerifiedAt ?? null),
   })
 
-  return mapProvider(provider)
+  return mapProvider(withSettingsSource(provider))
 }
 
 export const verifyProvider = async (
   organizationId: string,
   providerId: string,
 ) => {
-  const provider = await infrastructureRepository.findProviderById(
-    organizationId,
-    providerId,
-  )
+  const provider = await resolveProviderById(organizationId, providerId)
   if (!provider) {
     throw new Error('Infrastructure provider not found')
   }
@@ -434,12 +573,21 @@ export const verifyProvider = async (
     return { provider: mapProvider(provider), ...result }
   }
 
+  if (provider.source === 'environment') {
+    return {
+      provider: mapProvider({ ...provider, lastVerifiedAt: new Date() }),
+      ...result,
+    }
+  }
+
   const updated = await infrastructureRepository.markProviderVerified(
     organizationId,
     providerId,
   )
   return {
-    provider: updated ? mapProvider(updated) : mapProvider(provider),
+    provider: updated
+      ? mapProvider(withSettingsSource(updated))
+      : mapProvider(provider),
     ...result,
   }
 }
@@ -617,10 +765,7 @@ export const setHetznerReverseDnsForIp = async (
   ipAddress: string,
   hostname: string,
 ) => {
-  const provider = await infrastructureRepository.findActiveProvider(
-    organizationId,
-    'hetzner',
-  )
+  const provider = await resolveActiveProvider(organizationId, 'hetzner')
   if (!provider) {
     return {
       success: false,
@@ -777,10 +922,7 @@ async function getRequiredActiveProvider(
   organizationId: string,
   providerName: InfrastructureProviderName,
 ) {
-  const provider = await infrastructureRepository.findActiveProvider(
-    organizationId,
-    providerName,
-  )
+  const provider = await resolveActiveProvider(organizationId, providerName)
 
   if (!provider) {
     throw new Error(`Active ${providerName} provider not found`)
@@ -1093,14 +1235,8 @@ export const provisionHetznerMailServer = async (
   data: ProvisionHetznerMailServerRequest,
 ) => {
   const provider = data.providerId
-    ? await infrastructureRepository.findProviderById(
-        data.organizationId,
-        data.providerId,
-      )
-    : await infrastructureRepository.findActiveProvider(
-        data.organizationId,
-        'hetzner',
-      )
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'hetzner')
 
   if (!provider) {
     throw new Error('Active Hetzner provider not found')
@@ -1126,7 +1262,8 @@ export const provisionHetznerMailServer = async (
   const job = await infrastructureRepository.createProvisioningJob({
     organizationId: data.organizationId,
     clientId: data.clientId,
-    infrastructureProviderId: provider.id,
+    infrastructureProviderId:
+      provider.source === 'settings' ? provider.id : null,
     serverId: null,
     type: 'hetzner_mail_server',
     status: 'running',

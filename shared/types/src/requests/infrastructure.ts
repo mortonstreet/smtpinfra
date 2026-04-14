@@ -9,6 +9,7 @@ export const InfrastructureProviderSchema = z.object({
   lastVerifiedAt: z.date().nullable().optional(),
   config: z.record(z.string(), z.unknown()).default({}),
   hasApiKey: z.boolean().optional(),
+  source: z.enum(['settings', 'environment']).optional(),
   createdAt: z.date(),
   updatedAt: z.date(),
 })

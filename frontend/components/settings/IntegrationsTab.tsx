@@ -174,6 +174,19 @@ const parseProviderString = (
   return typeof value === 'string' && value.trim() ? value : fallback
 }
 
+const isEnvironmentProvider = (provider: InfrastructureProvider | undefined) =>
+  provider?.source === 'environment'
+
+const providerStatusLabel = (
+  isLoading: boolean,
+  isConnected: boolean,
+  isEnvironmentBacked: boolean,
+) => {
+  if (isLoading) return 'Checking...'
+  if (!isConnected) return 'Not Connected'
+  return isEnvironmentBacked ? 'Coolify Env' : 'Connected'
+}
+
 const parseProviderSshKeys = (provider: InfrastructureProvider | undefined) => {
   const value = provider?.config?.defaultSshKeyIds
   if (!Array.isArray(value)) return ''
@@ -206,6 +219,7 @@ function HetznerProviderCard() {
   const [defaultSshKeyIds, setDefaultSshKeyIds] = useState('')
   const [editedFields, setEditedFields] = useState<Record<string, boolean>>({})
   const isConnected = Boolean(provider?.isActive && provider?.hasApiKey)
+  const isEnvironmentBacked = isEnvironmentProvider(provider)
   const defaultLocationValue = editedFields.defaultLocation
     ? defaultLocation
     : parseProviderString(provider, 'defaultLocation', 'hel1')
@@ -348,11 +362,7 @@ function HetznerProviderCard() {
                   isConnected ? 'bg-green-500' : 'bg-muted-foreground'
                 }`}
               />
-              {isLoading
-                ? 'Checking...'
-                : isConnected
-                  ? 'Connected'
-                  : 'Not Connected'}
+              {providerStatusLabel(isLoading, isConnected, isEnvironmentBacked)}
             </span>
           </div>
 
@@ -361,16 +371,20 @@ function HetznerProviderCard() {
               label={provider?.hasApiKey ? 'Replace API Token' : 'API Token'}
               type="password"
               placeholder={
-                provider?.hasApiKey
-                  ? 'Leave blank to keep the current token'
-                  : 'Paste Hetzner API token'
+                isEnvironmentBacked
+                  ? 'Managed by Coolify env'
+                  : provider?.hasApiKey
+                    ? 'Leave blank to keep the current token'
+                    : 'Paste Hetzner API token'
               }
+              disabled={isEnvironmentBacked}
               value={apiKey}
               onChange={(event) => setApiKey(event.target.value)}
             />
             <Input
               label="Default SSH Key IDs"
               placeholder="1234567, 9876543"
+              disabled={isEnvironmentBacked}
               value={defaultSshKeyIdsValue}
               onChange={(event) => {
                 setDefaultSshKeyIds(event.target.value)
@@ -386,6 +400,7 @@ function HetznerProviderCard() {
               </label>
               <select
                 value={defaultLocationValue}
+                disabled={isEnvironmentBacked}
                 onChange={(event) => {
                   setDefaultLocation(event.target.value)
                   setEditedFields((current) => ({
@@ -409,6 +424,7 @@ function HetznerProviderCard() {
               </label>
               <select
                 value={defaultServerTypeValue}
+                disabled={isEnvironmentBacked}
                 onChange={(event) => {
                   setDefaultServerType(event.target.value)
                   setEditedFields((current) => ({
@@ -425,6 +441,13 @@ function HetznerProviderCard() {
             </div>
           </div>
 
+          {isEnvironmentBacked && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Loaded from backend environment variables. Manage this credential
+              in Coolify.
+            </p>
+          )}
+
           {provider?.lastVerifiedAt && (
             <p className="mt-3 text-xs text-muted-foreground">
               Last verified:{' '}
@@ -436,7 +459,7 @@ function HetznerProviderCard() {
             <Button
               size="sm"
               onClick={handleSave}
-              disabled={upsertProvider.isPending}
+              disabled={isEnvironmentBacked || upsertProvider.isPending}
             >
               {upsertProvider.isPending ? 'Saving...' : 'Save Hetzner'}
             </Button>
@@ -448,7 +471,7 @@ function HetznerProviderCard() {
             >
               {verifyProvider.isPending ? 'Testing...' : 'Test Connection'}
             </Button>
-            {isConnected && (
+            {isConnected && !isEnvironmentBacked && (
               <Button
                 variant="outline"
                 size="sm"
@@ -480,6 +503,7 @@ function CloudflareProviderCard() {
   const [ttl, setTtl] = useState('300')
   const [editedFields, setEditedFields] = useState<Record<string, boolean>>({})
   const isConnected = Boolean(provider?.isActive && provider?.hasApiKey)
+  const isEnvironmentBacked = isEnvironmentProvider(provider)
   const configuredTtl = provider?.config?.ttl
   const accountIdValue = editedFields.accountId
     ? accountId
@@ -611,11 +635,7 @@ function CloudflareProviderCard() {
                 isConnected ? 'bg-green-500' : 'bg-muted-foreground'
               }`}
             />
-            {isLoading
-              ? 'Checking...'
-              : isConnected
-                ? 'Connected'
-                : 'Not Connected'}
+            {providerStatusLabel(isLoading, isConnected, isEnvironmentBacked)}
           </span>
         </div>
 
@@ -624,16 +644,20 @@ function CloudflareProviderCard() {
             label={provider?.hasApiKey ? 'Replace API Token' : 'API Token'}
             type="password"
             placeholder={
-              provider?.hasApiKey
-                ? 'Leave blank to keep the current token'
-                : 'Cloudflare API token'
+              isEnvironmentBacked
+                ? 'Managed by Coolify env'
+                : provider?.hasApiKey
+                  ? 'Leave blank to keep the current token'
+                  : 'Cloudflare API token'
             }
+            disabled={isEnvironmentBacked}
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
           />
           <Input
             label="Account ID"
             placeholder="Cloudflare account ID"
+            disabled={isEnvironmentBacked}
             value={accountIdValue}
             onChange={(event) => {
               setAccountId(event.target.value)
@@ -646,6 +670,7 @@ function CloudflareProviderCard() {
           <Input
             label="Zone ID"
             placeholder="Optional when zone name is set"
+            disabled={isEnvironmentBacked}
             value={zoneIdValue}
             onChange={(event) => {
               setZoneId(event.target.value)
@@ -658,6 +683,7 @@ function CloudflareProviderCard() {
           <Input
             label="Zone Name"
             placeholder="smtpinfra.com"
+            disabled={isEnvironmentBacked}
             value={zoneNameValue}
             onChange={(event) => {
               setZoneName(event.target.value)
@@ -670,6 +696,7 @@ function CloudflareProviderCard() {
           <Input
             label="TTL"
             placeholder="300"
+            disabled={isEnvironmentBacked}
             value={ttlValue}
             onChange={(event) => {
               setTtl(event.target.value)
@@ -681,6 +708,13 @@ function CloudflareProviderCard() {
           />
         </div>
 
+        {isEnvironmentBacked && (
+          <p className="text-xs text-muted-foreground">
+            Loaded from backend environment variables. Manage this credential in
+            Coolify.
+          </p>
+        )}
+
         {provider?.lastVerifiedAt && (
           <p className="text-xs text-muted-foreground">
             Last verified: {new Date(provider.lastVerifiedAt).toLocaleString()}
@@ -691,7 +725,7 @@ function CloudflareProviderCard() {
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={upsertProvider.isPending}
+            disabled={isEnvironmentBacked || upsertProvider.isPending}
           >
             {upsertProvider.isPending ? 'Saving...' : 'Save Cloudflare'}
           </Button>
@@ -703,7 +737,7 @@ function CloudflareProviderCard() {
           >
             {verifyProvider.isPending ? 'Testing...' : 'Test Connection'}
           </Button>
-          {isConnected && (
+          {isConnected && !isEnvironmentBacked && (
             <Button
               variant="outline"
               size="sm"
@@ -731,6 +765,7 @@ function PorkbunProviderCard() {
   const [domain, setDomain] = useState('smtpinfra.com')
   const [domainEdited, setDomainEdited] = useState(false)
   const isConnected = Boolean(provider?.isActive && provider?.hasApiKey)
+  const isEnvironmentBacked = isEnvironmentProvider(provider)
   const domainValue = domainEdited
     ? domain
     : parseProviderString(provider, 'domain', 'smtpinfra.com')
@@ -849,11 +884,7 @@ function PorkbunProviderCard() {
                 isConnected ? 'bg-green-500' : 'bg-muted-foreground'
               }`}
             />
-            {isLoading
-              ? 'Checking...'
-              : isConnected
-                ? 'Connected'
-                : 'Not Connected'}
+            {providerStatusLabel(isLoading, isConnected, isEnvironmentBacked)}
           </span>
         </div>
 
@@ -862,10 +893,13 @@ function PorkbunProviderCard() {
             label={provider?.hasApiKey ? 'Replace API Key' : 'API Key'}
             type="password"
             placeholder={
-              provider?.hasApiKey
-                ? 'Leave blank to keep the current key'
-                : 'Porkbun API key'
+              isEnvironmentBacked
+                ? 'Managed by Coolify env'
+                : provider?.hasApiKey
+                  ? 'Leave blank to keep the current key'
+                  : 'Porkbun API key'
             }
+            disabled={isEnvironmentBacked}
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
           />
@@ -875,16 +909,20 @@ function PorkbunProviderCard() {
             }
             type="password"
             placeholder={
-              provider?.hasApiKey
-                ? 'Leave blank to keep the current secret'
-                : 'Porkbun secret API key'
+              isEnvironmentBacked
+                ? 'Managed by Coolify env'
+                : provider?.hasApiKey
+                  ? 'Leave blank to keep the current secret'
+                  : 'Porkbun secret API key'
             }
+            disabled={isEnvironmentBacked}
             value={secretApiKey}
             onChange={(event) => setSecretApiKey(event.target.value)}
           />
           <Input
             label="Registrar Domain"
             placeholder="smtpinfra.com"
+            disabled={isEnvironmentBacked}
             value={domainValue}
             onChange={(event) => {
               setDomain(event.target.value)
@@ -892,6 +930,13 @@ function PorkbunProviderCard() {
             }}
           />
         </div>
+
+        {isEnvironmentBacked && (
+          <p className="text-xs text-muted-foreground">
+            Loaded from backend environment variables. Manage this credential in
+            Coolify.
+          </p>
+        )}
 
         {provider?.lastVerifiedAt && (
           <p className="text-xs text-muted-foreground">
@@ -903,7 +948,7 @@ function PorkbunProviderCard() {
           <Button
             size="sm"
             onClick={handleSave}
-            disabled={upsertProvider.isPending}
+            disabled={isEnvironmentBacked || upsertProvider.isPending}
           >
             {upsertProvider.isPending ? 'Saving...' : 'Save Porkbun'}
           </Button>
@@ -915,7 +960,7 @@ function PorkbunProviderCard() {
           >
             {verifyProvider.isPending ? 'Testing...' : 'Test Connection'}
           </Button>
-          {isConnected && (
+          {isConnected && !isEnvironmentBacked && (
             <Button
               variant="outline"
               size="sm"

@@ -3,6 +3,11 @@ import { z } from 'zod'
 
 dotenv.config()
 
+const optionalPositiveInt = z.preprocess(
+  (value) => (typeof value === 'string' && !value.trim() ? undefined : value),
+  z.coerce.number().int().positive().optional(),
+)
+
 const envSchema = z.object({
   PORT: z.coerce.number().default(8000),
   NODE_ENV: z
@@ -52,6 +57,22 @@ const envSchema = z.object({
   PDNS_TARGETS: z.string().optional(),
   PLATFORM_DNS_ZONE: z.string().default('smtpinfra.com'),
   PLATFORM_DNS_HOSTMASTER: z.string().default('hostmaster.smtpinfra.com'),
+  HETZNER_API_KEY: z.string().optional(),
+  HETZNER_API_TOKEN: z.string().optional(),
+  HETZNER_DEFAULT_LOCATION: z.string().optional(),
+  HETZNER_DEFAULT_SERVER_TYPE: z.string().optional(),
+  HETZNER_DEFAULT_IMAGE: z.string().optional(),
+  HETZNER_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  CLOUDFLARE_API_KEY: z.string().optional(),
+  CLOUDFLARE_API_TOKEN: z.string().optional(),
+  CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
+  CLOUDFLARE_ZONE_ID: z.string().optional(),
+  CLOUDFLARE_ZONE_NAME: z.string().optional(),
+  CLOUDFLARE_TTL: optionalPositiveInt,
+  PORKBUN_API_KEY: z.string().optional(),
+  PORKBUN_SECRET_KEY: z.string().optional(),
+  PORKBUN_SECRET_API_KEY: z.string().optional(),
+  PORKBUN_DOMAIN: z.string().optional(),
   // Pusher/Soketi
   PUSHER_ENABLED: z
     .string()
@@ -104,6 +125,18 @@ const parseCsvList = (value: string): string[] =>
     .split(',')
     .map((item) => item.trim())
     .filter(Boolean)
+
+const firstNonBlank = (...values: Array<string | undefined>) => {
+  for (const value of values) {
+    const trimmed = value?.trim()
+    if (trimmed) return trimmed
+  }
+
+  return undefined
+}
+
+const parseOptionalCsvList = (value?: string) =>
+  value?.trim() ? parseCsvList(value) : []
 
 const parsePowerDnsTargets = (value?: string) => {
   if (!value?.trim()) return []
@@ -185,6 +218,30 @@ export const config = {
     apiKey: env.PDNS_API_KEY,
     nameservers: parseCsvList(env.PDNS_NAMESERVERS),
     targets: parsePowerDnsTargets(env.PDNS_TARGETS),
+  },
+  infrastructureProviders: {
+    hetzner: {
+      apiKey: firstNonBlank(env.HETZNER_API_KEY, env.HETZNER_API_TOKEN),
+      defaultLocation: firstNonBlank(env.HETZNER_DEFAULT_LOCATION),
+      defaultServerType: firstNonBlank(env.HETZNER_DEFAULT_SERVER_TYPE),
+      defaultImage: firstNonBlank(env.HETZNER_DEFAULT_IMAGE),
+      defaultSshKeyIds: parseOptionalCsvList(env.HETZNER_DEFAULT_SSH_KEY_IDS),
+    },
+    cloudflare: {
+      apiKey: firstNonBlank(env.CLOUDFLARE_API_KEY, env.CLOUDFLARE_API_TOKEN),
+      accountId: firstNonBlank(env.CLOUDFLARE_ACCOUNT_ID),
+      zoneId: firstNonBlank(env.CLOUDFLARE_ZONE_ID),
+      zoneName: firstNonBlank(env.CLOUDFLARE_ZONE_NAME, env.PLATFORM_DNS_ZONE),
+      ttl: env.CLOUDFLARE_TTL,
+    },
+    porkbun: {
+      apiKey: firstNonBlank(env.PORKBUN_API_KEY),
+      secretApiKey: firstNonBlank(
+        env.PORKBUN_SECRET_API_KEY,
+        env.PORKBUN_SECRET_KEY,
+      ),
+      domain: firstNonBlank(env.PORKBUN_DOMAIN, env.PLATFORM_DNS_ZONE),
+    },
   },
   platformDns: {
     zone: env.PLATFORM_DNS_ZONE,

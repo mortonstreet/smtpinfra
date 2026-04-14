@@ -445,6 +445,8 @@ export default function LaunchHetznerModal({
       ? selectedServerType.monthlyPrice + IPV4_PRICE
       : undefined
   const providerReady = Boolean(provider?.isActive && provider?.hasApiKey)
+  const providerSource =
+    provider?.source === 'environment' ? 'Coolify env' : 'Settings'
   const cloudflareReady = Boolean(
     cloudflareProvider?.isActive && cloudflareProvider?.hasApiKey,
   )
@@ -486,12 +488,12 @@ export default function LaunchHetznerModal({
       return
     }
     if (!providerReady || !provider) {
-      toast.error('Connect and verify a Hetzner API token in Settings first')
+      toast.error('Add a Hetzner API token in Coolify env or Settings first')
       return
     }
     if (form.provisionNameservers && !nameserverProvidersReady) {
       toast.error(
-        'Connect Cloudflare DNS and Porkbun Registrar in Settings first',
+        'Configure Cloudflare DNS and Porkbun Registrar in Coolify env or Settings first',
       )
       return
     }
@@ -1144,7 +1146,8 @@ export default function LaunchHetznerModal({
             <div>
               <p className="font-medium">Hetzner API token required</p>
               <p className="mt-1">
-                Connect a Read & Write token in Settings before launching.
+                Add a Read & Write token in Coolify env or connect one in
+                Settings before launching.
               </p>
               <Link
                 href="/dashboard/settings"
@@ -1164,8 +1167,8 @@ export default function LaunchHetznerModal({
             <div>
               <p className="font-medium">Nameserver providers required</p>
               <p className="mt-1">
-                Connect Cloudflare DNS and Porkbun Registrar in Settings before
-                launching with automated nameservers.
+                Configure Cloudflare DNS and Porkbun Registrar in Coolify env or
+                Settings before launching with automated nameservers.
               </p>
               <Link
                 href="/dashboard/settings"
@@ -1375,7 +1378,10 @@ export default function LaunchHetznerModal({
 
         <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between border-t border-border bg-card px-5 py-4 xl:left-auto xl:w-80 xl:border-l">
           <div className="text-xs text-muted-foreground">
-            Hetzner verified: {formatDate(provider?.lastVerifiedAt)}
+            Hetzner credential:{' '}
+            {provider?.source === 'environment'
+              ? providerSource
+              : formatDate(provider?.lastVerifiedAt)}
           </div>
           <button
             type="button"

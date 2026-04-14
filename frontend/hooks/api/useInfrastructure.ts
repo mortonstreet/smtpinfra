@@ -15,6 +15,7 @@ export type InfrastructureProvider = {
   lastVerifiedAt?: string | null
   config?: Record<string, unknown>
   hasApiKey?: boolean
+  source?: 'settings' | 'environment'
   createdAt: string
   updatedAt: string
 }

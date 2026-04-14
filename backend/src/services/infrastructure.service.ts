@@ -1,5 +1,7 @@
 import { config } from '@/config'
+import * as cloudflare from '@/integrations/cloudflare.integration'
 import * as hetzner from '@/integrations/hetzner.integration'
+import * as porkbun from '@/integrations/porkbun.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
 import * as infrastructureRepository from '@/repositories/infrastructure.repository'
 import * as clientRepository from '@/repositories/client.repository'
@@ -35,8 +37,23 @@ type ClientNameserver = {
   ip?: string
 }
 
+type InfrastructureProviderName = 'hetzner' | 'cloudflare' | 'porkbun'
+
 const DEFAULT_SMTP_PORT = 587
 const DEFAULT_IMAP_PORT = 993
+
+const HETZNER_MAIL_SERVER_BUDGETS = {
+  usd_5: {
+    label: '$5/mo test server',
+    defaultServerType: 'cx23',
+    allowedServerTypes: ['cx23', 'cax11'],
+  },
+  usd_6: {
+    label: '$6/mo test server',
+    defaultServerType: 'cx33',
+    allowedServerTypes: ['cx23', 'cax11', 'cx33'],
+  },
+} as const
 
 const normalizeHost = (host: string) =>
   host.trim().toLowerCase().replace(/\.+$/, '')
@@ -82,6 +99,18 @@ const parseStringArray = (value: unknown): Array<string | number> => {
   )
 }
 
+const parseNumber = (
+  value: unknown,
+  fallback: number | undefined = undefined,
+) => {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
 const parseNameservers = (value: unknown): ClientNameserver[] => {
   if (!Array.isArray(value)) return []
   return value
@@ -94,6 +123,101 @@ const parseNameservers = (value: unknown): ClientNameserver[] => {
       return ip ? { host, ip } : { host }
     })
     .filter((item): item is ClientNameserver => Boolean(item))
+}
+
+const decryptPorkbunCredentials = (
+  provider: DBInfrastructureProvider,
+): porkbun.PorkbunCredentials => {
+  const decrypted = decryptSecret(provider.encryptedApiKey)
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(decrypted)
+  } catch {
+    parsed = null
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored Porkbun credentials are invalid')
+  }
+
+  const record = parsed as Record<string, unknown>
+  const apiKey = parseString(record.apiKey)
+  const secretApiKey = parseString(record.secretApiKey)
+  if (!apiKey || !secretApiKey) {
+    throw new Error('Stored Porkbun credentials are incomplete')
+  }
+
+  return { apiKey, secretApiKey }
+}
+
+function buildEncryptedProviderSecret(
+  data: UpsertInfrastructureProviderRequest,
+  existing?: DBInfrastructureProvider,
+) {
+  if (data.provider === 'porkbun') {
+    const existingCredentials = existing?.encryptedApiKey
+      ? decryptPorkbunCredentials(existing)
+      : undefined
+    const apiKey = data.apiKey?.trim() || existingCredentials?.apiKey
+    const secretApiKey =
+      data.secretApiKey?.trim() || existingCredentials?.secretApiKey
+
+    if (!apiKey || !secretApiKey) {
+      throw new Error('Porkbun API key and secret API key are required')
+    }
+
+    return encryptSecret(JSON.stringify({ apiKey, secretApiKey }))
+  }
+
+  if (data.apiKey?.trim()) {
+    return encryptSecret(data.apiKey.trim())
+  }
+
+  if (existing?.encryptedApiKey) {
+    return existing.encryptedApiKey
+  }
+
+  return null
+}
+
+function resolveBudgetedServerType(
+  data: ProvisionHetznerMailServerRequest,
+  providerConfig: Record<string, unknown>,
+) {
+  const budget = data.budgetTier
+    ? HETZNER_MAIL_SERVER_BUDGETS[data.budgetTier]
+    : undefined
+  const serverType =
+    data.serverType ||
+    budget?.defaultServerType ||
+    parseString(providerConfig.defaultServerType, 'cx23') ||
+    'cx23'
+  const allowedServerTypes = budget?.allowedServerTypes as
+    | readonly string[]
+    | undefined
+
+  if (
+    budget &&
+    allowedServerTypes &&
+    !allowedServerTypes.includes(serverType)
+  ) {
+    throw new Error(
+      `Server type ${serverType} is outside the ${budget.label} budget preset. Allowed types: ${allowedServerTypes.join(', ')}`,
+    )
+  }
+
+  return {
+    serverType,
+    budget: budget
+      ? {
+          tier: data.budgetTier,
+          label: budget.label,
+          defaultServerType: budget.defaultServerType,
+          allowedServerTypes: [...budget.allowedServerTypes],
+        }
+      : null,
+  }
 }
 
 const isMissingInfrastructureTableError = (error: unknown) => {
@@ -232,8 +356,9 @@ export const upsertProvider = async (
     data.organizationId,
     data.provider,
   )
+  const encryptedApiKey = buildEncryptedProviderSecret(data, existing)
 
-  if (!data.apiKey && !existing?.encryptedApiKey) {
+  if (!encryptedApiKey) {
     throw new Error('API key is required for a new provider')
   }
 
@@ -241,12 +366,13 @@ export const upsertProvider = async (
     organizationId: data.organizationId,
     provider: data.provider,
     name: data.name,
-    encryptedApiKey: data.apiKey
-      ? encryptSecret(data.apiKey.trim())
-      : (existing?.encryptedApiKey ?? ''),
+    encryptedApiKey,
     config: data.config ?? parseRecord(existing?.config),
     isActive: data.isActive ?? existing?.isActive ?? true,
-    lastVerifiedAt: data.apiKey ? null : (existing?.lastVerifiedAt ?? null),
+    lastVerifiedAt:
+      data.apiKey || data.secretApiKey
+        ? null
+        : (existing?.lastVerifiedAt ?? null),
   })
 
   return mapProvider(provider)
@@ -264,13 +390,45 @@ export const verifyProvider = async (
     throw new Error('Infrastructure provider not found')
   }
 
-  if (provider.provider !== 'hetzner') {
-    throw new Error(`Unsupported infrastructure provider: ${provider.provider}`)
+  let result: {
+    valid: boolean
+    message?: string
+    error?: string
   }
 
-  const result = await hetzner.verifyApiKey(
-    decryptSecret(provider.encryptedApiKey),
-  )
+  if (provider.provider === 'hetzner') {
+    result = await hetzner.verifyApiKey(decryptSecret(provider.encryptedApiKey))
+  } else if (provider.provider === 'cloudflare') {
+    const providerConfig = parseRecord(provider.config)
+    const tokenResult = await cloudflare.verifyApiToken(
+      decryptSecret(provider.encryptedApiKey),
+    )
+    if (!tokenResult.valid) {
+      result = tokenResult
+    } else {
+      const zone = await cloudflare.getZone(
+        decryptSecret(provider.encryptedApiKey),
+        {
+          zoneId: parseString(providerConfig.zoneId),
+          zoneName: parseString(
+            providerConfig.zoneName,
+            config.platformDns.zone,
+          ),
+          accountId: parseString(providerConfig.accountId),
+        },
+      )
+      result = {
+        valid: true,
+        message: `Cloudflare API token verified for ${zone.name}`,
+      }
+    }
+  } else if (provider.provider === 'porkbun') {
+    result = await porkbun.verifyCredentials(
+      decryptPorkbunCredentials(provider),
+    )
+  } else {
+    throw new Error(`Unsupported infrastructure provider: ${provider.provider}`)
+  }
 
   if (!result.valid) {
     return { provider: mapProvider(provider), ...result }
@@ -592,6 +750,121 @@ export const ensureClientDnsNamespace = async (
   return mapNamespace(namespace as DBClientDnsNamespace)
 }
 
+function buildMailServerNameservers(
+  hostname: string,
+  ipAddress: string,
+): ClientNameserver[] {
+  const platformZone = normalizeHost(config.platformDns.zone)
+  const normalizedHostname = normalizeHost(hostname)
+  const hostLabel = normalizedHostname.endsWith(`.${platformZone}`)
+    ? normalizedHostname.slice(0, -platformZone.length - 1)
+    : normalizedHostname
+  const nameserverLabel = slugifyLabel(hostLabel) || 'mail'
+
+  return [
+    {
+      host: `ns-${nameserverLabel}-1.${platformZone}`,
+      ip: ipAddress,
+    },
+    {
+      host: `ns-${nameserverLabel}-2.${platformZone}`,
+      ip: ipAddress,
+    },
+  ]
+}
+
+async function getRequiredActiveProvider(
+  organizationId: string,
+  providerName: InfrastructureProviderName,
+) {
+  const provider = await infrastructureRepository.findActiveProvider(
+    organizationId,
+    providerName,
+  )
+
+  if (!provider) {
+    throw new Error(`Active ${providerName} provider not found`)
+  }
+
+  return provider
+}
+
+async function provisionNameserverAutomation({
+  organizationId,
+  hostname,
+  publicIp,
+  nameservers,
+}: {
+  organizationId: string
+  hostname: string
+  publicIp: string
+  nameservers: ClientNameserver[]
+}) {
+  const cloudflareProvider = await getRequiredActiveProvider(
+    organizationId,
+    'cloudflare',
+  )
+  const porkbunProvider = await getRequiredActiveProvider(
+    organizationId,
+    'porkbun',
+  )
+  const cloudflareConfig = parseRecord(cloudflareProvider.config)
+  const cloudflareToken = decryptSecret(cloudflareProvider.encryptedApiKey)
+  const zone = await cloudflare.getZone(cloudflareToken, {
+    zoneId: parseString(cloudflareConfig.zoneId),
+    zoneName: parseString(cloudflareConfig.zoneName, config.platformDns.zone),
+    accountId: parseString(cloudflareConfig.accountId),
+  })
+  const ttl = parseNumber(cloudflareConfig.ttl, 300) ?? 300
+  const dnsHostnames = [
+    normalizeHost(hostname),
+    ...nameservers.map((nameserver) => normalizeHost(nameserver.host)),
+  ]
+  const cloudflareRecords = []
+
+  for (const dnsHostname of dnsHostnames) {
+    cloudflareRecords.push(
+      await cloudflare.upsertARecord(cloudflareToken, {
+        zoneId: zone.id,
+        name: dnsHostname,
+        content: publicIp,
+        ttl,
+        proxied: false,
+        comment: 'Managed by SMTPInfra mail server provisioning',
+      }),
+    )
+  }
+
+  const porkbunConfig = parseRecord(porkbunProvider.config)
+  const porkbunDomain =
+    parseString(porkbunConfig.domain, config.platformDns.zone) ??
+    config.platformDns.zone
+  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+  const glueRecords = []
+
+  for (const nameserver of nameservers) {
+    glueRecords.push(
+      await porkbun.ensureGlueRecord(
+        porkbunCredentials,
+        porkbunDomain,
+        nameserver.host,
+        [publicIp],
+      ),
+    )
+  }
+
+  return {
+    cloudflare: {
+      zone,
+      records: cloudflareRecords,
+    },
+    porkbun: {
+      domain: porkbunDomain,
+      glueRecords,
+    },
+  }
+}
+
 const buildMailServerCloudInit = (hostname: string) => {
   const fqdn = normalizeHost(hostname)
 
@@ -631,8 +904,7 @@ write_files:
         openssl rand -hex 24 > "$pdns_api_key_file"
       fi
       pdns_api_key="$(tr -d '\\n' < "$pdns_api_key_file")"
-      pdns_local_address="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") {print $(i + 1); exit}}')"
-      [ -n "$pdns_local_address" ] || pdns_local_address="0.0.0.0"
+      pdns_local_address="0.0.0.0"
 
       install -d -m 0755 /etc/powerdns/pdns.d
       install -d -m 0755 /var/lib/powerdns
@@ -864,8 +1136,11 @@ export const provisionHetznerMailServer = async (
       hostname,
       location: data.location,
       serverType: data.serverType,
+      budgetTier: data.budgetTier,
       image: data.image,
       createFirewall: data.createFirewall,
+      firewallId: data.firewallId,
+      provisionNameservers: data.provisionNameservers,
       startAfterCreate: data.startAfterCreate,
     },
     result: {},
@@ -885,10 +1160,10 @@ export const provisionHetznerMailServer = async (
 
   try {
     const providerConfig = parseRecord(provider.config)
-    const serverType =
-      data.serverType ||
-      parseString(providerConfig.defaultServerType, 'cx23') ||
-      'cx23'
+    const { serverType, budget } = resolveBudgetedServerType(
+      data,
+      providerConfig,
+    )
     const location =
       data.location ||
       parseString(providerConfig.defaultLocation, 'ash') ||
@@ -902,6 +1177,12 @@ export const provisionHetznerMailServer = async (
         ? data.sshKeyIds
         : parseStringArray(providerConfig.defaultSshKeyIds)
     const apiKey = decryptSecret(provider.encryptedApiKey)
+
+    if (!data.createFirewall) {
+      throw new Error(
+        'Managed Hetzner mail firewall is required for automated mail server provisioning',
+      )
+    }
 
     const namespace = await ensureClientDnsNamespace(
       data.organizationId,
@@ -929,6 +1210,9 @@ export const provisionHetznerMailServer = async (
         'Hetzner server was created without a public IPv4 address',
       )
     }
+    const mailServerNameservers = data.provisionNameservers
+      ? buildMailServerNameservers(hostname, publicIp)
+      : namespace.nameservers
 
     await updateJob({
       currentStep: 'configuring_rdns',
@@ -947,23 +1231,46 @@ export const provisionHetznerMailServer = async (
     )
 
     let firewall: Awaited<
-      ReturnType<typeof hetzner.createMailFirewall>
+      ReturnType<typeof hetzner.ensureMailFirewall>
     > | null = null
     if (data.createFirewall) {
       await updateJob({ currentStep: 'configuring_firewall' })
-      firewall = await hetzner.createMailFirewall(
+      firewall = await hetzner.ensureMailFirewall(
         apiKey,
         `${serverName}-mail`,
         createResponse.server.id,
+        data.firewallId,
       )
+      if (firewall.warning || (firewall.missingRules?.length ?? 0) > 0) {
+        throw new Error(
+          `Hetzner firewall provisioning failed: ${
+            firewall.warning ??
+            `missing rules: ${firewall.missingRules?.join('; ')}`
+          }`,
+        )
+      }
+    }
+
+    let nameserverAutomation: Awaited<
+      ReturnType<typeof provisionNameserverAutomation>
+    > | null = null
+    if (data.provisionNameservers) {
+      await updateJob({ currentStep: 'configuring_nameservers' })
+      nameserverAutomation = await provisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname,
+        publicIp,
+        nameservers: mailServerNameservers,
+      })
     }
 
     await updateJob({ currentStep: 'publishing_platform_dns' })
-    const platformDnsSteps = await publishPlatformARecord(
-      data.organizationId,
-      hostname,
-      publicIp,
-    )
+    const platformDnsSteps = await publishPlatformRecords(data.organizationId, [
+      powerdns.aRecord(normalizeHost(hostname), publicIp),
+      ...mailServerNameservers.map((nameserver) =>
+        powerdns.aRecord(nameserver.host, nameserver.ip ?? publicIp),
+      ),
+    ])
 
     await updateJob({ currentStep: 'creating_server_inventory' })
     const server = await serverRepository.create({
@@ -985,7 +1292,7 @@ export const provisionHetznerMailServer = async (
         port: 22,
         mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
         mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
-        nameservers: namespace.nameservers,
+        nameservers: mailServerNameservers,
       },
       status: 'disconnected',
     })
@@ -1032,6 +1339,9 @@ export const provisionHetznerMailServer = async (
         serverId: server.id,
         ptrAction,
         firewall,
+        firewallRules: hetzner.MAIL_SERVER_FIREWALL_RULES,
+        nameserverAutomation,
+        budget,
         platformDnsSteps,
         clientDnsNamespace: namespace,
         rootPasswordReturned: Boolean(createResponse.root_password),

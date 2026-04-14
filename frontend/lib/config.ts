@@ -287,6 +287,35 @@ export const ENDPOINTS = {
     BOOTSTRAP: (orgId: string, serverId: string) =>
       `/infrastructure/${orgId}/servers/${serverId}/bootstrap`,
   },
+  INFRASTRUCTURE: {
+    PROVIDERS: {
+      LIST: (orgId: string) => `/infrastructure/${orgId}/providers`,
+      UPSERT: (orgId: string) => `/infrastructure/${orgId}/providers`,
+      VERIFY: (orgId: string, providerId: string) =>
+        `/infrastructure/${orgId}/providers/${providerId}/verify`,
+    },
+    PROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
+      `/infrastructure/${orgId}/provision/hetzner-mail-server`,
+    PROVISIONING_JOBS: (
+      orgId: string,
+      options?: {
+        clientId?: string
+        serverId?: string
+        status?: string
+        limit?: number
+      },
+    ) => {
+      const params = new URLSearchParams()
+      if (options?.clientId) params.set('clientId', options.clientId)
+      if (options?.serverId) params.set('serverId', options.serverId)
+      if (options?.status) params.set('status', options.status)
+      if (options?.limit) params.set('limit', String(options.limit))
+      const query = params.toString()
+      return `/infrastructure/${orgId}/provisioning-jobs${query ? `?${query}` : ''}`
+    },
+    PROVISIONING_JOB: (orgId: string, jobId: string) =>
+      `/infrastructure/${orgId}/provisioning-jobs/${jobId}`,
+  },
   DOMAINS: {
     LIST: (
       orgId: string,
@@ -600,6 +629,22 @@ export const QUERY_KEYS = {
       : (['servers', orgId, clientId] as const),
   server: (orgId?: string, serverId?: string) =>
     ['servers', 'detail', orgId, serverId] as const,
+  infrastructureProviders: (orgId?: string) =>
+    ['infrastructure', 'providers', orgId] as const,
+  provisioningJobs: (
+    orgId?: string,
+    filters?: {
+      clientId?: string
+      serverId?: string
+      status?: string
+      limit?: number
+    },
+  ) =>
+    filters
+      ? (['infrastructure', 'provisioning-jobs', orgId, filters] as const)
+      : (['infrastructure', 'provisioning-jobs', orgId] as const),
+  provisioningJob: (orgId?: string, jobId?: string) =>
+    ['infrastructure', 'provisioning-job', orgId, jobId] as const,
   // Domains
   domains: (
     orgId?: string,

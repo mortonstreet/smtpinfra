@@ -104,6 +104,8 @@ export const provisionHetznerMailServerController: AuthRequestHandler<
     if (
       error instanceof Error &&
       (error.message === 'Active Hetzner provider not found' ||
+        error.message === 'Active cloudflare provider not found' ||
+        error.message === 'Active porkbun provider not found' ||
         error.message === 'Selected provider is not Hetzner' ||
         error.message === 'Client not found')
     ) {

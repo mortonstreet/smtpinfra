@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">Hetzner</title>
+  <desc id="desc">White Hetzner H on a red square.</desc>
+  <rect width="256" height="256" fill="#d50c2d"/>
+  <path fill="#fff" d="M48 52c0-8.8 7.2-16 16-16h26c8.8 0 16 7.2 16 16v50h44V52c0-8.8 7.2-16 16-16h26c8.8 0 16 7.2 16 16v152c0 8.8-7.2 16-16 16h-26c-8.8 0-16-7.2-16-16v-54h-44v54c0 8.8-7.2 16-16 16H64c-8.8 0-16-7.2-16-16V52z"/>
+</svg>

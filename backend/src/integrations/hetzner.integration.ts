@@ -48,6 +48,14 @@ export interface HetznerCreateServerResponse {
   root_password?: string
 }
 
+export interface HetznerFirewallRule {
+  direction: 'in' | 'out'
+  protocol: 'tcp' | 'udp' | 'icmp'
+  port?: string
+  source_ips?: string[]
+  destination_ips?: string[]
+}
+
 interface HetznerListServersResponse {
   servers: HetznerServer[]
   meta?: {
@@ -68,6 +76,123 @@ interface HetznerApiErrorResponse {
     message?: string
     details?: unknown
   }
+}
+
+interface HetznerFirewall {
+  id?: number
+  name?: string
+  rules?: HetznerFirewallRule[]
+}
+
+export const MAIL_SERVER_FIREWALL_RULES: HetznerFirewallRule[] = [
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '22',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '25',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '53',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'udp',
+    port: '53',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '80',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '443',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '465',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '587',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+  {
+    direction: 'in',
+    protocol: 'tcp',
+    port: '993',
+    source_ips: ['0.0.0.0/0', '::/0'],
+  },
+]
+
+function normalizeIps(value: string[] | undefined) {
+  return [...(value ?? [])].sort()
+}
+
+function sameIps(left: string[] | undefined, right: string[] | undefined) {
+  const normalizedLeft = normalizeIps(left)
+  const normalizedRight = normalizeIps(right)
+
+  return (
+    normalizedLeft.length === normalizedRight.length &&
+    normalizedLeft.every((ip, index) => ip === normalizedRight[index])
+  )
+}
+
+function hasFirewallRule(
+  rules: HetznerFirewallRule[],
+  expected: HetznerFirewallRule,
+) {
+  return rules.some(
+    (rule) =>
+      rule.direction === expected.direction &&
+      rule.protocol === expected.protocol &&
+      (rule.port ?? '') === (expected.port ?? '') &&
+      sameIps(rule.source_ips, expected.source_ips) &&
+      sameIps(rule.destination_ips, expected.destination_ips),
+  )
+}
+
+function describeFirewallRule(rule: HetznerFirewallRule) {
+  const sources = rule.source_ips?.join(',') || '*'
+  const destinations = rule.destination_ips?.join(',') || '*'
+  const port = rule.port ? `:${rule.port}` : ''
+
+  return `${rule.direction} ${rule.protocol}${port} from ${sources} to ${destinations}`
+}
+
+export function getMissingMailFirewallRules(rules: HetznerFirewallRule[]) {
+  return MAIL_SERVER_FIREWALL_RULES.filter(
+    (expected) => !hasFirewallRule(rules, expected),
+  ).map(describeFirewallRule)
+}
+
+function mergeMailFirewallRules(existingRules: HetznerFirewallRule[]) {
+  const merged = [...existingRules]
+
+  for (const requiredRule of MAIL_SERVER_FIREWALL_RULES) {
+    if (!hasFirewallRule(merged, requiredRule)) {
+      merged.push(requiredRule)
+    }
+  }
+
+  return merged
 }
 
 async function apiRequest<T>(
@@ -182,94 +307,157 @@ export async function createMailFirewall(
   apiKey: string,
   name: string,
   serverId: number,
-): Promise<{ id?: number; warning?: string }> {
+): Promise<{
+  id?: number
+  rules: HetznerFirewallRule[]
+  warning?: string
+  missingRules?: string[]
+}> {
   try {
-    const response = await apiRequest<{ firewall?: { id?: number } }>(
-      apiKey,
-      '/firewalls',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          name,
-          labels: {
-            managed_by: 'smtpinfra',
-            purpose: 'mail-server',
+    const response = await apiRequest<{
+      firewall?: { id?: number; rules?: HetznerFirewallRule[] }
+    }>(apiKey, '/firewalls', {
+      method: 'POST',
+      body: JSON.stringify({
+        name,
+        labels: {
+          managed_by: 'smtpinfra',
+          purpose: 'mail-server',
+        },
+        rules: MAIL_SERVER_FIREWALL_RULES,
+        apply_to: [
+          {
+            type: 'server',
+            server: {
+              id: serverId,
+            },
           },
-          rules: [
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '22',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '25',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '53',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'udp',
-              port: '53',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '80',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '443',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '465',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '587',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-            {
-              direction: 'in',
-              protocol: 'tcp',
-              port: '993',
-              source_ips: ['0.0.0.0/0', '::/0'],
-            },
-          ],
-          apply_to: [
-            {
-              type: 'server',
-              server: {
-                id: serverId,
-              },
-            },
-          ],
-        }),
-      },
-    )
-    return { id: response.firewall?.id }
+        ],
+      }),
+    })
+    const returnedRules = response.firewall?.rules
+    const missingRules = returnedRules
+      ? getMissingMailFirewallRules(returnedRules)
+      : []
+
+    return {
+      id: response.firewall?.id,
+      rules: returnedRules ?? MAIL_SERVER_FIREWALL_RULES,
+      ...(missingRules.length > 0 ? { missingRules } : {}),
+    }
   } catch (error) {
     logger.warn({ error, serverId }, 'Hetzner firewall setup failed')
     return {
+      rules: MAIL_SERVER_FIREWALL_RULES,
       warning:
         error instanceof Error
           ? error.message
           : 'Hetzner firewall setup failed',
+    }
+  }
+}
+
+export async function getFirewall(
+  apiKey: string,
+  firewallId: number,
+): Promise<HetznerFirewall | null> {
+  const response = await apiRequest<{ firewall?: HetznerFirewall }>(
+    apiKey,
+    `/firewalls/${firewallId}`,
+  )
+
+  return response.firewall ?? null
+}
+
+export async function setMailFirewallRules(
+  apiKey: string,
+  firewallId: number,
+  rules: HetznerFirewallRule[] = MAIL_SERVER_FIREWALL_RULES,
+): Promise<HetznerAction[]> {
+  const response = await apiRequest<{ actions?: HetznerAction[] }>(
+    apiKey,
+    `/firewalls/${firewallId}/actions/set_rules`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ rules }),
+    },
+  )
+
+  return response.actions ?? []
+}
+
+export async function applyFirewallToServer(
+  apiKey: string,
+  firewallId: number,
+  serverId: number,
+): Promise<HetznerAction[]> {
+  const response = await apiRequest<{ actions?: HetznerAction[] }>(
+    apiKey,
+    `/firewalls/${firewallId}/actions/apply_to_resources`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        apply_to: [
+          {
+            type: 'server',
+            server: {
+              id: serverId,
+            },
+          },
+        ],
+      }),
+    },
+  )
+
+  return response.actions ?? []
+}
+
+export async function ensureMailFirewall(
+  apiKey: string,
+  name: string,
+  serverId: number,
+  firewallId?: number,
+): Promise<{
+  id?: number
+  rules: HetznerFirewallRule[]
+  actions?: HetznerAction[]
+  warning?: string
+  missingRules?: string[]
+}> {
+  if (!firewallId) {
+    return createMailFirewall(apiKey, name, serverId)
+  }
+
+  try {
+    const existingFirewall = await getFirewall(apiKey, firewallId)
+    const existingRules = existingFirewall?.rules ?? []
+    const missingRules = getMissingMailFirewallRules(existingRules)
+    const mergedRules =
+      missingRules.length > 0
+        ? mergeMailFirewallRules(existingRules)
+        : existingRules
+    const setRulesActions =
+      missingRules.length > 0
+        ? await setMailFirewallRules(apiKey, firewallId, mergedRules)
+        : []
+    const applyActions = await applyFirewallToServer(
+      apiKey,
+      firewallId,
+      serverId,
+    )
+
+    return {
+      id: firewallId,
+      rules: mergedRules,
+      actions: [...setRulesActions, ...applyActions],
+    }
+  } catch (error) {
+    logger.warn({ error, serverId, firewallId }, 'Hetzner firewall sync failed')
+    return {
+      id: firewallId,
+      rules: MAIL_SERVER_FIREWALL_RULES,
+      warning:
+        error instanceof Error ? error.message : 'Hetzner firewall sync failed',
     }
   }
 }

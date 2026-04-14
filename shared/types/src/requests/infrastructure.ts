@@ -3,7 +3,7 @@ import { z } from 'zod'
 export const InfrastructureProviderSchema = z.object({
   id: z.string(),
   organizationId: z.string(),
-  provider: z.enum(['hetzner']),
+  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
   name: z.string(),
   isActive: z.boolean(),
   lastVerifiedAt: z.date().nullable().optional(),
@@ -72,9 +72,10 @@ export const ListInfrastructureProvidersRequestSchema = z.object({
 
 export const UpsertInfrastructureProviderRequestSchema = z.object({
   organizationId: z.string(),
-  provider: z.enum(['hetzner']),
+  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
   name: z.string().trim().min(1).default('default'),
   apiKey: z.string().trim().min(1).optional(),
+  secretApiKey: z.string().trim().min(1).optional(),
   config: JsonRecordSchema.optional(),
   isActive: z.boolean().optional(),
 })
@@ -113,10 +114,13 @@ export const ProvisionHetznerMailServerRequestSchema = z.object({
   name: z.string().trim().min(1).optional(),
   hostname: z.string().trim().min(1).optional(),
   location: z.string().trim().min(1).default('ash'),
-  serverType: z.string().trim().min(1).default('cx23'),
+  serverType: z.string().trim().min(1).optional(),
+  budgetTier: z.enum(['usd_5', 'usd_6']).optional(),
   image: z.string().trim().min(1).default('ubuntu-24.04'),
   sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
   createFirewall: z.boolean().default(true),
+  firewallId: z.coerce.number().int().positive().optional(),
+  provisionNameservers: z.boolean().default(false),
   startAfterCreate: z.boolean().default(true),
 })
 
@@ -162,7 +166,9 @@ export type VerifyInfrastructureProviderRequest = z.infer<
   typeof VerifyInfrastructureProviderRequestSchema
 >
 export type ListDnsTargetsRequest = z.infer<typeof ListDnsTargetsRequestSchema>
-export type UpsertDnsTargetRequest = z.infer<typeof UpsertDnsTargetRequestSchema>
+export type UpsertDnsTargetRequest = z.infer<
+  typeof UpsertDnsTargetRequestSchema
+>
 export type EnsureClientDnsNamespaceRequest = z.infer<
   typeof EnsureClientDnsNamespaceRequestSchema
 >

@@ -1,0 +1,153 @@
+const PORKBUN_API_BASE = 'https://api.porkbun.com/api/json/v3'
+
+interface PorkbunBasicResponse {
+  status: 'SUCCESS' | 'ERROR'
+  message?: string
+  code?: string
+}
+
+interface PorkbunPingResponse extends PorkbunBasicResponse {
+  yourIp?: string
+  credentialsValid?: boolean
+}
+
+interface PorkbunGlueResponse extends PorkbunBasicResponse {
+  hosts?: Array<
+    [
+      string,
+      {
+        v4?: string[]
+        v6?: string[]
+      },
+    ]
+  >
+}
+
+export interface PorkbunCredentials {
+  apiKey: string
+  secretApiKey: string
+}
+
+const authBody = (credentials: PorkbunCredentials) => ({
+  apikey: credentials.apiKey,
+  secretapikey: credentials.secretApiKey,
+})
+
+async function apiRequest<T extends PorkbunBasicResponse>(
+  path: string,
+  body: Record<string, unknown>,
+): Promise<T> {
+  const response = await fetch(`${PORKBUN_API_BASE}${path}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  })
+
+  const parsed = (await response.json().catch(() => null)) as T | null
+  if (!response.ok || !parsed || parsed.status !== 'SUCCESS') {
+    const message =
+      parsed?.message || parsed?.code || `Porkbun API error ${response.status}`
+    throw new Error(message)
+  }
+
+  return parsed
+}
+
+export async function verifyCredentials(credentials: PorkbunCredentials) {
+  const result = await apiRequest<PorkbunPingResponse>(
+    '/ping',
+    authBody(credentials),
+  )
+
+  return {
+    valid: result.status === 'SUCCESS',
+    message: 'Porkbun API credentials verified',
+    ip: result.yourIp,
+  }
+}
+
+export async function getGlueRecords(
+  credentials: PorkbunCredentials,
+  domain: string,
+) {
+  const result = await apiRequest<PorkbunGlueResponse>(
+    `/domain/getGlue/${encodeURIComponent(domain)}`,
+    authBody(credentials),
+  )
+
+  return result.hosts ?? []
+}
+
+export async function createGlueRecord(
+  credentials: PorkbunCredentials,
+  domain: string,
+  subdomain: string,
+  ips: string[],
+) {
+  await apiRequest<PorkbunBasicResponse>(
+    `/domain/createGlue/${encodeURIComponent(domain)}/${encodeURIComponent(
+      subdomain,
+    )}`,
+    {
+      ...authBody(credentials),
+      ips,
+    },
+  )
+
+  return { action: 'created' as const, subdomain, ips }
+}
+
+export async function updateGlueRecord(
+  credentials: PorkbunCredentials,
+  domain: string,
+  subdomain: string,
+  ips: string[],
+) {
+  await apiRequest<PorkbunBasicResponse>(
+    `/domain/updateGlue/${encodeURIComponent(domain)}/${encodeURIComponent(
+      subdomain,
+    )}`,
+    {
+      ...authBody(credentials),
+      ips,
+    },
+  )
+
+  return { action: 'updated' as const, subdomain, ips }
+}
+
+export async function ensureGlueRecord(
+  credentials: PorkbunCredentials,
+  domain: string,
+  hostname: string,
+  ips: string[],
+) {
+  const normalizedDomain = domain.toLowerCase().replace(/\.+$/, '')
+  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, '')
+  const suffix = `.${normalizedDomain}`
+  const subdomain = normalizedHost.endsWith(suffix)
+    ? normalizedHost.slice(0, -suffix.length)
+    : normalizedHost
+  const existing = await getGlueRecords(credentials, normalizedDomain)
+  const existingHost = existing.find(([host]) => {
+    const normalized = host.toLowerCase().replace(/\.+$/, '')
+    return (
+      normalized === normalizedHost ||
+      normalized === `${subdomain}.${normalizedDomain}`
+    )
+  })
+
+  if (existingHost) {
+    return await updateGlueRecord(credentials, normalizedDomain, subdomain, ips)
+  }
+
+  try {
+    return await createGlueRecord(credentials, normalizedDomain, subdomain, ips)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    if (!/exist|already/i.test(message)) throw error
+    return await updateGlueRecord(credentials, normalizedDomain, subdomain, ips)
+  }
+}

@@ -4228,24 +4228,24 @@ export const toggleWarmup = async (
       )
     }
 
-    const server = await serverRepository.findById(organizationId, inbox.serverId)
+    const server = await serverRepository.findById(
+      organizationId,
+      inbox.serverId,
+    )
     if (!server) throw new Error('Server not found for inbox')
 
     const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
 
     // Register / update the account in Smartlead
-    smartleadAccountId = await smartleadIntegration.upsertEmailAccount(
-      apiKey,
-      {
-        email: inbox.email,
-        displayName: inbox.displayName,
-        smtp,
-        imap,
-        totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
-        dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
-        replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
-      },
-    )
+    smartleadAccountId = await smartleadIntegration.upsertEmailAccount(apiKey, {
+      email: inbox.email,
+      displayName: inbox.displayName,
+      smtp,
+      imap,
+      totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
+      dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
+      replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
+    })
   } else if (provider === 'smartlead' && smartleadAccountId) {
     try {
       const apiKey = await settingsService.getSmartleadApiKeyForClient(

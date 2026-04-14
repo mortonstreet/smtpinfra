@@ -4,6 +4,18 @@ import { spawn } from 'node:child_process'
 
 const env = { ...process.env }
 
+const REQUIRED_PRODUCTION_ENV = [
+  [
+    'ENCRYPTION_KEY',
+    'Generate one with `openssl rand -hex 32` and keep it stable across deploys.',
+  ],
+  {
+    keys: ['BETTER_AUTH_SECRET', 'BETTER_AUTH_TOKEN'],
+    message:
+      'Set BETTER_AUTH_SECRET with `openssl rand -base64 32`. BETTER_AUTH_TOKEN is accepted as a legacy alias.',
+  },
+]
+
 const hasRuntimeDbConfig = [
   'DB_HOST',
   'DB_PORT',
@@ -49,6 +61,45 @@ const resolveDatabaseUrl = () => {
 
 const resolvedDatabaseUrl = resolveDatabaseUrl()
 
+const validateProductionEnv = () => {
+  if (env.NODE_ENV !== 'production') {
+    return
+  }
+
+  const missing = REQUIRED_PRODUCTION_ENV.filter((requirement) => {
+    if (Array.isArray(requirement)) {
+      const [key] = requirement
+      return !env[key]?.trim()
+    }
+
+    return requirement.keys.every((key) => !env[key]?.trim())
+  })
+
+  if (missing.length === 0) {
+    return
+  }
+
+  console.error(
+    '[start-production] Missing required production environment variables:',
+  )
+
+  for (const requirement of missing) {
+    if (Array.isArray(requirement)) {
+      const [key, help] = requirement
+      console.error(`[start-production] - ${key}: ${help}`)
+      continue
+    }
+
+    console.error(
+      `[start-production] - ${requirement.keys.join(' or ')}: ${
+        requirement.message
+      }`,
+    )
+  }
+
+  process.exit(1)
+}
+
 const resolveExistingPath = (...candidates) => {
   for (const candidate of candidates) {
     const absolutePath = resolve(candidate)
@@ -59,6 +110,8 @@ const resolveExistingPath = (...candidates) => {
 
   return null
 }
+
+validateProductionEnv()
 
 const prismaCliEntry = resolveExistingPath(
   'node_modules/prisma/build/index.js',
@@ -109,79 +162,119 @@ const killChild = (child, signal = 'SIGTERM') => {
   } catch {}
 }
 
-const startBackgroundStep = (command, args, name) => {
-  console.log(
-    `[start-production] Starting ${name}: ${command} ${args.join(' ')}`,
-  )
+let activeChild = null
 
-  const child = spawn(command, args, {
+const runStep = (command, args, name) =>
+  new Promise((resolveStep, rejectStep) => {
+    console.log(
+      `[start-production] Starting ${name}: ${command} ${args.join(' ')}`,
+    )
+
+    const child = spawn(command, args, {
+      env,
+      stdio: 'inherit',
+    })
+
+    activeChild = child
+
+    child.on('error', (error) => {
+      if (activeChild === child) {
+        activeChild = null
+      }
+
+      rejectStep(
+        new Error(
+          `[start-production] ${name} failed to start: ${error.message}`,
+        ),
+      )
+    })
+
+    child.on('exit', (code, signal) => {
+      if (activeChild === child) {
+        activeChild = null
+      }
+
+      if (signal) {
+        rejectStep(
+          new Error(`[start-production] ${name} exited from signal ${signal}`),
+        )
+        return
+      }
+
+      if (code === 0) {
+        console.log(`[start-production] ${name} completed successfully`)
+        resolveStep()
+        return
+      }
+
+      rejectStep(
+        new Error(`[start-production] ${name} exited with code ${code ?? 1}`),
+      )
+    })
+  })
+
+const startServer = () => {
+  console.log(`[start-production] Starting backend: node ${serverEntry}`)
+
+  const server = spawn('node', [serverEntry], {
     env,
     stdio: 'inherit',
   })
 
-  child.on('error', (error) => {
-    console.warn(`[start-production] ${name} failed to start: ${error.message}`)
+  activeChild = server
+
+  server.on('error', (error) => {
+    console.error(
+      `[start-production] Backend process failed to start: ${error.message}`,
+    )
+    process.exit(1)
   })
 
-  child.on('exit', (code, signal) => {
+  server.on('exit', (code, signal) => {
+    if (activeChild === server) {
+      activeChild = null
+    }
+
     if (signal) {
-      console.warn(`[start-production] ${name} exited from signal ${signal}`)
+      console.warn(`[start-production] Backend exited from signal ${signal}`)
+      process.exit(0)
       return
     }
 
-    if (code === 0) {
-      console.log(`[start-production] ${name} completed successfully`)
-      return
-    }
-
-    console.warn(`[start-production] ${name} exited with code ${code ?? 1}`)
+    process.exit(code ?? 0)
   })
-
-  return child
-}
-
-console.log(`[start-production] Starting backend: ${serverEntry}`)
-const server = spawn('node', [serverEntry], {
-  env,
-  stdio: 'inherit',
-})
-
-server.on('error', (error) => {
-  console.error(
-    `[start-production] Backend process failed to start: ${error.message}`,
-  )
-  process.exit(1)
-})
-
-let migrationProcess = null
-
-if (prismaCliEntry && prismaSchemaPath) {
-  migrationProcess = startBackgroundStep(
-    'node',
-    [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],
-    'runtime migrations',
-  )
-} else {
-  const missing = [
-    !prismaCliEntry ? 'Prisma CLI entrypoint' : null,
-    !prismaSchemaPath ? 'Prisma schema' : null,
-  ]
-    .filter(Boolean)
-    .join(' and ')
-
-  console.warn(
-    `[start-production] Skipping runtime migrations because ${missing} could not be located.`,
-  )
 }
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
-    killChild(migrationProcess, signal)
-    server.kill(signal)
+    killChild(activeChild, signal)
   })
 }
 
-server.on('exit', (code) => {
-  killChild(migrationProcess)
-  process.exit(code ?? 0)
+const main = async () => {
+  if (prismaCliEntry && prismaSchemaPath) {
+    await runStep(
+      'node',
+      [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],
+      'runtime migrations',
+    )
+  } else {
+    const missing = [
+      !prismaCliEntry ? 'Prisma CLI entrypoint' : null,
+      !prismaSchemaPath ? 'Prisma schema' : null,
+    ]
+      .filter(Boolean)
+      .join(' and ')
+
+    console.warn(
+      `[start-production] Skipping runtime migrations because ${missing} could not be located.`,
+    )
+  }
+
+  startServer()
+}
+
+main().catch((error) => {
+  console.error(error.message)
+  process.exit(1)
 })

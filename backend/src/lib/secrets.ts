@@ -14,7 +14,9 @@ function resolveEncryptionKey(): Buffer {
 
   if (!rawKey) {
     if (process.env.NODE_ENV === 'production') {
-      throw new Error('ENCRYPTION_KEY must be set in production')
+      throw new Error(
+        'ENCRYPTION_KEY must be set in production. Generate one with `openssl rand -hex 32` and keep it stable across deploys.',
+      )
     }
 
     return createHash('sha256').update(DEVELOPMENT_FALLBACK_KEY).digest()

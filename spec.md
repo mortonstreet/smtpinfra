@@ -74,7 +74,7 @@ A multi-tenant SaaS platform for managing SMTP infrastructure on colocated serve
                              │
                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                      BACKEND (Railway)                           │
+│                      BACKEND (Hetzner)                           │
 │                      Express + Node.js                           │
 │  ┌───────────┐ ┌───────────┐ ┌───────────┐ ┌───────────┐       │
 │  │   Auth    │ │  Server   │ │ Blacklist │ │  Sending  │       │
@@ -100,7 +100,7 @@ A multi-tenant SaaS platform for managing SMTP infrastructure on colocated serve
 | Layer | Technology | Hosting |
 |-------|------------|---------|
 | Frontend | Next.js 14+ (App Router), React, Tailwind, shadcn/ui | Vercel |
-| Backend | Express.js, Node.js, TypeScript | Railway |
+| Backend | Express.js, Node.js, TypeScript | Hetzner |
 | Database | PostgreSQL | Supabase |
 | Cache/Queue | Redis | Upstash |
 | Auth | Enterprise SSO (SAML/OIDC) | Self-hosted |

@@ -36,6 +36,8 @@ const envSchema = z.object({
   SENTRY_DSN: z.string(),
   JWT_SECRET: z.string(),
   WEBHOOK_API_KEY: z.string(),
+  BETTER_AUTH_SECRET: z.string().min(32).optional(),
+  BETTER_AUTH_TOKEN: z.string().min(32).optional(),
   STRIPE_PUBLISHABLE_KEY: z.string(),
   STRIPE_SECRET_KEY: z.string(),
   STRIPE_WEBHOOK_SECRET: z.string(),
@@ -70,6 +72,24 @@ const envSchema = z.object({
 })
 
 const env = envSchema.parse(process.env)
+const DEVELOPMENT_BETTER_AUTH_SECRET =
+  'smtpinfra-development-better-auth-secret'
+
+const resolveBetterAuthSecret = () => {
+  const secret = env.BETTER_AUTH_SECRET ?? env.BETTER_AUTH_TOKEN
+
+  if (secret) {
+    return secret
+  }
+
+  if (env.NODE_ENV === 'production') {
+    throw new Error(
+      'BETTER_AUTH_SECRET must be set in production. Generate one with `openssl rand -base64 32` and keep it stable across deploys. BETTER_AUTH_TOKEN is accepted as a legacy alias.',
+    )
+  }
+
+  return DEVELOPMENT_BETTER_AUTH_SECRET
+}
 
 const powerDnsTargetSchema = z.object({
   name: z.string().optional(),
@@ -110,6 +130,9 @@ const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
 
 export const config = {
   webhookApiKey: env.WEBHOOK_API_KEY,
+  betterAuth: {
+    secret: resolveBetterAuthSecret(),
+  },
   jwt: {
     secret: env.JWT_SECRET,
   },

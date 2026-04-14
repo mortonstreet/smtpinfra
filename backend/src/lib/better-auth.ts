@@ -17,6 +17,7 @@ import { config } from '@/config'
 import { admin } from 'better-auth/plugins'
 
 export const auth = betterAuth({
+  secret: config.betterAuth.secret,
   database: prismaAdapter(prisma_OnlyForBetterAuth, {
     provider: 'postgresql',
   }),

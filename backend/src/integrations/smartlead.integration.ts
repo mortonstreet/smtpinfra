@@ -109,8 +109,6 @@ type SmartleadEmailAccountsResponse =
       accounts?: SmartleadEmailAccount[]
     }
 
-type SmartleadPortType = 'SSL' | 'TLS'
-
 // ============================================
 // Helpers
 // ============================================
@@ -200,10 +198,6 @@ function buildWarmupPayload(
   }
 }
 
-function getPortType(port: number, secure: boolean): SmartleadPortType {
-  return secure || port === 465 || port === 993 ? 'SSL' : 'TLS'
-}
-
 function getEmailAccountId(
   result: SmartleadSaveEmailAccountResponse,
   fallback?: number,
@@ -270,7 +264,6 @@ export async function upsertEmailAccount(
 ): Promise<number> {
   const imapHost = opts.imap?.host ?? opts.smtp.host
   const imapPort = opts.imap?.port ?? 993
-  const imapSecure = opts.imap?.secure ?? true
   const imapUsername = opts.imap?.username ?? opts.smtp.username
   const imapPassword = opts.imap?.password ?? opts.smtp.password
   const warmupFields = buildWarmupPayload(true, opts)
@@ -283,16 +276,16 @@ export async function upsertEmailAccount(
     password: opts.smtp.password,
     smtp_host: opts.smtp.host,
     smtp_port: opts.smtp.port,
-    smtp_port_type: getPortType(opts.smtp.port, opts.smtp.secure),
     imap_host: imapHost,
     imap_port: imapPort,
-    imap_port_type: getPortType(imapPort, imapSecure),
-    is_different_imap_account: isDifferentImapAccount,
-    imap_user_name: imapUsername,
-    imap_password: imapPassword,
     max_email_per_day: 50,
     time_to_wait_in_mins: 5,
     type: 'SMTP',
+  }
+
+  if (isDifferentImapAccount) {
+    baseAccountPayload.imap_user_name = imapUsername
+    baseAccountPayload.imap_password = imapPassword
   }
 
   const existing = await findEmailAccount(apiKey, opts.email)

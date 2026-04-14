@@ -16,6 +16,28 @@ const REQUIRED_PRODUCTION_ENV = [
   },
 ]
 
+const parseBooleanEnv = (key, defaultValue) => {
+  const value = env[key]
+  if (!value?.trim()) {
+    return defaultValue
+  }
+
+  const normalized = value.trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
+    return true
+  }
+  if (['0', 'false', 'no', 'off'].includes(normalized)) {
+    return false
+  }
+
+  console.warn(
+    `[start-production] Ignoring invalid ${key}=${value}; expected true or false.`,
+  )
+  return defaultValue
+}
+
+const runRuntimeMigrations = parseBooleanEnv('RUN_RUNTIME_MIGRATIONS', false)
+
 const hasRuntimeDbConfig = [
   'DB_HOST',
   'DB_PORT',
@@ -252,7 +274,11 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const main = async () => {
-  if (prismaCliEntry && prismaSchemaPath) {
+  if (!runRuntimeMigrations) {
+    console.warn(
+      '[start-production] Skipping runtime migrations because RUN_RUNTIME_MIGRATIONS is not true. Run Prisma migrations as a one-off release step before deploying schema-dependent code.',
+    )
+  } else if (prismaCliEntry && prismaSchemaPath) {
     await runStep(
       'node',
       [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],

@@ -17,6 +17,7 @@ import logger from '@/lib/logger'
 interface ServerSshConfig {
   host?: string
   port?: number
+  username?: string
   pdnsApiKey?: string
   nameservers?: Array<{ host: string; ip?: string }>
 }
@@ -80,6 +81,7 @@ async function getSshTarget(
     target: {
       host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
       port: sshConfig?.port ?? 22,
+      username: sshConfig?.username,
     },
     serverIp: server.ipAddress,
     hostname: server.hostname,

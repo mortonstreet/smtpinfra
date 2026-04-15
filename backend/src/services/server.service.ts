@@ -16,6 +16,11 @@ import {
   publishPlatformARecord,
   setHetznerReverseDnsForIp,
 } from '@/services/infrastructure.service'
+import {
+  MAIL_HEALTH_SCRIPT,
+  MAIL_SERVER_PACKAGES,
+  buildMailSecurityScript,
+} from '@/services/mail-server-bootstrap'
 import { resolveMailServerNameservers } from '@/services/nameserver-topology'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
@@ -70,6 +75,7 @@ type ParsedImportRow = {
 type ParsedSshConfig = {
   host?: string
   port?: number
+  username?: string
   pdnsApiKey?: string
   nameservers?: Array<{ host: string; ip?: string }>
   mailboxAddCommand?: string
@@ -82,6 +88,7 @@ export interface ServerProvisioningTestStep {
     | 'sudo'
     | 'mailbox_add_script'
     | 'mailbox_remove_script'
+    | 'mail_health'
     | 'powerdns'
     | 'authoritative_dns'
   success: boolean
@@ -121,6 +128,19 @@ export interface ServerBootstrapResult {
   steps: ServerBootstrapStep[]
   server?: Awaited<ReturnType<typeof serverRepository.findById>>
   provisioning?: ServerProvisioningTestResult
+}
+
+export interface ServerMailHealthResult {
+  success: boolean
+  healthy: boolean
+  target: {
+    host: string
+    port: number
+  }
+  exitCode?: number
+  health?: unknown
+  raw?: string
+  error?: string
 }
 
 interface LocalSmtpProbeResult {
@@ -939,6 +959,7 @@ async function probeLocalSmtpListener(
   const target = {
     host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
   }
   const command = `
 if command -v ss >/dev/null 2>&1; then
@@ -1606,7 +1627,12 @@ grep -q '^127.0.1.1' /etc/hosts && sed -i 's/^127.0.1.1.*/127.0.1.1 ${fqdn} ${sh
 
 printf 'postfix postfix/mailname string ${fqdn}\\npostfix postfix/main_mailer_type string Internet Site\\n' | debconf-set-selections
 apt-get update
-apt-get install -y postfix postfix-pcre dovecot-core dovecot-imapd dovecot-lmtpd opendkim opendkim-tools pdns-server pdns-backend-sqlite3 sqlite3 curl openssl ufw
+apt-get install -y software-properties-common || true
+if command -v add-apt-repository >/dev/null 2>&1; then
+  add-apt-repository -y universe || true
+  apt-get update
+fi
+apt-get install -y ${MAIL_SERVER_PACKAGES.join(' ')}
 
 pdns_api_key_file=/etc/powerdns/smtpinfra-api-key
 if [ ! -s "$pdns_api_key_file" ]; then
@@ -1663,6 +1689,16 @@ webserver-allow-from=127.0.0.1,::1
 api=yes
 api-key=$pdns_api_key
 SMTPINFRA_PDNS_CONF
+
+cat > /usr/local/sbin/smtpinfra-configure-mail-security <<'SMTPINFRA_MAIL_SECURITY'
+${buildMailSecurityScript(fqdn)}
+SMTPINFRA_MAIL_SECURITY
+chmod 0755 /usr/local/sbin/smtpinfra-configure-mail-security
+
+cat > /usr/local/bin/smtpinfra-mail-health <<'SMTPINFRA_MAIL_HEALTH'
+${MAIL_HEALTH_SCRIPT}
+SMTPINFRA_MAIL_HEALTH
+chmod 0755 /usr/local/bin/smtpinfra-mail-health
 
 groupadd -g 5000 vmail 2>/dev/null || true
 id -u vmail >/dev/null 2>&1 || useradd -u 5000 -g vmail -s /usr/sbin/nologin -d /var/mail/vhosts vmail
@@ -1777,15 +1813,20 @@ postconf -P "submission/inet/syslog_name=postfix/submission"
 postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
 postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
 postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+ufw allow 80/tcp
+ufw allow 443/tcp
+/usr/local/sbin/smtpinfra-configure-mail-security
 
 postmap /etc/postfix/virtual/domains
 postmap /etc/postfix/virtual/mailboxes
-systemctl enable postfix dovecot opendkim pdns
-systemctl restart postfix dovecot opendkim pdns
+systemctl enable postfix dovecot opendkim pdns rspamd fail2ban rsyslog
+systemctl restart postfix dovecot opendkim pdns rspamd fail2ban rsyslog
 
 ufw allow 22/tcp
 ufw allow 53/tcp
 ufw allow 53/udp
+ufw allow 80/tcp
+ufw allow 443/tcp
 ufw allow 25/tcp
 ufw allow 465/tcp
 ufw allow 587/tcp
@@ -2256,6 +2297,75 @@ export const testServerConnection = async (
   }
 }
 
+export const getServerMailHealth = async (
+  organizationId: string,
+  serverId: string,
+): Promise<ServerMailHealthResult> => {
+  const server = await serverRepository.findById(organizationId, serverId)
+  if (!server) {
+    throw new Error('Server not found')
+  }
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const target = {
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
+    port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
+  }
+  const resultTarget = {
+    host: target.host,
+    port: target.port,
+  }
+
+  if (!config.ssh.provisionPrivateKey) {
+    return {
+      success: false,
+      healthy: false,
+      target: resultTarget,
+      error:
+        'SSH_PROVISION_PRIVATE_KEY is not configured in the backend environment',
+    }
+  }
+
+  let result: Awaited<ReturnType<typeof execSsh>>
+  try {
+    result = await execSsh(target, 'sudo -n /usr/local/bin/smtpinfra-mail-health')
+  } catch (error) {
+    return {
+      success: false,
+      healthy: false,
+      target: resultTarget,
+      error:
+        error instanceof Error ? error.message : 'Mail health probe failed',
+    }
+  }
+
+  let health: unknown
+  try {
+    health = result.stdout ? JSON.parse(result.stdout) : undefined
+  } catch {
+    health = undefined
+  }
+
+  const probeRan = result.code === 0 || result.code === 2
+
+  return {
+    success: probeRan,
+    healthy: result.code === 0,
+    target: resultTarget,
+    exitCode: result.code,
+    ...(health !== undefined ? { health } : { raw: result.stdout }),
+    ...(!probeRan
+      ? {
+          error:
+            result.stderr ||
+            result.stdout ||
+            'Mail health probe is missing or failed',
+        }
+      : {}),
+  }
+}
+
 export const testServerProvisioning = async (
   organizationId: string,
   serverId: string,
@@ -2269,6 +2379,7 @@ export const testServerProvisioning = async (
   const target = {
     host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
   }
   const nameservers =
     resolveMailServerNameservers(
@@ -2450,6 +2561,12 @@ export const testServerProvisioning = async (
           }`
         : '',
     },
+    {
+      step: 'mail_health',
+      command: 'sudo -n /usr/local/bin/smtpinfra-mail-health',
+      detail:
+        'Rspamd, Fail2ban, TLS configuration, and Postfix queue probe are installed',
+    },
   ]
 
   for (const check of checks) {
@@ -2495,7 +2612,12 @@ export const testServerProvisioning = async (
         success: result.code === 0,
         detail: result.code === 0 ? check.detail : undefined,
         ...(result.code !== 0
-          ? { error: result.stderr || `Command failed: ${check.command}` }
+          ? {
+              error:
+                result.stderr ||
+                result.stdout ||
+                `Command failed: ${check.command}`,
+            }
           : {}),
       })
     } catch (error) {
@@ -2584,6 +2706,7 @@ export const bootstrapExistingServer = async (
   const target = {
     host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
   }
   const steps: ServerBootstrapStep[] = []
 
@@ -2749,7 +2872,7 @@ export const bootstrapExistingServer = async (
       success: result.code === 0,
       detail:
         result.code === 0
-          ? 'Postfix, Dovecot, OpenDKIM, PowerDNS, firewall rules, and mailbox scripts installed'
+          ? 'Postfix, Dovecot, OpenDKIM, PowerDNS, Rspamd, Fail2ban, TLS automation, queue health probe, firewall rules, and mailbox scripts installed'
           : undefined,
       ...(result.code !== 0
         ? {
@@ -2767,6 +2890,7 @@ export const bootstrapExistingServer = async (
       ...(sshConfig ?? {}),
       host: sshConfig?.host ?? server.ipAddress,
       port: sshConfig?.port ?? 22,
+      username: sshConfig?.username ?? 'provision',
       mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
       mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
     }

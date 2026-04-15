@@ -19,6 +19,7 @@ export const NameserverSchema = z.object({
 export const SshConfigSchema = z.object({
   host: z.string().optional(), // defaults to server.hostname if not set
   port: z.number().int().min(1).max(65535).default(22),
+  username: z.string().min(1).optional(),
   // Legacy per-mail-server PowerDNS override. Shared PDNS targets are configured
   // from the backend environment.
   pdnsApiKey: z.string().optional(),
@@ -101,6 +102,11 @@ export const TestServerConnectionRequestSchema = z.object({
 })
 
 export const TestServerProvisioningRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+})
+
+export const GetServerMailHealthRequestSchema = z.object({
   organizationId: z.string(),
   serverId: z.string(),
 })
@@ -399,6 +405,9 @@ export type TestServerConnectionRequest = z.infer<
 >
 export type TestServerProvisioningRequest = z.infer<
   typeof TestServerProvisioningRequestSchema
+>
+export type GetServerMailHealthRequest = z.infer<
+  typeof GetServerMailHealthRequestSchema
 >
 export type BootstrapExistingServerRequest = z.infer<
   typeof BootstrapExistingServerRequestSchema

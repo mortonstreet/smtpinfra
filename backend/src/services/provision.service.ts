@@ -6,6 +6,7 @@ import type { SshTarget } from '@/integrations/ssh.integration'
 interface ServerSshConfig {
   host?: string
   port?: number
+  username?: string
   mailboxAddCommand?: string
   mailboxRemoveCommand?: string
 }
@@ -298,6 +299,7 @@ export async function ensureMailboxProvisioningCommands(
 async function getSshTarget(serverId: string): Promise<{
   host: string
   port: number
+  username?: string
   sshConfig: ServerSshConfig | null
 } | null> {
   const server = await db
@@ -312,6 +314,7 @@ async function getSshTarget(serverId: string): Promise<{
   return {
     host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
     port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
     sshConfig,
   }
 }

@@ -13,6 +13,7 @@ import {
   DeleteServerRequestSchema,
   TestServerConnectionRequestSchema,
   TestServerProvisioningRequestSchema,
+  GetServerMailHealthRequestSchema,
   BootstrapExistingServerRequestSchema,
   GetDomainsRequestSchema,
   GetDomainRequestSchema,
@@ -48,6 +49,7 @@ import {
   deleteServerController,
   testServerConnectionController,
   testServerProvisioningController,
+  getServerMailHealthController,
   bootstrapExistingServerController,
   getDomainsController,
   getDomainController,
@@ -134,6 +136,14 @@ router.post(
   validateAndMerge(TestServerProvisioningRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(testServerProvisioningController),
+)
+
+router.get(
+  '/:organizationId/servers/:serverId/mail-health',
+  withBetterAuth,
+  validateAndMerge(GetServerMailHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(getServerMailHealthController),
 )
 
 router.post(

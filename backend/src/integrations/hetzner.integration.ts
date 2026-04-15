@@ -70,6 +70,26 @@ interface HetznerListServersResponse {
   }
 }
 
+interface HetznerSshKey {
+  id: number
+  name: string
+  public_key: string
+}
+
+interface HetznerListSshKeysResponse {
+  ssh_keys: HetznerSshKey[]
+  meta?: {
+    pagination?: {
+      page?: number
+      per_page?: number
+      previous_page?: number | null
+      next_page?: number | null
+      last_page?: number
+      total_entries?: number
+    }
+  }
+}
+
 interface HetznerApiErrorResponse {
   error?: {
     code?: string
@@ -253,6 +273,50 @@ export async function createServer(
     method: 'POST',
     body: JSON.stringify(payload),
   })
+}
+
+export async function getSshKeyPublicKeys(
+  apiKey: string,
+  identifiers: Array<string | number>,
+): Promise<string[]> {
+  const requested = identifiers
+    .map((identifier) => String(identifier).trim())
+    .filter(Boolean)
+  if (requested.length === 0) return []
+
+  const requestedSet = new Set(requested)
+  const matches = new Map<string, string>()
+  let page = 1
+
+  while (page <= 20 && matches.size < requestedSet.size) {
+    const response = await apiRequest<HetznerListSshKeysResponse>(
+      apiKey,
+      `/ssh_keys?per_page=50&page=${page}`,
+    )
+
+    for (const sshKey of response.ssh_keys) {
+      const id = String(sshKey.id)
+      if (requestedSet.has(id) && !matches.has(id)) {
+        matches.set(id, sshKey.public_key)
+      }
+      if (requestedSet.has(sshKey.name) && !matches.has(sshKey.name)) {
+        matches.set(sshKey.name, sshKey.public_key)
+      }
+    }
+
+    const nextPage = response.meta?.pagination?.next_page
+    if (!nextPage) break
+    page = nextPage
+  }
+
+  const missing = requested.filter((identifier) => !matches.has(identifier))
+  if (missing.length > 0) {
+    throw new Error(`Hetzner SSH key not found: ${missing.join(', ')}`)
+  }
+
+  return requested
+    .map((identifier) => matches.get(identifier))
+    .filter((publicKey): publicKey is string => Boolean(publicKey))
 }
 
 export async function changeDnsPtr(

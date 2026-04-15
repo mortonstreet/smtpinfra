@@ -11,6 +11,12 @@ import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
 import { decryptSecret, encryptSecret } from '@/lib/secrets'
 import logger from '@/lib/logger'
+import {
+  MAIL_HEALTH_SCRIPT,
+  MAIL_SERVER_PACKAGES,
+  buildMailSecurityScript,
+  indentBlock,
+} from '@/services/mail-server-bootstrap'
 import type { SshTarget } from '@/integrations/ssh.integration'
 import type {
   CreateDeliverabilitySignalRequest,
@@ -108,6 +114,8 @@ const parseStringArray = (value: unknown): Array<string | number> => {
       (typeof item === 'number' && Number.isFinite(item)),
   )
 }
+
+const yamlSingleQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
 
 const parseNumber = (
   value: unknown,
@@ -1007,32 +1015,34 @@ async function provisionNameserverAutomation({
   }
 }
 
-const buildMailServerCloudInit = (hostname: string) => {
+const buildMailServerCloudInit = (
+  hostname: string,
+  provisionPublicKeys: string[],
+) => {
   const fqdn = normalizeHost(hostname)
+  const authorizedKeys = provisionPublicKeys
+    .map((publicKey) => `      - ${yamlSingleQuote(publicKey)}`)
+    .join('\n')
 
   return `#cloud-config
 hostname: ${fqdn.split('.')[0]}
 fqdn: ${fqdn}
 manage_etc_hosts: true
+users:
+  - default
+  - name: provision
+    gecos: SMTPInfra Provision User
+    groups: sudo
+    shell: /bin/bash
+    lock_passwd: true
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    ssh_authorized_keys:
+${authorizedKeys}
 debconf_selections:
   postfix: |
     postfix postfix/mailname string ${fqdn}
     postfix postfix/main_mailer_type string Internet Site
 package_update: true
-packages:
-  - postfix
-  - postfix-pcre
-  - dovecot-core
-  - dovecot-imapd
-  - dovecot-lmtpd
-  - opendkim
-  - opendkim-tools
-  - pdns-server
-  - pdns-backend-sqlite3
-  - sqlite3
-  - curl
-  - openssl
-  - ufw
 write_files:
   - path: /usr/local/sbin/smtpinfra-configure-powerdns
     owner: root:root
@@ -1095,6 +1105,16 @@ write_files:
       api=yes
       api-key=$pdns_api_key
       SMTPINFRA_PDNS_CONF
+  - path: /usr/local/sbin/smtpinfra-configure-mail-security
+    owner: root:root
+    permissions: '0755'
+    content: |
+${indentBlock(buildMailSecurityScript(fqdn), 6)}
+  - path: /usr/local/bin/smtpinfra-mail-health
+    owner: root:root
+    permissions: '0755'
+    content: |
+${indentBlock(MAIL_HEALTH_SCRIPT, 6)}
   - path: /usr/local/bin/dovecot-add-mailbox
     owner: root:root
     permissions: '0755'
@@ -1161,6 +1181,11 @@ write_files:
         }
       }
 runcmd:
+  - apt-get update
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common || true
+  - command -v add-apt-repository >/dev/null 2>&1 && add-apt-repository -y universe || true
+  - apt-get update
+  - DEBIAN_FRONTEND=noninteractive apt-get install -y ${MAIL_SERVER_PACKAGES.join(' ')}
   - /usr/local/sbin/smtpinfra-configure-powerdns
   - groupadd -g 5000 vmail || true
   - useradd -u 5000 -g vmail -s /usr/sbin/nologin -d /var/mail/vhosts vmail || true
@@ -1198,13 +1223,18 @@ runcmd:
   - postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
   - postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
   - postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
+  - /usr/local/sbin/smtpinfra-configure-mail-security
   - postmap /etc/postfix/virtual/domains
   - postmap /etc/postfix/virtual/mailboxes
-  - systemctl enable postfix dovecot opendkim pdns
-  - systemctl restart postfix dovecot opendkim pdns
+  - systemctl enable postfix dovecot opendkim pdns rspamd fail2ban rsyslog
+  - systemctl restart postfix dovecot opendkim pdns rspamd fail2ban rsyslog
   - ufw allow 22/tcp
   - ufw allow 53/tcp
   - ufw allow 53/udp
+  - ufw allow 80/tcp
+  - ufw allow 443/tcp
   - ufw allow 25/tcp
   - ufw allow 465/tcp
   - ufw allow 587/tcp
@@ -1314,6 +1344,20 @@ export const provisionHetznerMailServer = async (
         ? data.sshKeyIds
         : parseStringArray(providerConfig.defaultSshKeyIds)
     const apiKey = decryptSecret(provider.encryptedApiKey)
+    if (sshKeys.length === 0) {
+      throw new Error(
+        'At least one Hetzner SSH key ID is required for automated mail server provisioning. Set HETZNER_DEFAULT_SSH_KEY_IDS in the backend environment or enter key IDs in the wizard.',
+      )
+    }
+    const provisionPublicKeys = await hetzner.getSshKeyPublicKeys(
+      apiKey,
+      sshKeys,
+    )
+    if (provisionPublicKeys.length === 0) {
+      throw new Error(
+        'Could not resolve any Hetzner SSH public keys for provisioning',
+      )
+    }
 
     if (!data.createFirewall) {
       throw new Error(
@@ -1333,7 +1377,7 @@ export const provisionHetznerMailServer = async (
       location,
       ssh_keys: sshKeys,
       start_after_create: data.startAfterCreate,
-      user_data: buildMailServerCloudInit(hostname),
+      user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
       labels: {
         managed_by: 'smtpinfra',
         purpose: 'mail-server',
@@ -1427,6 +1471,7 @@ export const provisionHetznerMailServer = async (
       sshConfig: {
         host: publicIp,
         port: 22,
+        username: 'provision',
         mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
         mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
         nameservers: mailServerNameservers,

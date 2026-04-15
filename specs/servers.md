@@ -17,6 +17,7 @@
 - [x] DNS verification system
 - [x] Inbox credentials display
 - [x] SMTP/IMAP connection testing
+- [x] Hetzner mail bootstrap installs Rspamd, Fail2ban, Certbot TLS automation, and Postfix queue health probe
 - [x] Daily sending limits per inbox
 - [x] Servers list page UI
 - [x] Server detail page UI (Domains / Inboxes / Settings tabs)
@@ -28,6 +29,7 @@
 
 ### Remaining
 - [ ] IP address management UI (IPs tab on server detail, `AddIpModal`)
+- [ ] Admin UI for mail health probe output: service state, TLS mode, queue depth, and Fail2ban jail counts
 - [ ] Warmup integration — Instantly API client (`integrations/instantly.ts`)
 - [ ] Warmup integration — Smartlead API client (`integrations/smartlead.ts`)
 - [ ] `warmup-sync.worker.ts` — sync warmup stats from providers
@@ -67,6 +69,13 @@ The Servers module is the **core infrastructure feature** of SMTP INFRA. It allo
 3. System calls Instantly/Smartlead API to start warming
 4. Warmup status shown per inbox
 5. After ~2 weeks, inbox ready for campaigns
+
+### Flow 4: Provision Hetzner Mail Server
+1. Admin launches a Hetzner server from the wizard
+2. Cloud-init installs Postfix, Dovecot, OpenDKIM, PowerDNS, Rspamd, Fail2ban, Certbot, and the SMTPInfra mailbox helpers
+3. Platform DNS and registrar glue are published for the mail hostname and generated nameservers
+4. Certbot retries certificate issuance with a self-signed TLS fallback until DNS propagation allows Let’s Encrypt
+5. SMTPInfra can call `/usr/local/bin/smtpinfra-mail-health` over SSH to inspect service state, TLS mode, Fail2ban state, and Postfix queue depth
 
 ---
 

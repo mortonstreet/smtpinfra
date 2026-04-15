@@ -9,6 +9,7 @@ import {
   DeleteServerRequest,
   TestServerConnectionRequest,
   TestServerProvisioningRequest,
+  GetServerMailHealthRequest,
   BootstrapExistingServerRequest,
   GetDomainsRequest,
   GetDomainRequest,
@@ -189,6 +190,23 @@ export const testServerProvisioningController: AuthRequestHandler<
 > = async (req, res) => {
   try {
     const result = await serverService.testServerProvisioning(
+      req.validated.organizationId,
+      req.validated.serverId,
+    )
+    return res.json(result)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Server not found') {
+      return res.status(404).json({ error: 'Server not found' })
+    }
+    throw error
+  }
+}
+
+export const getServerMailHealthController: AuthRequestHandler<
+  GetServerMailHealthRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.getServerMailHealth(
       req.validated.organizationId,
       req.validated.serverId,
     )

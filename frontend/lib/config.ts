@@ -284,6 +284,8 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/servers/${serverId}/test`,
     TEST_PROVISIONING: (orgId: string, serverId: string) =>
       `/infrastructure/${orgId}/servers/${serverId}/provisioning-test`,
+    MAIL_HEALTH: (orgId: string, serverId: string) =>
+      `/infrastructure/${orgId}/servers/${serverId}/mail-health`,
     BOOTSTRAP: (orgId: string, serverId: string) =>
       `/infrastructure/${orgId}/servers/${serverId}/bootstrap`,
   },
@@ -629,6 +631,8 @@ export const QUERY_KEYS = {
       : (['servers', orgId, clientId] as const),
   server: (orgId?: string, serverId?: string) =>
     ['servers', 'detail', orgId, serverId] as const,
+  serverMailHealth: (orgId?: string, serverId?: string) =>
+    ['servers', 'mail-health', orgId, serverId] as const,
   infrastructureProviders: (orgId?: string) =>
     ['infrastructure', 'providers', orgId] as const,
   provisioningJobs: (

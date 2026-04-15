@@ -5,6 +5,7 @@ import logger from '@/lib/logger'
 export interface SshTarget {
   host: string
   port?: number
+  username?: string
 }
 
 /**
@@ -62,7 +63,7 @@ export async function execSsh(
       .connect({
         host: target.host,
         port: target.port ?? 22,
-        username: 'provision',
+        username: target.username ?? 'provision',
         privateKey: keyBuffer,
         readyTimeout: 10000,
       })

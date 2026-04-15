@@ -32,6 +32,7 @@ interface ImapConfig {
 interface SshConfig {
   host?: string
   port: number
+  username?: string
   pdnsApiKey?: string
   mailboxAddCommand?: string
   mailboxRemoveCommand?: string
@@ -47,6 +48,7 @@ export interface ServerProvisioningStep {
     | 'sudo'
     | 'mailbox_add_script'
     | 'mailbox_remove_script'
+    | 'mail_health'
     | 'powerdns'
     | 'authoritative_dns'
   success: boolean
@@ -89,6 +91,19 @@ export interface ServerBootstrapResult {
   steps: ServerBootstrapStep[]
   server?: Server
   provisioning?: ServerProvisioningResult
+}
+
+export interface ServerMailHealthResult {
+  success: boolean
+  healthy: boolean
+  target: {
+    host: string
+    port: number
+  }
+  exitCode?: number
+  health?: unknown
+  raw?: string
+  error?: string
 }
 
 export interface ServerConnectionTestResult {
@@ -575,6 +590,21 @@ export function useTestServerProvisioning() {
       invalidateInfrastructureCounts(queryClient, orgId, serverId)
       queryClient.invalidateQueries({ queryKey: ['logs', 'server', orgId] })
     },
+  })
+}
+
+export function useServerMailHealth(serverId?: string) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.serverMailHealth(orgId, serverId),
+    queryFn: async () => {
+      return await get<ServerMailHealthResult>(
+        ENDPOINTS.SERVERS.MAIL_HEALTH(orgId!, serverId!),
+      )
+    },
+    enabled: !!orgId && !!serverId,
   })
 }
 

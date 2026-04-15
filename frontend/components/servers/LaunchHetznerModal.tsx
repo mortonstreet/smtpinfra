@@ -755,8 +755,8 @@ export default function LaunchHetznerModal({
       <div>
         <h3 className="text-lg font-semibold text-foreground">Image</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Ubuntu 24.04 is used for the automatic Postfix, Dovecot, OpenDKIM, and
-          PowerDNS setup.
+          Ubuntu 24.04 is used for the automatic Postfix, Dovecot, OpenDKIM,
+          Rspamd, Fail2ban, TLS, and PowerDNS setup.
         </p>
       </div>
 
@@ -887,14 +887,14 @@ export default function LaunchHetznerModal({
       <div>
         <h3 className="text-lg font-semibold text-foreground">SSH Keys</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Add Hetzner SSH key IDs when the project should inject keys at server
-          creation.
+          Hetzner injects these project SSH keys at server creation and
+          SMTPInfra uses them for the provision user.
         </p>
       </div>
 
       <Field
         label="SSH key IDs"
-        description="Comma or space separated IDs. Leave blank to use provider defaults when configured."
+        description="Comma or space separated IDs. Leave blank to use HETZNER_DEFAULT_SSH_KEY_IDS."
       >
         <input
           value={form.sshKeyIds}
@@ -908,9 +908,8 @@ export default function LaunchHetznerModal({
         <div className="flex items-start gap-3">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
           <p>
-            Without an SSH key, Hetzner may return a root password. The
-            provisioning job stores whether a password was returned, not the
-            password itself.
+            A project SSH key is required for automated domain DNS, DKIM, and
+            mailbox provisioning after launch.
           </p>
         </div>
       </div>
@@ -1121,7 +1120,8 @@ export default function LaunchHetznerModal({
             <p className="font-medium text-foreground">Cloud config</p>
             <p className="mt-1 text-sm text-muted-foreground">
               The generated cloud-init installs Postfix, Dovecot, OpenDKIM,
-              PowerDNS, firewall rules, and mailbox scripts.
+              Rspamd, Fail2ban, TLS automation, PowerDNS, firewall rules, queue
+              health checks, and mailbox scripts.
             </p>
           </div>
         </div>

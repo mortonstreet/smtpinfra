@@ -8,6 +8,7 @@ import authRoutes from './routes/auth'
 import bodyParser from 'body-parser'
 import { config } from '@/config'
 import Sentry from '@/lib/sentry'
+import { resolveUrlForwarding } from '@/services/url-forwarding.service'
 
 const app = express()
 
@@ -36,6 +37,24 @@ app.use(bodyParser.json())
 // Health check endpoint
 app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', timestamp: new Date().toISOString() })
+})
+
+app.use(async (req, res, next) => {
+  if (req.path.startsWith('/api') || !['GET', 'HEAD'].includes(req.method)) {
+    return next()
+  }
+
+  try {
+    const forwarding = await resolveUrlForwarding(
+      req.headers.host,
+      req.originalUrl,
+    )
+    if (!forwarding) return next()
+
+    return res.redirect(308, forwarding.location)
+  } catch (error) {
+    return next(error)
+  }
 })
 
 // Routes

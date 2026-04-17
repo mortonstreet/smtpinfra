@@ -151,6 +151,22 @@ export const DnsRecordsSchema = z.object({
     })
     .optional(),
   dmarc: z.string().optional(),
+  urlForwarding: z
+    .object({
+      status: z.enum(['configured', 'pending']),
+      target: z.string(),
+      hosts: z.array(z.string()),
+      source: z.enum(['request', 'client']).optional(),
+      dnsTarget: z
+        .object({
+          type: z.enum(['A', 'CNAME']),
+          values: z.array(z.string()),
+        })
+        .optional(),
+      error: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
   mx: z
     .array(
       z.object({
@@ -161,22 +177,48 @@ export const DnsRecordsSchema = z.object({
     .optional(),
 })
 
+const DOMAIN_NAME_PATTERN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
 const DomainNameSchema = z
   .string()
   .trim()
   .toLowerCase()
   .min(1)
   .max(253)
-  .regex(
-    /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/,
-    'Invalid domain name',
-  )
+  .regex(DOMAIN_NAME_PATTERN, 'Invalid domain name')
+
+const ForwardingPrimaryDomainSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .transform((value) => {
+    const trimmed = value.trim()
+    const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`
+
+    try {
+      return new URL(withProtocol).hostname.toLowerCase().replace(/\.+$/, '')
+    } catch {
+      return trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\//, '')
+        .replace(/\/.*$/, '')
+        .replace(/\.+$/, '')
+    }
+  })
+  .refine((value) => value.length <= 253 && DOMAIN_NAME_PATTERN.test(value), {
+    message: 'Invalid primary domain',
+  })
 
 export const CreateDomainRequestSchema = z.object({
   organizationId: z.string(),
   serverId: z.string(),
   clientId: z.string().optional(),
   name: DomainNameSchema,
+  primaryDomain: ForwardingPrimaryDomainSchema.optional(),
   dnsRecords: DnsRecordsSchema.optional(),
 })
 
@@ -207,6 +249,7 @@ export const BulkImportDomainsRequestSchema = z.object({
   csvContent: z.string().min(1),
   serverId: z.string().optional(),
   clientId: z.string().optional(),
+  primaryDomain: ForwardingPrimaryDomainSchema.optional(),
   skipExisting: z.boolean().default(true),
   waitForProvisioning: z.boolean().default(false),
   autoCreateInboxes: z.boolean().default(true),
@@ -303,6 +346,7 @@ export const BulkImportInboxesRequestSchema = z.object({
   domains: z.string().min(1, 'At least one domain is required'),
   serverId: z.string().min(1, 'Server is required'),
   clientId: z.string().optional(),
+  primaryDomain: ForwardingPrimaryDomainSchema.optional(),
   inboxNames: z.array(BulkDomainInboxNameSchema).max(4).optional(),
   firstName: z.string().trim().min(1).default('firstname'),
   lastName: z.string().trim().min(1).default('lastname'),
@@ -390,6 +434,11 @@ export const GetMailboxesStatsRequestSchema = z.object({
   clientId: z.string().optional(),
 })
 
+export const RefreshMailboxesSmartleadRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string().optional(),
+})
+
 // Type exports
 export type SmtpConfig = z.infer<typeof SmtpConfigSchema>
 export type Nameserver = z.infer<typeof NameserverSchema>
@@ -457,5 +506,8 @@ export type BulkRegisterSmartleadRequest = z.infer<
 export type GetMailboxesRequest = z.infer<typeof GetMailboxesRequestSchema>
 export type GetMailboxesStatsRequest = z.infer<
   typeof GetMailboxesStatsRequestSchema
+>
+export type RefreshMailboxesSmartleadRequest = z.infer<
+  typeof RefreshMailboxesSmartleadRequestSchema
 >
 export type SendInboxEmailRequest = z.infer<typeof SendInboxEmailRequestSchema>

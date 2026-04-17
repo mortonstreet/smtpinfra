@@ -29,12 +29,24 @@ type DnsRecordPayload = {
     host?: string
   }
   dmarc?: string
+  urlForwarding?: {
+    status?: 'configured' | 'pending'
+    target?: string
+    hosts?: string[]
+    source?: 'request' | 'client'
+    dnsTarget?: {
+      type?: 'A' | 'CNAME'
+      values?: string[]
+    }
+    error?: string
+  } | null
 }
 
 type DnsStatusPayload = Record<
   string,
   | {
       verified?: boolean
+      configured?: boolean
       record?: string
       error?: string
       checkedAt?: string
@@ -73,6 +85,7 @@ function verificationFor(status: DnsStatusPayload, key: string) {
   if (!value || typeof value !== 'object') return null
   return value as {
     verified?: boolean
+    configured?: boolean
     record?: string
     error?: string
     checkedAt?: string
@@ -118,6 +131,12 @@ const RECORD_META: Record<
     label: 'DMARC',
     color: 'text-cyan-600',
     bg: 'bg-cyan-50 border-cyan-100',
+  },
+  FORWARD: {
+    icon: Globe,
+    label: 'Forward',
+    color: 'text-indigo-600',
+    bg: 'bg-indigo-50 border-indigo-100',
   },
 }
 
@@ -200,6 +219,7 @@ function VerificationBadge({
 }: {
   verification: {
     verified?: boolean
+    configured?: boolean
     error?: string
     checkedAt?: string
   } | null
@@ -212,11 +232,13 @@ function VerificationBadge({
     )
   }
 
-  if (verification.verified) {
+  if (verification.verified || verification.configured) {
     return (
       <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-xs font-medium text-emerald-700">
         <CheckCircle className="h-3 w-3" />
-        Verified
+        {verification.configured && !verification.verified
+          ? 'Configured'
+          : 'Verified'}
       </span>
     )
   }
@@ -281,6 +303,19 @@ export default function DnsRecordsModal({
           value: `${mx.priority ?? 10} ${mx.host ?? ''}`.trim(),
           statusKey: undefined,
         })) ?? []),
+        ...(records.urlForwarding
+          ? [
+              {
+                type: records.urlForwarding.dnsTarget?.type || 'URL',
+                displayType: 'FORWARD',
+                host: (records.urlForwarding.hosts ?? [domain.name]).join(', '),
+                value:
+                  records.urlForwarding.target ||
+                  'Forwarding target not stored yet',
+                statusKey: 'urlForwarding',
+              },
+            ]
+          : []),
         {
           type: 'TXT',
           displayType: 'SPF',
@@ -379,7 +414,9 @@ export default function DnsRecordsModal({
                       <div className="flex items-center gap-3">
                         <RecordTypeBadge recordType={row.displayType} />
                         <span className="font-mono text-xs text-muted-foreground">
-                          {row.type !== row.displayType ? `${row.type} record` : ''}
+                          {row.type !== row.displayType
+                            ? `${row.type} record`
+                            : ''}
                         </span>
                       </div>
                       <VerificationBadge verification={verification} />

@@ -59,6 +59,9 @@ export const createClientController: AuthRequestHandler<
     {
       name: req.validated.name,
       description: req.validated.description,
+      primaryDomain: req.validated.primaryDomain,
+      privacyPolicyUrl: req.validated.privacyPolicyUrl,
+      whoisStatus: req.validated.whoisStatus,
       smartleadApiKey: req.validated.smartleadApiKey,
     },
   )
@@ -75,6 +78,9 @@ export const updateClientController: AuthRequestHandler<
       {
         name: req.validated.name,
         description: req.validated.description,
+        primaryDomain: req.validated.primaryDomain,
+        privacyPolicyUrl: req.validated.privacyPolicyUrl,
+        whoisStatus: req.validated.whoisStatus,
         smartleadApiKey: req.validated.smartleadApiKey,
         clearSmartleadApiKey: req.validated.clearSmartleadApiKey,
         smartleadIsActive: req.validated.smartleadIsActive,

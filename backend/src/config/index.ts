@@ -57,6 +57,9 @@ const envSchema = z.object({
   PDNS_TARGETS: z.string().optional(),
   PLATFORM_DNS_ZONE: z.string().default('smtpinfra.com'),
   PLATFORM_DNS_HOSTMASTER: z.string().default('hostmaster.smtpinfra.com'),
+  URL_FORWARDING_TARGET_IPS: z.string().optional(),
+  URL_FORWARDING_TARGET_HOST: z.string().optional(),
+  URL_FORWARDING_TTL: optionalPositiveInt,
   HETZNER_API_KEY: z.string().optional(),
   HETZNER_API_TOKEN: z.string().optional(),
   HETZNER_DEFAULT_LOCATION: z.string().optional(),
@@ -246,6 +249,11 @@ export const config = {
   platformDns: {
     zone: env.PLATFORM_DNS_ZONE,
     hostmaster: env.PLATFORM_DNS_HOSTMASTER,
+  },
+  urlForwarding: {
+    targetIps: parseOptionalCsvList(env.URL_FORWARDING_TARGET_IPS),
+    targetHost: firstNonBlank(env.URL_FORWARDING_TARGET_HOST),
+    ttl: env.URL_FORWARDING_TTL ?? 300,
   },
   mcp: {
     apiKey: env.MCP_API_KEY,

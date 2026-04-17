@@ -17,14 +17,41 @@ const SMARTLEAD_BASE = 'https://server.smartlead.ai/api/v1'
 
 export interface SmartleadEmailAccount {
   id: number
-  from_name: string
+  created_at?: string
+  updated_at?: string
+  from_name?: string
   from_email: string
-  smtp_host: string
-  smtp_port: number
-  warmup_enabled: boolean
-  total_warmup_per_day: number
-  daily_ramp_up: number
-  reply_rate_percentage: number
+  username?: string
+  smtp_host?: string
+  smtp_port?: number
+  smtp_port_type?: string
+  is_smtp_success?: boolean
+  smtp_failure_error?: string | null
+  imap_host?: string
+  imap_port?: number
+  imap_port_type?: string
+  imap_username?: string
+  is_imap_success?: boolean
+  imap_failure_error?: string | null
+  type?: string
+  client_id?: number | null
+  campaign_count?: number
+  message_per_day?: number
+  daily_sent_count?: number
+  warmup_enabled?: boolean
+  total_warmup_per_day?: number
+  daily_ramp_up?: number
+  reply_rate_percentage?: number
+  warmup_details?: {
+    status?: string
+    total_sent_count?: number
+    total_spam_count?: number
+    warmup_reputation?: string | number | null
+    warmup_key_id?: number
+    warmup_created_at?: string
+    reply_rate?: number
+    blocked_reason?: string | null
+  } | null
 }
 
 export interface SmartleadWarmupStats {
@@ -34,6 +61,13 @@ export interface SmartleadWarmupStats {
   reply_count: number
   inbox_rate: number
   date: string
+}
+
+export interface SmartleadWarmupStatsSummary {
+  total_sent: number
+  spam_count: number
+  reputation_score: number | null
+  daily_stats: SmartleadWarmupStats[]
 }
 
 // ============================================
@@ -222,13 +256,34 @@ function getEmailAccountId(
  */
 export async function listEmailAccounts(
   apiKey: string,
+  options: { limit?: number; offset?: number } = {},
 ): Promise<SmartleadEmailAccount[]> {
+  const limit = Math.min(100, Math.max(1, options.limit ?? 100))
+  const offset = Math.max(0, options.offset ?? 0)
   const result = await apiRequest<SmartleadEmailAccountsResponse>(
     apiKey,
-    '/email-accounts?limit=100&offset=0',
+    `/email-accounts?limit=${limit}&offset=${offset}`,
   )
   if (Array.isArray(result)) return result
   return result?.data ?? result?.email_accounts ?? result?.accounts ?? []
+}
+
+/**
+ * List every Smartlead email account visible to this API key.
+ */
+export async function listAllEmailAccounts(
+  apiKey: string,
+): Promise<SmartleadEmailAccount[]> {
+  const limit = 100
+  const accounts: SmartleadEmailAccount[] = []
+
+  for (let offset = 0; ; offset += limit) {
+    const page = await listEmailAccounts(apiKey, { limit, offset })
+    accounts.push(...page)
+    if (page.length < limit) break
+  }
+
+  return accounts
 }
 
 /**
@@ -402,11 +457,83 @@ export async function getWarmupStats(
   accountId: number,
   days: number = 7,
 ): Promise<SmartleadWarmupStats[]> {
-  const result = await apiRequest<{ stats?: SmartleadWarmupStats[] }>(
-    apiKey,
-    `/email-accounts/${accountId}/warmup-stats?days=${days}`,
-  )
-  return result?.stats ?? []
+  const result = await getWarmupStatsSummary(apiKey, accountId, days)
+  return result.daily_stats
+}
+
+/**
+ * Fetch and normalize Smartlead warmup stats. Smartlead's current response uses
+ * `daily_stats`; older implementations returned `stats`, so this accepts both.
+ */
+export async function getWarmupStatsSummary(
+  apiKey: string,
+  accountId: number,
+  _days: number = 7,
+): Promise<SmartleadWarmupStatsSummary> {
+  const result = await apiRequest<
+    | {
+        total_sent?: number
+        spam_count?: number
+        reputation_score?: number | null
+        daily_stats?: Array<{
+          date: string
+          sent?: number
+          spam?: number
+          delivered?: number
+          opened?: number
+          replied?: number
+        }>
+      }
+    | { stats?: SmartleadWarmupStats[] }
+  >(apiKey, `/email-accounts/${accountId}/warmup-stats`)
+
+  if ('stats' in result && Array.isArray(result.stats)) {
+    return {
+      total_sent: result.stats.reduce((sum, stat) => sum + stat.total_sent, 0),
+      spam_count: result.stats.reduce((sum, stat) => sum + stat.spam_count, 0),
+      reputation_score: null,
+      daily_stats: result.stats,
+    }
+  }
+
+  const currentResult = result as {
+    total_sent?: number
+    spam_count?: number
+    reputation_score?: number | null
+    daily_stats?: Array<{
+      date: string
+      sent?: number
+      spam?: number
+      delivered?: number
+      opened?: number
+      replied?: number
+    }>
+  }
+
+  const dailyStats = (currentResult.daily_stats ?? []).map((stat) => {
+    const sent = Number(stat.sent ?? 0)
+    const delivered = Number(stat.delivered ?? 0)
+    const inboxRate = sent > 0 ? Math.round((delivered / sent) * 100) : 0
+
+    return {
+      date: stat.date,
+      total_sent: sent,
+      inbox_count: delivered,
+      spam_count: Number(stat.spam ?? 0),
+      reply_count: Number(stat.replied ?? 0),
+      inbox_rate: inboxRate,
+    }
+  })
+
+  return {
+    total_sent: Number(currentResult.total_sent ?? 0),
+    spam_count: Number(currentResult.spam_count ?? 0),
+    reputation_score:
+      typeof currentResult.reputation_score === 'number'
+        ? currentResult.reputation_score
+        : null,
+    daily_stats: dailyStats,
+  }
 }
 
 // ============================================

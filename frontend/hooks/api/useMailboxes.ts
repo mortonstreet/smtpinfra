@@ -44,6 +44,23 @@ export interface MailboxWithStats {
   hasIssue: boolean
   issueSeverity?: InboxIssueSeverity
   issueMessage?: string
+  smartleadAccountId?: number | null
+  smartleadLastSyncedAt?: string
+  smartleadSyncStatus?:
+    | 'queued'
+    | 'syncing'
+    | 'synced'
+    | 'failed'
+    | 'not_found'
+    | 'skipped'
+  smartleadSyncSource?: 'auto' | 'manual'
+  smartleadSyncStartedAt?: string
+  smartleadSyncCompletedAt?: string
+  smartleadSyncError?: string
+  smartleadCampaignCount?: number | null
+  smartleadSmtpSuccess?: boolean | null
+  smartleadImapSuccess?: boolean | null
+  smartleadWarmupStatus?: string
 }
 
 export interface WarmupStats {
@@ -95,6 +112,10 @@ interface BulkSmartleadRegistrationData {
   replyRatePercent?: number
 }
 
+interface RefreshSmartleadMailboxesData {
+  clientId?: string
+}
+
 interface TestConnectionResult {
   smtp: {
     success: boolean
@@ -122,6 +143,13 @@ export function useMailboxes(clientId?: string) {
       return result.mailboxes ?? []
     },
     enabled: !!orgId,
+    refetchInterval: (query) => {
+      const data = query.state.data as MailboxWithStats[] | undefined
+      const hasActiveSync = data?.some((mailbox) =>
+        ['queued', 'syncing'].includes(mailbox.smartleadSyncStatus ?? ''),
+      )
+      return hasActiveSync ? 2500 : 15 * 60 * 1000
+    },
   })
 }
 
@@ -356,6 +384,33 @@ export function useBulkRegisterSmartlead() {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+    },
+  })
+}
+
+export function useRefreshMailboxesSmartleadData() {
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (data: RefreshSmartleadMailboxesData = {}) => {
+      return await post<{
+        status: 'queued' | 'empty'
+        runId: string
+        runIds?: string[]
+        queuedCount: number
+        skipAutoUntil: string | null
+      }>(ENDPOINTS.MAILBOXES.REFRESH_SMARTLEAD(orgId!), data)
+    },
+    onSuccess: (_, variables) => {
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxes(orgId, variables?.clientId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId, variables?.clientId),
       })
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
     },

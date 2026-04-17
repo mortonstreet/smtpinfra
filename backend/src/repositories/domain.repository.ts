@@ -14,6 +14,9 @@ export type DomainWithInfrastructure = DBDomain & {
   serverHostname: string | null
   serverSshConfig: unknown | null
   clientName: string | null
+  clientPrimaryDomain: string | null
+  clientPrivacyPolicyUrl: string | null
+  clientWhoisStatus: string | null
 }
 
 export const findAll = async (organizationId: string): Promise<DBDomain[]> => {
@@ -247,6 +250,9 @@ export const getDomainsWithInboxCount = async (
         'server.hostname as serverHostname',
         'server.sshConfig as serverSshConfig',
         'client.name as clientName',
+        'client.primaryDomain as clientPrimaryDomain',
+        'client.privacyPolicyUrl as clientPrivacyPolicyUrl',
+        'client.whoisStatus as clientWhoisStatus',
         sql<number>`coalesce(${sql.ref('inbox_counts.inbox_count')}, 0)`.as(
           'inboxCount',
         ),
@@ -262,6 +268,9 @@ export const getDomainsWithInboxCount = async (
           'server.hostname as serverHostname',
           'server.sshConfig as serverSshConfig',
           sql<string | null>`null`.as('clientName'),
+          sql<string | null>`null`.as('clientPrimaryDomain'),
+          sql<string | null>`null`.as('clientPrivacyPolicyUrl'),
+          sql<string | null>`null`.as('clientWhoisStatus'),
           sql<number>`coalesce(${sql.ref('inbox_counts.inbox_count')}, 0)`.as(
             'inboxCount',
           ),

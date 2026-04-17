@@ -17,6 +17,16 @@ export type DomainDnsStatus = {
   spf?: DomainDnsRecordStatus
   dkim?: DomainDnsRecordStatus
   dmarc?: DomainDnsRecordStatus
+  urlForwarding?: {
+    required?: boolean
+    configured?: boolean
+    status?: 'configured' | 'pending'
+    target?: string
+    hosts?: string[]
+    source?: 'request' | 'client'
+    error?: string
+    checkedAt?: string
+  }
   delegation?: {
     verified?: boolean
     error?: string

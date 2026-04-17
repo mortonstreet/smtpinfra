@@ -16,6 +16,7 @@ import {
   Client,
   ApiKeyInfo,
   ApiKeyWithSecret,
+  WhoisStatus,
 } from '@shared/types/src'
 
 const hashApiKey = (key: string): string => {
@@ -48,12 +49,54 @@ const slugifyName = (name: string): string => {
     .slice(0, 80)
 }
 
+const normalizeNullableString = (value?: string | null): string | null => {
+  const trimmed = value?.trim()
+  return trimmed ? trimmed : null
+}
+
+const normalizeDomain = (value?: string | null): string | null => {
+  const trimmed = normalizeNullableString(value)
+  if (!trimmed) return null
+
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+
+  try {
+    return new URL(withProtocol).hostname.toLowerCase().replace(/\.+$/, '')
+  } catch {
+    return trimmed
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/\.+$/, '')
+  }
+}
+
+const normalizeUrl = (value?: string | null): string | null => {
+  const trimmed = normalizeNullableString(value)
+  if (!trimmed) return null
+
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+
+  try {
+    return new URL(withProtocol).toString()
+  } catch {
+    return trimmed
+  }
+}
+
 const mapClient = (client: {
   id: string
   organizationId: string
   name: string
   slug: string
   description: string | null
+  primaryDomain: string | null
+  privacyPolicyUrl: string | null
+  whoisStatus: string
   smartleadApiKey: string | null
   smartleadIsActive: boolean
   smartleadLastVerifiedAt: Date | null
@@ -68,6 +111,9 @@ const mapClient = (client: {
   name: client.name,
   slug: client.slug,
   description: client.description,
+  primaryDomain: client.primaryDomain,
+  privacyPolicyUrl: client.privacyPolicyUrl,
+  whoisStatus: client.whoisStatus as WhoisStatus,
   hasSmartleadApiKey: Boolean(client.smartleadApiKey),
   smartleadIsActive: client.smartleadIsActive,
   smartleadLastVerifiedAt: client.smartleadLastVerifiedAt,
@@ -112,6 +158,9 @@ export const createClient = async (
   data: {
     name: string
     description?: string
+    primaryDomain?: string
+    privacyPolicyUrl?: string
+    whoisStatus?: WhoisStatus
     smartleadApiKey?: string
   },
 ): Promise<Client> => {
@@ -121,6 +170,9 @@ export const createClient = async (
     name: data.name.trim(),
     slug,
     description: data.description?.trim() || null,
+    primaryDomain: normalizeDomain(data.primaryDomain),
+    privacyPolicyUrl: normalizeUrl(data.privacyPolicyUrl),
+    whoisStatus: data.whoisStatus ?? 'unknown',
     ...(data.smartleadApiKey
       ? { smartleadApiKey: encrypt(data.smartleadApiKey.trim()) }
       : {}),
@@ -136,6 +188,9 @@ export const updateClient = async (
   data: {
     name?: string
     description?: string | null
+    primaryDomain?: string | null
+    privacyPolicyUrl?: string | null
+    whoisStatus?: WhoisStatus
     smartleadApiKey?: string
     clearSmartleadApiKey?: boolean
     smartleadIsActive?: boolean
@@ -155,6 +210,18 @@ export const updateClient = async (
 
   if (data.description !== undefined) {
     updateData.description = data.description?.trim() || null
+  }
+
+  if (data.primaryDomain !== undefined) {
+    updateData.primaryDomain = normalizeDomain(data.primaryDomain)
+  }
+
+  if (data.privacyPolicyUrl !== undefined) {
+    updateData.privacyPolicyUrl = normalizeUrl(data.privacyPolicyUrl)
+  }
+
+  if (data.whoisStatus !== undefined) {
+    updateData.whoisStatus = data.whoisStatus
   }
 
   if (data.smartleadApiKey !== undefined) {

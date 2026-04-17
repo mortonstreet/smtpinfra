@@ -364,12 +364,32 @@ export async function zoneExists(
 
 /** Build an A record RRSet */
 export function aRecord(name: string, ip: string, ttl = 3600): PdnsRRSet {
+  return aRecords(name, [ip], ttl)
+}
+
+/** Build an A record RRSet with one or more addresses */
+export function aRecords(name: string, ips: string[], ttl = 3600): PdnsRRSet {
   return {
     name: fqdn(name),
     type: 'A',
     ttl,
     changetype: 'REPLACE',
-    records: [{ content: ip, disabled: false }],
+    records: ips.map((ip) => ({ content: ip, disabled: false })),
+  }
+}
+
+/** Build a CNAME record RRSet */
+export function cnameRecord(
+  name: string,
+  target: string,
+  ttl = 3600,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'CNAME',
+    ttl,
+    changetype: 'REPLACE',
+    records: [{ content: fqdn(target), disabled: false }],
   }
 }
 

@@ -39,6 +39,7 @@ import {
   BulkRegisterSmartleadRequestSchema,
   GetMailboxesRequestSchema,
   GetMailboxesStatsRequestSchema,
+  RefreshMailboxesSmartleadRequestSchema,
   SendInboxEmailRequestSchema,
 } from '@shared/types/src/requests/servers'
 import {
@@ -76,6 +77,7 @@ import {
   bulkRegisterSmartleadController,
   getMailboxesController,
   getMailboxesStatsController,
+  refreshMailboxesSmartleadController,
   sendInboxEmailController,
 } from '../controllers/server.controller'
 
@@ -356,6 +358,14 @@ router.get(
   validateAndMerge(GetMailboxesStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getMailboxesStatsController),
+)
+
+router.post(
+  '/:organizationId/mailboxes/smartlead/refresh',
+  withBetterAuth,
+  validateAndMerge(RefreshMailboxesSmartleadRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(refreshMailboxesSmartleadController),
 )
 
 router.post(

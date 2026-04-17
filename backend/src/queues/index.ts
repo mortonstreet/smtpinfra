@@ -4,9 +4,11 @@ export {
   addIpBlacklistCheck,
   addDomainDnsCheck,
   addWarmupStatsSync,
+  addSmartleadMailboxSync,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
   scheduleRecurringWarmupStatsSync,
+  scheduleRecurringSmartleadMailboxSync,
   removeScheduledReputationJobs,
 } from './reputation.queue'
 

@@ -277,6 +277,16 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
                     value={result.dnsRecords.dmarc}
                   />
                 )}
+                {result.dnsRecords.urlForwarding && (
+                  <DnsRecordRow
+                    label="Forward"
+                    type={
+                      result.dnsRecords.urlForwarding.dnsTarget?.type ?? 'URL'
+                    }
+                    host={result.dnsRecords.urlForwarding.hosts.join(', ')}
+                    value={result.dnsRecords.urlForwarding.target}
+                  />
+                )}
                 {result.dnsRecords.nameservers.length > 0 && (
                   <>
                     {result.dnsRecords.nameservers.map((ns) => (
@@ -335,6 +345,7 @@ export default function BulkImportInboxesModal({
   clientId,
 }: BulkImportInboxesModalProps) {
   const [selectedServerId, setSelectedServerId] = useState(serverId ?? '')
+  const [primaryDomain, setPrimaryDomain] = useState('')
   const [domainList, setDomainList] = useState('')
   const [inboxNames, setInboxNames] =
     useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
@@ -418,6 +429,7 @@ export default function BulkImportInboxesModal({
     setNextInboxNameId(2)
     setResult(null)
     setSelectedServerId(serverId ?? '')
+    setPrimaryDomain('')
     onClose()
   }
 
@@ -464,6 +476,9 @@ export default function BulkImportInboxesModal({
         domains: domainList,
         serverId: effectiveServerId,
         clientId: clientId || undefined,
+        ...(primaryDomain.trim()
+          ? { primaryDomain: primaryDomain.trim() }
+          : {}),
         inboxNames: completeInboxNames,
       })
 
@@ -533,6 +548,25 @@ export default function BulkImportInboxesModal({
                 )}
               </div>
             )}
+
+            <div className="space-y-1.5">
+              <label className="text-sm font-medium text-foreground">
+                Primary domain for forwarding
+              </label>
+              <input
+                value={primaryDomain}
+                onChange={(event) => {
+                  setPrimaryDomain(event.target.value)
+                  setResult(null)
+                }}
+                placeholder="mybusiness.io"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+              />
+              <p className="text-xs text-muted-foreground">
+                Every domain in this batch redirects visitors to this primary
+                domain. Leave blank to use the client profile.
+              </p>
+            </div>
 
             <div className="space-y-1.5">
               <label className="text-sm font-medium text-foreground">

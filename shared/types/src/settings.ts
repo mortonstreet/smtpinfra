@@ -3,17 +3,28 @@ import { z } from 'zod'
 // Provider types
 export const IntegrationProviderSchema = z.enum(['instantly', 'smartlead'])
 export type IntegrationProvider = z.infer<typeof IntegrationProviderSchema>
+export const WhoisStatusSchema = z.enum([
+  'unknown',
+  'published',
+  'private',
+  'missing',
+])
+export type WhoisStatus = z.infer<typeof WhoisStatusSchema>
 
 // Workspace Settings
 export const WorkspaceSettingsSchema = z.object({
   timezone: z.string().default('America/New_York'),
   defaultThrottlePerInbox: z.number().default(30),
   defaultDailyLimitPerInbox: z.number().default(50),
-  defaultSendingWindow: z.object({
-    start: z.string().default('09:00'),
-    end: z.string().default('17:00'),
-  }).default({ start: '09:00', end: '17:00' }),
-  defaultSendingDays: z.array(z.number().min(0).max(6)).default([1, 2, 3, 4, 5]),
+  defaultSendingWindow: z
+    .object({
+      start: z.string().default('09:00'),
+      end: z.string().default('17:00'),
+    })
+    .default({ start: '09:00', end: '17:00' }),
+  defaultSendingDays: z
+    .array(z.number().min(0).max(6))
+    .default([1, 2, 3, 4, 5]),
 })
 
 export type WorkspaceSettings = z.infer<typeof WorkspaceSettingsSchema>
@@ -35,6 +46,9 @@ export interface Client {
   name: string
   slug: string
   description?: string | null
+  primaryDomain?: string | null
+  privacyPolicyUrl?: string | null
+  whoisStatus: WhoisStatus
   hasSmartleadApiKey: boolean
   smartleadIsActive: boolean
   smartleadLastVerifiedAt?: Date | null
@@ -85,6 +99,9 @@ export const CreateClientRequestSchema = z.object({
   organizationId: z.string(),
   name: z.string().min(1).max(100),
   description: z.string().max(500).optional(),
+  primaryDomain: z.string().max(253).optional(),
+  privacyPolicyUrl: z.string().max(2048).optional(),
+  whoisStatus: WhoisStatusSchema.optional(),
   smartleadApiKey: z.string().min(1).optional(),
 })
 
@@ -93,6 +110,9 @@ export const UpdateClientRequestSchema = z.object({
   clientId: z.string(),
   name: z.string().min(1).max(100).optional(),
   description: z.string().max(500).nullable().optional(),
+  primaryDomain: z.string().max(253).nullable().optional(),
+  privacyPolicyUrl: z.string().max(2048).nullable().optional(),
+  whoisStatus: WhoisStatusSchema.optional(),
   smartleadApiKey: z.string().min(1).optional(),
   clearSmartleadApiKey: z.boolean().optional(),
   smartleadIsActive: z.boolean().optional(),
@@ -147,9 +167,15 @@ export const DeleteApiKeyRequestSchema = z.object({
 })
 
 // Request types
-export type GetWorkspaceSettingsRequest = z.infer<typeof GetWorkspaceSettingsRequestSchema>
-export type UpdateWorkspaceSettingsRequest = z.infer<typeof UpdateWorkspaceSettingsRequestSchema>
-export type ListIntegrationsRequest = z.infer<typeof ListIntegrationsRequestSchema>
+export type GetWorkspaceSettingsRequest = z.infer<
+  typeof GetWorkspaceSettingsRequestSchema
+>
+export type UpdateWorkspaceSettingsRequest = z.infer<
+  typeof UpdateWorkspaceSettingsRequestSchema
+>
+export type ListIntegrationsRequest = z.infer<
+  typeof ListIntegrationsRequestSchema
+>
 export type ListClientsRequest = z.infer<typeof ListClientsRequestSchema>
 export type CreateClientRequest = z.infer<typeof CreateClientRequestSchema>
 export type UpdateClientRequest = z.infer<typeof UpdateClientRequestSchema>
@@ -157,10 +183,18 @@ export type DeleteClientRequest = z.infer<typeof DeleteClientRequestSchema>
 export type VerifyClientSmartleadRequest = z.infer<
   typeof VerifyClientSmartleadRequestSchema
 >
-export type CreateIntegrationRequest = z.infer<typeof CreateIntegrationRequestSchema>
-export type UpdateIntegrationRequest = z.infer<typeof UpdateIntegrationRequestSchema>
-export type DeleteIntegrationRequest = z.infer<typeof DeleteIntegrationRequestSchema>
-export type VerifyIntegrationRequest = z.infer<typeof VerifyIntegrationRequestSchema>
+export type CreateIntegrationRequest = z.infer<
+  typeof CreateIntegrationRequestSchema
+>
+export type UpdateIntegrationRequest = z.infer<
+  typeof UpdateIntegrationRequestSchema
+>
+export type DeleteIntegrationRequest = z.infer<
+  typeof DeleteIntegrationRequestSchema
+>
+export type VerifyIntegrationRequest = z.infer<
+  typeof VerifyIntegrationRequestSchema
+>
 export type ListApiKeysRequest = z.infer<typeof ListApiKeysRequestSchema>
 export type CreateApiKeyRequest = z.infer<typeof CreateApiKeyRequestSchema>
 export type DeleteApiKeyRequest = z.infer<typeof DeleteApiKeyRequestSchema>

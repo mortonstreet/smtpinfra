@@ -24,7 +24,7 @@ import {
 import { resolveMailServerNameservers } from '@/services/nameserver-topology'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
-import { addIpBlacklistCheck } from '@/queues'
+import { addIpBlacklistCheck, addSmartleadMailboxSync } from '@/queues'
 import { execSsh } from '@/integrations/ssh.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
 import { config } from '@/config'
@@ -44,6 +44,7 @@ import {
 import * as smtpSendService from '@/services/smtp-send.service'
 import * as uniboxService from '@/services/unibox.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import * as smartleadSyncService from '@/services/smartlead-sync.service'
 import * as settingsService from '@/services/settings.service'
 import { logServerConnection } from '@/services/log.service'
 import logger from '@/lib/logger'
@@ -274,6 +275,20 @@ function parseRecordObject(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
+}
+
+function getStoredRequestForwardingPrimaryDomain(
+  dnsRecords: Record<string, unknown>,
+): string | undefined {
+  const forwarding = dnsRecords.urlForwarding
+  if (!forwarding || typeof forwarding !== 'object') return undefined
+
+  const record = forwarding as { source?: unknown; target?: unknown }
+  if (record.source !== 'request' || typeof record.target !== 'string') {
+    return undefined
+  }
+
+  return record.target
 }
 
 function parseSshConfig(value: unknown): ParsedSshConfig | null {
@@ -1024,6 +1039,20 @@ function pickField(row: CsvRow, keys: string[]): string | undefined {
   return undefined
 }
 
+function pickForwardingPrimaryDomain(
+  row: CsvRow,
+  fallback?: string,
+): string | undefined {
+  return (
+    pickField(row, [
+      'primaryDomain',
+      'mainDomain',
+      'forwardTo',
+      'forwardingDomain',
+    ]) ?? fallback
+  )
+}
+
 const DOMAIN_IMPORT_COLUMNS = [
   'domain',
   'domainName',
@@ -1035,6 +1064,10 @@ const DOMAIN_IMPORT_COLUMNS = [
   'clientId',
   'client',
   'clientSlug',
+  'primaryDomain',
+  'mainDomain',
+  'forwardTo',
+  'forwardingDomain',
   'firstName',
   'first',
   'lastName',
@@ -1134,12 +1167,13 @@ function parseImportRows(
 }
 
 function mapHeaderlessDomainRow(values: string[]): Record<string, unknown> {
-  const [domain, server, client] = values
+  const [domain, server, client, primaryDomain] = values
 
   return {
     domain,
     ...(server ? { server } : {}),
     ...(client ? { client } : {}),
+    ...(primaryDomain ? { primaryDomain } : {}),
   }
 }
 
@@ -2329,7 +2363,10 @@ export const getServerMailHealth = async (
 
   let result: Awaited<ReturnType<typeof execSsh>>
   try {
-    result = await execSsh(target, 'sudo -n /usr/local/bin/smtpinfra-mail-health')
+    result = await execSsh(
+      target,
+      'sudo -n /usr/local/bin/smtpinfra-mail-health',
+    )
   } catch (error) {
     return {
       success: false,
@@ -3013,7 +3050,12 @@ export const completeDomainProvisioning = async (
   domainId: string,
   data: Pick<
     CreateDomainRequest,
-    'organizationId' | 'serverId' | 'clientId' | 'name' | 'dnsRecords'
+    | 'organizationId'
+    | 'serverId'
+    | 'clientId'
+    | 'name'
+    | 'primaryDomain'
+    | 'dnsRecords'
   >,
 ): Promise<DomainProvisionResult> => {
   let result: DomainProvisionResult
@@ -3025,6 +3067,7 @@ export const completeDomainProvisioning = async (
       data.name,
       undefined,
       data.clientId,
+      data.primaryDomain,
     )
   } catch (error) {
     const message =
@@ -3047,6 +3090,7 @@ export const completeDomainProvisioning = async (
         dkim: null,
         dmarc: '',
         mx: [],
+        urlForwarding: null,
       },
     }
   }
@@ -3086,12 +3130,27 @@ export const completeDomainProvisioning = async (
   if (result.dnsRecords.mx.length > 0) {
     dnsRecords.mx = result.dnsRecords.mx
   }
+  if (result.dnsRecords.urlForwarding) {
+    dnsRecords.urlForwarding = result.dnsRecords.urlForwarding
+  }
 
   const failedSteps = result.steps.filter((step) => !step.success)
   const dnsStatus: Record<string, unknown> = {
     provisioned: result.success,
     provisionedAt: new Date().toISOString(),
     provisionSteps: result.steps,
+  }
+  if (result.dnsRecords.urlForwarding) {
+    dnsStatus.urlForwarding = {
+      required: true,
+      configured: result.dnsRecords.urlForwarding.status === 'configured',
+      status: result.dnsRecords.urlForwarding.status,
+      target: result.dnsRecords.urlForwarding.target,
+      hosts: result.dnsRecords.urlForwarding.hosts,
+      source: result.dnsRecords.urlForwarding.source,
+      error: result.dnsRecords.urlForwarding.error,
+      checkedAt: new Date().toISOString(),
+    }
   }
 
   if (failedSteps.length > 0) {
@@ -3160,12 +3219,14 @@ export const reprovisionDomain = async (
     throw new Error('Domain not found')
   }
 
+  const existingDnsRecords = parseRecordObject(domain.dnsRecords)
   const provisioning = await completeDomainProvisioning(domain.id, {
     organizationId,
     serverId: domain.serverId,
     clientId: domain.clientId ?? undefined,
     name: domain.name,
-    dnsRecords: parseRecordObject(domain.dnsRecords),
+    dnsRecords: existingDnsRecords,
+    primaryDomain: getStoredRequestForwardingPrimaryDomain(existingDnsRecords),
   })
   const updatedDomain = await domainRepository.findById(
     organizationId,
@@ -3705,6 +3766,8 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
         throw new Error(`Client not found for reference ${clientRef}`)
       }
 
+      const primaryDomain = pickForwardingPrimaryDomain(row, data.primaryDomain)
+
       const existing = await domainRepository.findByName(
         data.organizationId,
         domainName,
@@ -3785,6 +3848,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           organizationId: data.organizationId,
           serverId: server.id,
           ...(client ? { clientId: client.id } : {}),
+          ...(primaryDomain ? { primaryDomain } : {}),
           name: domainName,
         })
 
@@ -3840,6 +3904,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
         organizationId: data.organizationId,
         serverId: server.id,
         ...(client ? { clientId: client.id } : {}),
+        ...(primaryDomain ? { primaryDomain } : {}),
         name: domainName,
       })
 
@@ -4343,6 +4408,9 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
             organizationId: data.organizationId,
             serverId: server.id,
             ...(client ? { clientId: client.id } : {}),
+            ...(data.primaryDomain
+              ? { primaryDomain: data.primaryDomain }
+              : {}),
             name: domainName,
           })
         domain = created
@@ -4904,6 +4972,58 @@ export const getMailboxesStats = async (
     organizationId,
     clientId,
   )
+}
+
+export const refreshMailboxesSmartleadData = async (
+  organizationId: string,
+  clientId?: string,
+) => {
+  const scopes = clientId
+    ? [{ organizationId, clientId }]
+    : await smartleadSyncService.getSmartleadSyncGroups(organizationId)
+
+  if (!clientId && !scopes.some((scope) => scope.clientId === null)) {
+    const workspaceApiKey = await settingsService.getSmartleadApiKeyForClient(
+      organizationId,
+      null,
+    )
+    if (workspaceApiKey) {
+      scopes.unshift({ organizationId, clientId: null })
+    }
+  }
+
+  const preparedScopes = []
+  for (const scope of scopes) {
+    const prepared = await smartleadSyncService.prepareSmartleadMailboxSync(
+      organizationId,
+      scope.clientId ?? null,
+      'manual',
+    )
+    preparedScopes.push({ ...scope, ...prepared })
+  }
+
+  for (const prepared of preparedScopes) {
+    if (prepared.queuedCount === 0) continue
+    await addSmartleadMailboxSync({
+      organizationId,
+      clientId: prepared.clientId ?? null,
+      source: 'manual',
+      runId: prepared.runId,
+    })
+  }
+
+  const queuedCount = preparedScopes.reduce(
+    (sum, prepared) => sum + prepared.queuedCount,
+    0,
+  )
+
+  return {
+    status: queuedCount > 0 ? 'queued' : 'empty',
+    runId: preparedScopes[0]?.runId ?? '',
+    runIds: preparedScopes.map((prepared) => prepared.runId),
+    queuedCount,
+    skipAutoUntil: preparedScopes[0]?.skipAutoUntil ?? null,
+  }
 }
 
 // Send a one-off email from a mailbox

@@ -205,6 +205,9 @@ model Client {
   name                  String
   slug                  String
   description           String?
+  primaryDomain         String?
+  privacyPolicyUrl      String?
+  whoisStatus           String    @default("unknown")
   smartleadApiKey       String?
   smartleadIsActive     Boolean   @default(true)
   smartleadLastVerifiedAt DateTime?

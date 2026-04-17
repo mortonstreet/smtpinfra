@@ -31,6 +31,7 @@ export default function BulkImportDomainsModal({
   const [selectedClientLabel, setSelectedClientLabel] = useState('')
   const [serverSearch, setServerSearch] = useState('')
   const [clientSearch, setClientSearch] = useState('')
+  const [primaryDomain, setPrimaryDomain] = useState('')
   const [csvContent, setCsvContent] = useState('')
   const [skipExisting, setSkipExisting] = useState(true)
   const [result, setResult] = useState<BulkDomainImportSummary | null>(null)
@@ -59,6 +60,7 @@ export default function BulkImportDomainsModal({
     setSelectedClientLabel('')
     setServerSearch('')
     setClientSearch('')
+    setPrimaryDomain('')
     onClose()
   }
 
@@ -84,6 +86,9 @@ export default function BulkImportDomainsModal({
         csvContent,
         serverId: (serverId ?? selectedServerId) || undefined,
         clientId: selectedClientId || undefined,
+        ...(primaryDomain.trim()
+          ? { primaryDomain: primaryDomain.trim() }
+          : {}),
         skipExisting,
         waitForProvisioning: true,
         autoCreateInboxes: false,
@@ -170,6 +175,25 @@ export default function BulkImportDomainsModal({
           </p>
         </div>
 
+        <div className="space-y-1.5">
+          <label className="text-sm font-medium text-foreground">
+            Primary domain for forwarding
+          </label>
+          <input
+            value={primaryDomain}
+            onChange={(event) => setPrimaryDomain(event.target.value)}
+            placeholder="mybusiness.io"
+            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+          />
+          <p className="text-xs text-muted-foreground">
+            Applies to every imported domain unless a CSV row sets{' '}
+            <code className="rounded bg-muted px-1 py-0.5">primaryDomain</code>,{' '}
+            <code className="rounded bg-muted px-1 py-0.5">mainDomain</code> or{' '}
+            <code className="rounded bg-muted px-1 py-0.5">forwardTo</code>.
+            Leave blank to use the client profile.
+          </p>
+        </div>
+
         <div className="space-y-2">
           <div className="flex items-center justify-between">
             <label className="text-sm font-medium text-foreground">
@@ -237,7 +261,11 @@ export default function BulkImportDomainsModal({
               CSV headers also work:{' '}
               <code className="rounded bg-muted px-1 py-0.5">domain</code>,{' '}
               <code className="rounded bg-muted px-1 py-0.5">server</code>,{' '}
-              <code className="rounded bg-muted px-1 py-0.5">client</code>.
+              <code className="rounded bg-muted px-1 py-0.5">client</code>,{' '}
+              <code className="rounded bg-muted px-1 py-0.5">
+                primaryDomain
+              </code>
+              .
             </p>
           </div>
         </details>

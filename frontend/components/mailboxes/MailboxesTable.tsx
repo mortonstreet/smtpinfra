@@ -37,6 +37,18 @@ export interface MailboxRowData {
   hasIssue: boolean
   issueSeverity?: 'info' | 'warning' | 'error' | 'critical'
   issueMessage?: string
+  smartleadSyncStatus?:
+    | 'queued'
+    | 'syncing'
+    | 'synced'
+    | 'failed'
+    | 'not_found'
+    | 'skipped'
+  smartleadLastSyncedAt?: string
+  smartleadSyncError?: string
+  smartleadCampaignCount?: number | null
+  smartleadSmtpSuccess?: boolean | null
+  smartleadImapSuccess?: boolean | null
 }
 
 interface MailboxesTableProps {
@@ -51,6 +63,51 @@ interface MailboxesTableProps {
   onTestConnection: (id: string) => void
   onSendEmail: (id: string) => void
   onViewDns: (id: string) => void
+}
+
+function formatSyncLabel(mailbox: MailboxRowData) {
+  switch (mailbox.smartleadSyncStatus) {
+    case 'queued':
+      return 'Queued'
+    case 'syncing':
+      return 'Syncing'
+    case 'failed':
+      return 'Sync failed'
+    case 'not_found':
+      return 'Not in Smartlead'
+    case 'synced':
+      return mailbox.smartleadLastSyncedAt ? 'Smartlead synced' : 'Synced'
+    default:
+      return null
+  }
+}
+
+function SmartleadRowSyncBadge({ mailbox }: { mailbox: MailboxRowData }) {
+  const label = formatSyncLabel(mailbox)
+  if (!label) return null
+
+  const isActive =
+    mailbox.smartleadSyncStatus === 'queued' ||
+    mailbox.smartleadSyncStatus === 'syncing'
+  const isProblem =
+    mailbox.smartleadSyncStatus === 'failed' ||
+    mailbox.smartleadSyncStatus === 'not_found'
+
+  return (
+    <span
+      title={mailbox.smartleadSyncError ?? label}
+      className={`inline-flex max-w-full items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
+        isProblem
+          ? 'border-destructive/30 bg-destructive/10 text-destructive'
+          : isActive
+            ? 'border-primary/30 bg-primary/10 text-primary'
+            : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700'
+      }`}
+    >
+      <RefreshCw className={`h-3 w-3 ${isActive ? 'animate-spin' : ''}`} />
+      <span className="truncate">{label}</span>
+    </span>
+  )
 }
 
 function MailboxRow({
@@ -191,6 +248,18 @@ function MailboxRow({
               {mailbox.displayName}
               {mailbox.clientName ? ` · ${mailbox.clientName}` : ''}
             </p>
+            {(mailbox.smartleadSyncStatus ||
+              mailbox.smartleadCampaignCount != null) && (
+              <div className="mt-1 flex max-w-64 flex-wrap items-center gap-1.5">
+                <SmartleadRowSyncBadge mailbox={mailbox} />
+                {mailbox.smartleadCampaignCount != null && (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                    {mailbox.smartleadCampaignCount} campaign
+                    {mailbox.smartleadCampaignCount === 1 ? '' : 's'}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       </td>

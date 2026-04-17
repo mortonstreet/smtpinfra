@@ -152,6 +152,17 @@ export interface BulkInboxImportDnsRecords {
   dkim: { selector: string; publicKey: string; host: string } | null
   dmarc: string
   mx: { priority: number; host: string }[]
+  urlForwarding?: {
+    status: 'configured' | 'pending'
+    target: string
+    hosts: string[]
+    source?: 'request' | 'client'
+    dnsTarget?: {
+      type: 'A' | 'CNAME'
+      values: string[]
+    }
+    error?: string
+  } | null
 }
 
 export interface BulkInboxImportAttempt {
@@ -240,6 +251,9 @@ export interface Domain {
   serverName?: string | null
   serverHostname?: string | null
   clientName?: string | null
+  clientPrimaryDomain?: string | null
+  clientPrivacyPolicyUrl?: string | null
+  clientWhoisStatus?: string | null
   nameserverSummary?: string | null
 }
 
@@ -290,6 +304,7 @@ interface CreateDomainData {
   serverId: string
   clientId?: string
   name: string
+  primaryDomain?: string
   dnsRecords?: Record<string, unknown>
 }
 
@@ -362,6 +377,7 @@ interface BulkImportDomainsData {
   csvContent: string
   serverId?: string
   clientId?: string
+  primaryDomain?: string
   skipExisting?: boolean
   waitForProvisioning?: boolean
   autoCreateInboxes?: boolean
@@ -377,6 +393,7 @@ interface BulkImportInboxesData {
   domains: string
   serverId: string
   clientId?: string
+  primaryDomain?: string
   inboxNames?: Array<{
     firstName: string
     lastName: string

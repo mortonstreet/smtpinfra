@@ -17,7 +17,10 @@ import Link from 'next/link'
 import AddDomainModal from '@/components/servers/AddDomainModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
-import { getDomainDnsStatusSummary } from '@/lib/domain-dns-status'
+import {
+  getDomainDnsStatusSummary,
+  parseDomainDnsStatus,
+} from '@/lib/domain-dns-status'
 import { SearchSelect } from '@/components/ui/search-select'
 import {
   useBulkDomainOperation,
@@ -58,6 +61,63 @@ function DnsStatusBadge({ domain }: { domain: Domain }) {
       <Icon className="h-3.5 w-3.5" />
       {status.label}
     </span>
+  )
+}
+
+function normalizeDomainLabel(value?: string | null) {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+
+  try {
+    return new URL(withProtocol).hostname.toLowerCase().replace(/\.+$/, '')
+  } catch {
+    return trimmed
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/\.+$/, '')
+  }
+}
+
+function DeliverabilityChecks({ domain }: { domain: Domain }) {
+  const dnsStatus = parseDomainDnsStatus(domain.dnsStatus)
+  const forwardingTarget = normalizeDomainLabel(dnsStatus.urlForwarding?.target)
+  const primaryDomain = domain.clientPrimaryDomain ?? forwardingTarget
+  const isPrimaryDomain =
+    primaryDomain &&
+    normalizeDomainLabel(primaryDomain) === normalizeDomainLabel(domain.name)
+  const forwardingRequired = Boolean(
+    dnsStatus.urlForwarding?.required || (primaryDomain && !isPrimaryDomain),
+  )
+  const forwardingLabel = forwardingRequired
+    ? dnsStatus.urlForwarding?.configured
+      ? 'Forwarding ready'
+      : 'Forwarding pending'
+    : primaryDomain
+      ? 'Primary domain'
+      : 'Primary missing'
+  const whoisLabel =
+    domain.clientWhoisStatus === 'published'
+      ? 'WHOIS published'
+      : domain.clientWhoisStatus === 'private'
+        ? 'WHOIS private'
+        : domain.clientWhoisStatus === 'missing'
+          ? 'WHOIS missing'
+          : 'WHOIS unknown'
+  const privacyLabel = domain.clientPrivacyPolicyUrl
+    ? 'Privacy policy added'
+    : 'Privacy policy missing'
+
+  return (
+    <div className="mt-1 space-y-0.5 text-[11px] leading-4 text-muted-foreground">
+      <p>{forwardingLabel}</p>
+      <p>{whoisLabel}</p>
+      <p>{privacyLabel}</p>
+    </div>
   )
 }
 
@@ -121,6 +181,7 @@ function DomainRow({
       </td>
       <td className="px-4 py-3">
         <DnsStatusBadge domain={domain} />
+        <DeliverabilityChecks domain={domain} />
       </td>
       <td className="px-4 py-3">
         <span className="text-sm text-muted-foreground">
@@ -265,9 +326,7 @@ export default function DomainsPage() {
         return
       }
 
-      const failedStep = result.provisioning.steps.find(
-        (step) => !step.success,
-      )
+      const failedStep = result.provisioning.steps.find((step) => !step.success)
       toast.warning(
         failedStep?.error
           ? `DNS repair finished with warnings: ${failedStep.error}`
@@ -706,7 +765,7 @@ export default function DomainsPage() {
           onClose={() => setSelectedDnsDomain(null)}
           domain={selectedDnsDomain}
         />
-        </div>
       </div>
+    </div>
   )
 }

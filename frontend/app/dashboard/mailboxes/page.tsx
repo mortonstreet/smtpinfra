@@ -11,6 +11,7 @@ import {
   useDeleteMailbox,
   useTestMailboxConnection,
   useSendInboxEmail,
+  useRefreshMailboxesSmartleadData,
   type MailboxWithStats,
 } from '@/hooks/api/useMailboxes'
 import { useDomain } from '@/hooks/api/useServers'
@@ -20,6 +21,7 @@ import {
   MailboxesTable,
   BulkActionsBar,
   BulkRegisterSmartleadModal,
+  SmartleadSyncPanel,
   WarmupConfigModal,
   SendEmailModal,
   InboxImapModal,
@@ -83,6 +85,7 @@ export default function MailboxesPage() {
   const deleteMailbox = useDeleteMailbox()
   const testConnection = useTestMailboxConnection()
   const sendInboxEmail = useSendInboxEmail()
+  const refreshSmartleadData = useRefreshMailboxesSmartleadData()
 
   // Filter mailboxes
   const filteredMailboxes = useMemo(() => {
@@ -136,6 +139,12 @@ export default function MailboxesPage() {
       hasIssue: m.hasIssue,
       issueSeverity: m.issueSeverity,
       issueMessage: m.issueMessage,
+      smartleadSyncStatus: m.smartleadSyncStatus,
+      smartleadLastSyncedAt: m.smartleadLastSyncedAt,
+      smartleadSyncError: m.smartleadSyncError,
+      smartleadCampaignCount: m.smartleadCampaignCount,
+      smartleadSmtpSuccess: m.smartleadSmtpSuccess,
+      smartleadImapSuccess: m.smartleadImapSuccess,
     }))
   }, [filteredMailboxes])
   const visibleSelectedIds = useMemo(
@@ -223,6 +232,27 @@ export default function MailboxesPage() {
 
     setSmartleadSelectedIds(visibleSelectedIds)
     setIsSmartleadModalOpen(true)
+  }
+
+  const handleRefreshSmartleadData = async () => {
+    try {
+      const result = await refreshSmartleadData.mutateAsync({
+        clientId: selectedClientId,
+      })
+
+      if (result.queuedCount === 0) {
+        toast.info('No inboxes available for Smartlead refresh')
+        return
+      }
+
+      toast.success(`Refreshing ${result.queuedCount} inboxes from Smartlead`)
+    } catch (err) {
+      toast.error(
+        err instanceof Error
+          ? err.message
+          : 'Failed to start Smartlead inbox refresh',
+      )
+    }
   }
 
   const handleSendEmailSubmit = async (data: {
@@ -500,6 +530,12 @@ export default function MailboxesPage() {
             />
           </div>
         )}
+
+        <SmartleadSyncPanel
+          mailboxes={mailboxes ?? []}
+          isRefreshing={refreshSmartleadData.isPending}
+          onRefresh={handleRefreshSmartleadData}
+        />
 
         {/* Filters */}
         <div className="flex items-center gap-4">

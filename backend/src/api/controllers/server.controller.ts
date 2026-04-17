@@ -35,6 +35,7 @@ import {
   BulkRegisterSmartleadRequest,
   GetMailboxesRequest,
   GetMailboxesStatsRequest,
+  RefreshMailboxesSmartleadRequest,
   SendInboxEmailRequest,
 } from '@shared/types/src/requests/servers'
 
@@ -583,6 +584,16 @@ export const getMailboxesStatsController: AuthRequestHandler<
     req.validated.clientId,
   )
   return res.json(stats)
+}
+
+export const refreshMailboxesSmartleadController: AuthRequestHandler<
+  RefreshMailboxesSmartleadRequest
+> = async (req, res) => {
+  const result = await serverService.refreshMailboxesSmartleadData(
+    req.validated.organizationId,
+    req.validated.clientId,
+  )
+  return res.status(202).json(result)
 }
 
 export const sendInboxEmailController: AuthRequestHandler<

@@ -397,6 +397,8 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/mailboxes${clientId ? `?clientId=${clientId}` : ''}`,
     STATS: (orgId: string, clientId?: string) =>
       `/infrastructure/${orgId}/mailboxes/stats${clientId ? `?clientId=${clientId}` : ''}`,
+    REFRESH_SMARTLEAD: (orgId: string) =>
+      `/infrastructure/${orgId}/mailboxes/smartlead/refresh`,
   },
   CAMPAIGNS: {
     LIST: () => '/campaigns',
@@ -691,4 +693,8 @@ export const QUERY_KEYS = {
     clientId
       ? (['mailboxes', 'stats', orgId, clientId] as const)
       : (['mailboxes', 'stats', orgId] as const),
+  mailboxesSmartleadRefresh: (orgId?: string, clientId?: string) =>
+    clientId
+      ? (['mailboxes', 'smartlead-refresh', orgId, clientId] as const)
+      : (['mailboxes', 'smartlead-refresh', orgId] as const),
 }

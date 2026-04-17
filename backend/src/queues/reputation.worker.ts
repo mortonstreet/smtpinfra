@@ -11,6 +11,7 @@ import * as reputationRepository from '@/repositories/reputation.repository'
 import * as reputationService from '@/services/reputation.service'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
+import * as smartleadSyncService from '@/services/smartlead-sync.service'
 import * as settingsService from '@/services/settings.service'
 import { sql } from 'kysely'
 
@@ -36,6 +37,19 @@ async function processAllWarmupStatsSync() {
     if (!cfg?.enabled || cfg?.provider !== 'smartlead') continue
 
     try {
+      if (
+        await smartleadSyncService.shouldSkipAutoSmartleadSync(
+          inbox.organizationId,
+          (inbox as { clientId?: string | null }).clientId ?? null,
+        )
+      ) {
+        logger.info(
+          { inboxId: inbox.id },
+          'Skipping automatic warmup stats sync after manual refresh',
+        )
+        continue
+      }
+
       await processWarmupStatsSync(inbox.organizationId, inbox.id, 'smartlead')
     } catch (err) {
       logger.error(
@@ -308,6 +322,23 @@ export class ReputationWorker {
 
               case ReputationEventType.SYNC_ALL_WARMUP_STATS:
                 await processAllWarmupStatsSync()
+                break
+
+              case ReputationEventType.SYNC_SMARTLEAD_MAILBOXES:
+                await smartleadSyncService.syncSmartleadMailboxData({
+                  organizationId: job.data.organizationId,
+                  clientId: job.data.clientId,
+                  source: job.data.source,
+                  runId: job.data.runId,
+                })
+                break
+
+              case ReputationEventType.SYNC_ALL_SMARTLEAD_MAILBOXES:
+                await smartleadSyncService.syncAllSmartleadMailboxData({
+                  organizationId: job.data.organizationId,
+                  source: job.data.source,
+                  runId: job.data.runId,
+                })
                 break
 
               case ReputationEventType.CALCULATE_REPUTATION_SCORES:

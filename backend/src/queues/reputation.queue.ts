@@ -7,6 +7,8 @@ import {
   CheckDomainDnsEvent,
   SyncWarmupStatsEvent,
   SyncAllWarmupStatsEvent,
+  SyncSmartleadMailboxesEvent,
+  SyncAllSmartleadMailboxesEvent,
 } from '@/types/queues'
 import { config } from '@/config'
 
@@ -112,6 +114,54 @@ export const scheduleRecurringWarmupStatsSync = async () => {
       pattern: '*/15 * * * *', // Every 15 minutes
     },
     jobId: 'recurring-warmup-stats-sync',
+    removeOnComplete: 10,
+    removeOnFail: 5,
+  })
+}
+
+/**
+ * Add a Smartlead mailbox data sync to the queue.
+ */
+export const addSmartleadMailboxSync = async (event: {
+  organizationId: string
+  clientId?: string | null
+  source: 'auto' | 'manual'
+  runId: string
+}) => {
+  const queueEvent: SyncSmartleadMailboxesEvent = {
+    type: ReputationEventType.SYNC_SMARTLEAD_MAILBOXES,
+    organizationId: event.organizationId,
+    clientId: event.clientId ?? null,
+    source: event.source,
+    runId: event.runId,
+  }
+
+  await reputationQueue.add(queueEvent.type, queueEvent, {
+    attempts: 2,
+    backoff: {
+      type: 'exponential',
+      delay: 15000,
+    },
+    removeOnComplete: 100,
+    removeOnFail: 50,
+  })
+}
+
+/**
+ * Schedule recurring Smartlead mailbox sync for connected workspaces.
+ * Runs hourly. Manual refreshes set a short skip window for automatic runs.
+ */
+export const scheduleRecurringSmartleadMailboxSync = async () => {
+  const event: SyncAllSmartleadMailboxesEvent = {
+    type: ReputationEventType.SYNC_ALL_SMARTLEAD_MAILBOXES,
+    source: 'auto',
+  }
+
+  await reputationQueue.add(event.type, event, {
+    repeat: {
+      pattern: '0 * * * *',
+    },
+    jobId: 'recurring-smartlead-mailbox-sync',
     removeOnComplete: 10,
     removeOnFail: 5,
   })

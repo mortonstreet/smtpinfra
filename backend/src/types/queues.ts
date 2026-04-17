@@ -39,6 +39,8 @@ export enum ReputationEventType {
   CHECK_DOMAIN_DNS = 'checkDomainDns',
   SYNC_WARMUP_STATS = 'syncWarmupStats',
   SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
+  SYNC_SMARTLEAD_MAILBOXES = 'syncSmartleadMailboxes',
+  SYNC_ALL_SMARTLEAD_MAILBOXES = 'syncAllSmartleadMailboxes',
   CALCULATE_REPUTATION_SCORES = 'calculateReputationScores',
 }
 
@@ -70,6 +72,21 @@ export interface SyncAllWarmupStatsEvent {
   type: ReputationEventType.SYNC_ALL_WARMUP_STATS
 }
 
+export interface SyncSmartleadMailboxesEvent {
+  type: ReputationEventType.SYNC_SMARTLEAD_MAILBOXES
+  organizationId: string
+  clientId?: string | null
+  source: 'auto' | 'manual'
+  runId: string
+}
+
+export interface SyncAllSmartleadMailboxesEvent {
+  type: ReputationEventType.SYNC_ALL_SMARTLEAD_MAILBOXES
+  organizationId?: string
+  source: 'auto' | 'manual'
+  runId?: string
+}
+
 export interface CalculateReputationScoresEvent {
   type: ReputationEventType.CALCULATE_REPUTATION_SCORES
   organizationId?: string
@@ -81,6 +98,8 @@ export type ReputationEvent =
   | CheckDomainDnsEvent
   | SyncWarmupStatsEvent
   | SyncAllWarmupStatsEvent
+  | SyncSmartleadMailboxesEvent
+  | SyncAllSmartleadMailboxesEvent
   | CalculateReputationScoresEvent
 
 // IMAP Sync Events

@@ -90,6 +90,9 @@ export type Client = {
   name: string
   slug: string
   description: string | null
+  primaryDomain: string | null
+  privacyPolicyUrl: string | null
+  whoisStatus: Generated<string>
   smartleadApiKey: string | null
   smartleadIsActive: Generated<boolean>
   smartleadLastVerifiedAt: Timestamp | null

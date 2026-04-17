@@ -31,11 +31,29 @@ interface MailServerInfo {
   nameservers?: string[]
 }
 
+interface ClientDeliverabilityProfile {
+  primaryDomain: string | null
+  privacyPolicyUrl: string | null
+  whoisStatus: string
+}
+
 interface PowerDnsProvisionTarget {
   label: string
   target: SshTarget
   pdnsApiKey?: string
   source: 'shared' | 'legacy'
+}
+
+export interface UrlForwardingRecord {
+  status: 'configured' | 'pending'
+  target: string
+  hosts: string[]
+  source: 'request' | 'client'
+  dnsTarget?: {
+    type: 'A' | 'CNAME'
+    values: string[]
+  }
+  error?: string
 }
 
 export interface ProvisionResult {
@@ -50,6 +68,7 @@ export interface ProvisionResult {
     dkim: { selector: string; publicKey: string; host: string } | null
     dmarc: string
     mx: { priority: number; host: string }[]
+    urlForwarding: UrlForwardingRecord | null
   }
 }
 
@@ -153,6 +172,142 @@ async function resolvePowerDnsTargets(
       source: 'legacy',
     },
   ]
+}
+
+async function resolveClientDeliverabilityProfile(
+  organizationId: string,
+  clientId?: string | null,
+): Promise<ClientDeliverabilityProfile | null> {
+  if (!clientId) return null
+
+  const client = await db
+    .selectFrom('client')
+    .where('organizationId', '=', organizationId)
+    .where('id', '=', clientId)
+    .select(['primaryDomain', 'privacyPolicyUrl', 'whoisStatus'])
+    .executeTakeFirst()
+
+  return client ?? null
+}
+
+function normalizeDomain(value?: string | null): string | null {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+
+  const withProtocol = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`
+
+  try {
+    return new URL(withProtocol).hostname.toLowerCase().replace(/\.+$/, '')
+  } catch {
+    return trimmed
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/\/.*$/, '')
+      .replace(/\.+$/, '')
+  }
+}
+
+function sameRecordIdentity(a: powerdns.PdnsRRSet, b: powerdns.PdnsRRSet) {
+  return a.name === b.name && a.type.toUpperCase() === b.type.toUpperCase()
+}
+
+function applyUrlForwardingRecords(
+  rrsets: powerdns.PdnsRRSet[],
+  forwardingRrsets: powerdns.PdnsRRSet[],
+) {
+  if (forwardingRrsets.length === 0) return rrsets
+
+  return [
+    ...rrsets.filter(
+      (rrset) =>
+        !forwardingRrsets.some((forwardingRrset) =>
+          sameRecordIdentity(rrset, forwardingRrset),
+        ),
+    ),
+    ...forwardingRrsets,
+  ]
+}
+
+function buildUrlForwardingPlan(
+  domainName: string,
+  profile: ClientDeliverabilityProfile | null,
+  primaryDomainOverride?: string | null,
+): { record: UrlForwardingRecord; rrsets: powerdns.PdnsRRSet[] } | null {
+  const overridePrimaryDomain = normalizeDomain(primaryDomainOverride)
+  const profilePrimaryDomain = normalizeDomain(profile?.primaryDomain)
+  const primaryDomain = overridePrimaryDomain ?? profilePrimaryDomain
+  const normalizedDomain = normalizeDomain(domainName)
+  const source = overridePrimaryDomain ? 'request' : 'client'
+
+  if (
+    !primaryDomain ||
+    !normalizedDomain ||
+    primaryDomain === normalizedDomain
+  ) {
+    return null
+  }
+
+  const target = `https://${primaryDomain}`
+  const hosts = [domainName, `www.${domainName}`]
+  const ttl = config.urlForwarding.ttl
+
+  if (config.urlForwarding.targetIps.length > 0) {
+    const rrsets = hosts.map((host) =>
+      powerdns.aRecords(host, config.urlForwarding.targetIps, ttl),
+    )
+    return {
+      record: {
+        status: 'configured',
+        target,
+        hosts,
+        source,
+        dnsTarget: {
+          type: 'A',
+          values: config.urlForwarding.targetIps,
+        },
+      },
+      rrsets,
+    }
+  }
+
+  if (config.urlForwarding.targetHost) {
+    const cnameHosts = [`www.${domainName}`]
+    return {
+      record: {
+        status: 'pending',
+        target,
+        hosts: cnameHosts,
+        source,
+        dnsTarget: {
+          type: 'CNAME',
+          values: [config.urlForwarding.targetHost],
+        },
+        error:
+          'Apex forwarding requires URL_FORWARDING_TARGET_IPS; only subdomain CNAME targets can use URL_FORWARDING_TARGET_HOST.',
+      },
+      rrsets: [
+        powerdns.cnameRecord(
+          `www.${domainName}`,
+          config.urlForwarding.targetHost,
+          ttl,
+        ),
+      ],
+    }
+  }
+
+  return {
+    record: {
+      status: 'pending',
+      target,
+      hosts,
+      source,
+      error:
+        'Set URL_FORWARDING_TARGET_IPS to point forwarding domains at the redirect service.',
+    },
+    rrsets: [],
+  }
 }
 
 async function publishZoneToPowerDnsTargets(
@@ -475,6 +630,7 @@ export async function provisionDomain(
   domainName: string,
   allServerIps?: string[],
   clientId?: string | null,
+  primaryDomain?: string | null,
 ): Promise<ProvisionResult> {
   const selector = 'default'
   const steps: StepResult[] = []
@@ -496,6 +652,7 @@ export async function provisionDomain(
         dkim: null,
         dmarc: '',
         mx: [],
+        urlForwarding: null,
       },
     }
   }
@@ -519,6 +676,7 @@ export async function provisionDomain(
         dkim: null,
         dmarc: '',
         mx: [],
+        urlForwarding: null,
       },
     }
   }
@@ -529,6 +687,15 @@ export async function provisionDomain(
     organizationId,
     clientId ?? serverInfo.clientId,
     serverInfo,
+  )
+  const deliverabilityProfile = await resolveClientDeliverabilityProfile(
+    organizationId,
+    clientId ?? serverInfo.clientId,
+  )
+  const urlForwardingPlan = buildUrlForwardingPlan(
+    domainName,
+    deliverabilityProfile,
+    primaryDomain,
   )
   const powerDnsTargets = await resolvePowerDnsTargets(
     organizationId,
@@ -571,13 +738,17 @@ export async function provisionDomain(
   // Step 2: Publish DNS zone to shared authoritative PowerDNS targets.
   const mailserverHostname = hostname || `smtp2.smtpinfra.com`
   const zoneSerial = Math.floor(Date.now() / 1000)
-  const rrsets = powerdns.buildEmailDomainRecords(
+  const baseRrsets = powerdns.buildEmailDomainRecords(
     domainName,
     serverIp,
     mailserverHostname,
     dkimPublicKey || '',
     selector,
     ips,
+  )
+  const rrsets = applyUrlForwardingRecords(
+    baseRrsets,
+    urlForwardingPlan?.rrsets ?? [],
   )
   rrsets.unshift(
     powerdns.nsRecord(domainName, advertisedNameservers),
@@ -597,6 +768,16 @@ export async function provisionDomain(
     powerDnsTargets,
   )
   steps.push(...powerDnsSteps)
+  if (urlForwardingPlan) {
+    steps.push({
+      step: 'url_forwarding',
+      success: true,
+      detail:
+        urlForwardingPlan.record.status === 'configured'
+          ? `Forwarding DNS points ${urlForwardingPlan.record.hosts.join(', ')} to ${urlForwardingPlan.record.target}`
+          : urlForwardingPlan.record.error,
+    })
+  }
 
   // Step 3: Configure OpenDKIM
   if (dkimPublicKey) {
@@ -649,6 +830,11 @@ export async function provisionDomain(
   const allSucceeded = steps.every((s) => s.success)
   const spfValue = `v=spf1 ${ips.map((ip) => `ip4:${ip}`).join(' ')} ~all`
   const mailserver = hostname || 'smtp2.smtpinfra.com'
+  const apexAValue =
+    urlForwardingPlan?.record.status === 'configured' &&
+    urlForwardingPlan.record.dnsTarget?.type === 'A'
+      ? (urlForwardingPlan.record.dnsTarget.values[0] ?? serverIp)
+      : serverIp
 
   logger.info(
     {
@@ -665,7 +851,7 @@ export async function provisionDomain(
     dkimPublicKey,
     steps,
     dnsRecords: {
-      a: { host: domainName, value: serverIp },
+      a: { host: domainName, value: apexAValue },
       nameservers: advertisedNameservers.map((host) => ({ host })),
       spf: spfValue,
       dkim: dkimPublicKey
@@ -677,6 +863,7 @@ export async function provisionDomain(
         : null,
       dmarc: `v=DMARC1; p=none; rua=mailto:dmarc@${domainName}`,
       mx: [{ priority: 10, host: `${mailserver}.` }],
+      urlForwarding: urlForwardingPlan?.record ?? null,
     },
   }
 }

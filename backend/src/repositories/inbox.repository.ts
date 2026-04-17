@@ -456,6 +456,66 @@ export const incrementDailySendStats = async (
     .execute()
 }
 
+export const upsertDailyStatsSnapshot = async (
+  inboxId: string,
+  date: Date,
+  data: {
+    sentCount?: number
+    warmupSent?: number
+    campaignSent?: number
+    failedCount?: number
+    openedCount?: number
+    repliedCount?: number
+    bouncedCount?: number
+  },
+) => {
+  const now = new Date()
+
+  await db
+    .insertInto('inbox_daily_stats')
+    .values(
+      withIdAndTimestamps(
+        {
+          inboxId,
+          date,
+          sentCount: data.sentCount ?? 0,
+          warmupSent: data.warmupSent ?? 0,
+          campaignSent: data.campaignSent ?? 0,
+          failedCount: data.failedCount ?? 0,
+          openedCount: data.openedCount ?? 0,
+          repliedCount: data.repliedCount ?? 0,
+          bouncedCount: data.bouncedCount ?? 0,
+        },
+        true,
+      ),
+    )
+    .onConflict((oc) =>
+      oc.columns(['inboxId', 'date']).doUpdateSet({
+        ...(data.sentCount !== undefined ? { sentCount: data.sentCount } : {}),
+        ...(data.warmupSent !== undefined
+          ? { warmupSent: data.warmupSent }
+          : {}),
+        ...(data.campaignSent !== undefined
+          ? { campaignSent: data.campaignSent }
+          : {}),
+        ...(data.failedCount !== undefined
+          ? { failedCount: data.failedCount }
+          : {}),
+        ...(data.openedCount !== undefined
+          ? { openedCount: data.openedCount }
+          : {}),
+        ...(data.repliedCount !== undefined
+          ? { repliedCount: data.repliedCount }
+          : {}),
+        ...(data.bouncedCount !== undefined
+          ? { bouncedCount: data.bouncedCount }
+          : {}),
+        updatedAt: now,
+      }),
+    )
+    .execute()
+}
+
 // Get active issues for an inbox
 export const getIssues = async (organizationId: string, inboxId: string) => {
   return await db
@@ -538,6 +598,30 @@ export const resolveIssuesByType = async (
     .execute()
 }
 
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (!value) return {}
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+  return typeof value === 'object' ? (value as Record<string, unknown>) : {}
+}
+
+function toFiniteNumber(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+  return null
+}
+
 // Get mailboxes with computed stats for the aggregated view
 export const getMailboxesWithStats = async (
   organizationId: string,
@@ -557,6 +641,7 @@ export const getMailboxesWithStats = async (
     status: string
     warmupConfig: unknown | null
     sendingLimits: unknown
+    stats: unknown
     createdAt: Date
     updatedAt: Date
     serverName: string
@@ -600,6 +685,7 @@ export const getMailboxesWithStats = async (
         'inbox.status',
         'inbox.warmupConfig',
         'inbox.sendingLimits',
+        'inbox.stats',
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name as serverName',
@@ -624,6 +710,7 @@ export const getMailboxesWithStats = async (
         'inbox.status',
         'inbox.warmupConfig',
         'inbox.sendingLimits',
+        'inbox.stats',
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name',
@@ -664,6 +751,7 @@ export const getMailboxesWithStats = async (
         'inbox.status',
         'inbox.warmupConfig',
         'inbox.sendingLimits',
+        'inbox.stats',
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name as serverName',
@@ -687,6 +775,7 @@ export const getMailboxesWithStats = async (
         'inbox.status',
         'inbox.warmupConfig',
         'inbox.sendingLimits',
+        'inbox.stats',
         'inbox.createdAt',
         'inbox.updatedAt',
         'server.name',
@@ -729,13 +818,30 @@ export const getMailboxesWithStats = async (
       dailyTarget?: number
       currentDay?: number
       startDate?: string
+      provider?: string
+      smartleadAccountId?: number
     } | null
     const sendingLimits = inbox.sendingLimits as { dailyLimit?: number } | null
+    const stats = parseJsonObject(inbox.stats)
+    const smartlead = parseJsonObject(stats.smartlead)
+    const smartleadSync = parseJsonObject(smartlead.sync)
+    const smartleadDailySent = toFiniteNumber(smartlead.dailySentCount)
+    const smartleadDailyLimit = toFiniteNumber(smartlead.messagePerDay)
+    const smartleadWarmupReputation = toFiniteNumber(smartlead.warmupReputation)
+    const smartleadWarmupStatus =
+      typeof smartlead.warmupStatus === 'string'
+        ? smartlead.warmupStatus
+        : undefined
+    const hasSmartleadSnapshot = Boolean(smartlead.accountId)
 
     // Use real warmup stats inboxRate when available; null means no data yet
     const rawRate = warmupRateByInboxId.get(inbox.id)
     const warmupReputation =
-      warmupConfig?.enabled && rawRate != null ? Number(rawRate) : null
+      hasSmartleadSnapshot && smartleadWarmupReputation != null
+        ? smartleadWarmupReputation
+        : warmupConfig?.enabled && rawRate != null
+          ? Number(rawRate)
+          : null
 
     return {
       id: inbox.id,
@@ -752,9 +858,12 @@ export const getMailboxesWithStats = async (
       serverName: inbox.serverName,
       domainName: inbox.domainName,
       clientName: inbox.clientName as string | undefined,
-      dailySent: Number(inbox.dailySent) || 0,
-      dailyLimit: sendingLimits?.dailyLimit ?? 100,
-      warmupEnabled: warmupConfig?.enabled ?? false,
+      dailySent: smartleadDailySent ?? (Number(inbox.dailySent) || 0),
+      dailyLimit: smartleadDailyLimit ?? sendingLimits?.dailyLimit ?? 100,
+      warmupEnabled:
+        hasSmartleadSnapshot && smartleadWarmupStatus
+          ? smartleadWarmupStatus === 'ACTIVE'
+          : (warmupConfig?.enabled ?? false),
       warmupReputation,
       hasIssue: !!inbox.highestIssueSeverity,
       issueSeverity: inbox.highestIssueSeverity as
@@ -764,6 +873,42 @@ export const getMailboxesWithStats = async (
         | 'critical'
         | undefined,
       issueMessage: inbox.issueMessage as string | undefined,
+      smartleadAccountId:
+        toFiniteNumber(smartlead.accountId) ?? warmupConfig?.smartleadAccountId,
+      smartleadLastSyncedAt:
+        typeof smartlead.lastSyncedAt === 'string'
+          ? smartlead.lastSyncedAt
+          : undefined,
+      smartleadSyncStatus:
+        typeof smartleadSync.status === 'string'
+          ? smartleadSync.status
+          : undefined,
+      smartleadSyncSource:
+        typeof smartleadSync.source === 'string'
+          ? smartleadSync.source
+          : undefined,
+      smartleadSyncStartedAt:
+        typeof smartleadSync.startedAt === 'string'
+          ? smartleadSync.startedAt
+          : undefined,
+      smartleadSyncCompletedAt:
+        typeof smartleadSync.completedAt === 'string'
+          ? smartleadSync.completedAt
+          : undefined,
+      smartleadSyncError:
+        typeof smartleadSync.error === 'string'
+          ? smartleadSync.error
+          : undefined,
+      smartleadCampaignCount: toFiniteNumber(smartlead.campaignCount),
+      smartleadSmtpSuccess:
+        typeof smartlead.smtpSuccess === 'boolean'
+          ? smartlead.smtpSuccess
+          : null,
+      smartleadImapSuccess:
+        typeof smartlead.imapSuccess === 'boolean'
+          ? smartlead.imapSuccess
+          : null,
+      smartleadWarmupStatus,
     }
   })
 }

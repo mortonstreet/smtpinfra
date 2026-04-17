@@ -379,6 +379,8 @@ async def get_status(
     conn: asyncpg.Connection,
     abusix_enabled: bool,
     rbls_total: int,
+    ip_rbls_total: int,
+    domain_rbls_total: int,
     organization_id: str | None = None,
 ) -> dict[str, Any]:
     targets = await list_active_targets(conn, organization_id=organization_id)
@@ -397,6 +399,8 @@ async def get_status(
                 "last_checked": None,
                 "abusix_enabled": abusix_enabled,
                 "rbls_total": rbls_total,
+                "ip_rbls_total": ip_rbls_total,
+                "domain_rbls_total": domain_rbls_total,
             },
             "listings": [],
             "targets": [],
@@ -493,6 +497,8 @@ async def get_status(
             "last_checked": last_checked,
             "abusix_enabled": abusix_enabled,
             "rbls_total": rbls_total,
+            "ip_rbls_total": ip_rbls_total,
+            "domain_rbls_total": domain_rbls_total,
         },
         "listings": listings,
         "targets": target_summaries,

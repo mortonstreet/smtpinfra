@@ -25,6 +25,8 @@ type OrganizationIpTarget = {
   source: 'ip_address' | 'server'
 }
 
+const RBL_CHECK_CACHE_MS = 24 * 60 * 60 * 1000
+
 const buildUrl = (
   path: string,
   search?: Record<string, string | number | undefined>,
@@ -111,6 +113,7 @@ const getOrganizationIpTargets = async (
       .selectFrom('ip_address')
       .innerJoin('server', 'server.id', 'ip_address.serverId')
       .where('ip_address.organizationId', '=', organizationId)
+      .where('ip_address.status', 'in', ['active', 'blacklisted'])
       .select([
         'ip_address.address',
         'ip_address.serverId',
@@ -140,6 +143,8 @@ const getOrganizationIpTargets = async (
     })
   }
 
+  if (targets.size > 0) return [...targets.values()]
+
   for (const row of serverRows) {
     const value = normalizeIp(row.ipAddress)
     if (isIP(value) !== 4 || targets.has(value)) continue
@@ -157,9 +162,10 @@ const getOrganizationIpTargets = async (
 
 export const syncOrganizationIpTargets = async (
   organizationId: string,
-): Promise<number> => {
-  const serverIps = await getOrganizationIpTargets(organizationId)
-  if (serverIps.length === 0) return 0
+  targets?: OrganizationIpTarget[],
+): Promise<OrganizationIpTarget[]> => {
+  const serverIps = targets ?? (await getOrganizationIpTargets(organizationId))
+  if (serverIps.length === 0) return []
 
   const current = await monitorRequest<{ data: RblTarget[] }>('/targets', {
     search: { organization_id: organizationId },
@@ -201,16 +207,181 @@ export const syncOrganizationIpTargets = async (
     )
   }
 
-  return missingTargets.length
+  return serverIps
+}
+
+const isStaleTarget = (lastChecked: string | null | undefined) => {
+  if (!lastChecked) return true
+
+  const checkedAt = new Date(lastChecked).getTime()
+  if (Number.isNaN(checkedAt)) return true
+
+  return Date.now() - checkedAt >= RBL_CHECK_CACHE_MS
+}
+
+const getLatestCheckedAt = (
+  targets: Array<{ last_checked?: string | null }>,
+) => {
+  let latest: string | null = null
+  let latestTime = 0
+
+  for (const target of targets) {
+    if (!target.last_checked) continue
+
+    const checkedAt = new Date(target.last_checked).getTime()
+    if (!Number.isNaN(checkedAt) && checkedAt > latestTime) {
+      latest = target.last_checked
+      latestTime = checkedAt
+    }
+  }
+
+  return latest
+}
+
+const buildPendingStatus = (
+  targets: OrganizationIpTarget[],
+  monitorError: string,
+): RblMonitorStatus => ({
+  summary: {
+    ips_clean: 0,
+    ips_total: targets.length,
+    ips_listed: 0,
+    domains_clean: 0,
+    domains_total: 0,
+    domains_listed: 0,
+    active_listings: 0,
+    last_checked: null,
+    abusix_enabled: false,
+    rbls_total: 0,
+    ip_rbls_total: 0,
+    domain_rbls_total: 0,
+  },
+  listings: [],
+  targets: targets.map((target) => ({
+    value: target.value,
+    type: 'ip',
+    label: target.label,
+    listed_on: [],
+    listed_count: 0,
+    error_count: 0,
+    clean: false,
+    last_checked: null,
+  })),
+  monitor_error: monitorError,
+})
+
+const filterStatusToServerIps = (
+  status: RblMonitorStatus,
+  serverIps: OrganizationIpTarget[],
+): RblMonitorStatus => {
+  const serverIpValues = new Set(serverIps.map((target) => target.value))
+  const targets = status.targets.filter(
+    (target) => target.type === 'ip' && serverIpValues.has(target.value),
+  )
+  const listings = status.listings.filter(
+    (listing) => listing.type === 'ip' && serverIpValues.has(listing.target),
+  )
+
+  return {
+    ...status,
+    listings,
+    targets,
+    summary: {
+      ...status.summary,
+      ips_clean: targets.filter(
+        (target) => target.last_checked && target.listed_count === 0,
+      ).length,
+      ips_total: targets.length,
+      ips_listed: targets.filter((target) => target.listed_count > 0).length,
+      domains_clean: 0,
+      domains_total: 0,
+      domains_listed: 0,
+      active_listings: listings.length,
+      last_checked: getLatestCheckedAt(targets),
+    },
+  }
+}
+
+const runMonitorTargetCheck = async (
+  organizationId: string,
+  target?: string,
+): Promise<RblCheckSummary> => {
+  return monitorRequest<RblCheckSummary>('/check', {
+    method: 'POST',
+    search: { organization_id: organizationId, target },
+    timeoutMs: 120000,
+  })
+}
+
+const refreshStaleServerIpTargets = async (
+  organizationId: string,
+  status: RblMonitorStatus,
+  serverIps: OrganizationIpTarget[],
+) => {
+  const serverIpValues = new Set(serverIps.map((target) => target.value))
+  const staleTargets = status.targets.filter(
+    (target) =>
+      target.type === 'ip' &&
+      serverIpValues.has(target.value) &&
+      isStaleTarget(target.last_checked),
+  )
+
+  if (staleTargets.length === 0) return
+
+  logger.info(
+    {
+      organizationId,
+      staleTargets: staleTargets.map((target) => target.value),
+      cacheHours: RBL_CHECK_CACHE_MS / 60 / 60 / 1000,
+    },
+    'Refreshing stale RBL server IP checks',
+  )
+
+  const results = await Promise.allSettled(
+    staleTargets.map((target) =>
+      runMonitorTargetCheck(organizationId, target.value),
+    ),
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+
+  if (failures.length > 0) {
+    logger.warn(
+      {
+        organizationId,
+        failedTargets: failures.length,
+        targetCount: staleTargets.length,
+      },
+      'Some stale RBL server IP checks failed',
+    )
+  }
 }
 
 export const getStatus = async (
   organizationId: string,
 ): Promise<RblMonitorStatus> => {
-  await syncOrganizationIpTargets(organizationId)
-  return monitorRequest<RblMonitorStatus>('/status', {
-    search: { organization_id: organizationId },
-  })
+  const serverIps = await getOrganizationIpTargets(organizationId)
+
+  try {
+    await syncOrganizationIpTargets(organizationId, serverIps)
+    let status = await monitorRequest<RblMonitorStatus>('/status', {
+      search: { organization_id: organizationId },
+    })
+
+    await refreshStaleServerIpTargets(organizationId, status, serverIps)
+    status = await monitorRequest<RblMonitorStatus>('/status', {
+      search: { organization_id: organizationId },
+    })
+
+    return filterStatusToServerIps(status, serverIps)
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : 'RBL monitor is unavailable'
+    logger.warn(
+      { organizationId, err: error },
+      'Returning pending server IP reputation status',
+    )
+    return buildPendingStatus(serverIps, message)
+  }
 }
 
 export const getTargetStatus = async (
@@ -301,11 +472,7 @@ export const runCheck = async (
   target?: string,
 ): Promise<RblCheckSummary> => {
   await syncOrganizationIpTargets(organizationId)
-  return monitorRequest<RblCheckSummary>('/check', {
-    method: 'POST',
-    search: { organization_id: organizationId, target },
-    timeoutMs: 120000,
-  })
+  return runMonitorTargetCheck(organizationId, target)
 }
 
 export const checkInfrastructure = async (

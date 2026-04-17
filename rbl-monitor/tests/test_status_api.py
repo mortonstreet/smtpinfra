@@ -2,16 +2,20 @@ from checker import build_domain_rbls, build_ip_rbls
 
 
 def test_rbl_catalog_uses_supplied_spec_entries_without_abusix():
-    total = len(build_ip_rbls("dqs-key", None)) + len(
-        build_domain_rbls("dqs-key", None)
-    )
+    ip_total = len(build_ip_rbls("dqs-key", None))
+    domain_total = len(build_domain_rbls("dqs-key", None))
+    total = ip_total + domain_total
 
+    assert ip_total == 34
+    assert domain_total == 19
     assert total == 53
 
 
 def test_rbl_catalog_uses_supplied_spec_entries_with_abusix():
-    total = len(build_ip_rbls("dqs-key", "abusix-key")) + len(
-        build_domain_rbls("dqs-key", "abusix-key")
-    )
+    ip_total = len(build_ip_rbls("dqs-key", "abusix-key"))
+    domain_total = len(build_domain_rbls("dqs-key", "abusix-key"))
+    total = ip_total + domain_total
 
+    assert ip_total == 37
+    assert domain_total == 20
     assert total == 57

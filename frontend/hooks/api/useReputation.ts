@@ -407,7 +407,7 @@ export function useRblStatus() {
       return result.data
     },
     enabled: !!orgId,
-    refetchInterval: 30000,
+    refetchOnWindowFocus: false,
   })
 }
 
@@ -424,6 +424,7 @@ export function useRblTargetStatus(target: string | undefined) {
       return result.data
     },
     enabled: !!orgId && !!target,
+    refetchOnWindowFocus: false,
   })
 }
 

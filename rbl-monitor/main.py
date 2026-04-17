@@ -59,9 +59,15 @@ def _pool() -> asyncpg.Pool:
 
 
 def _catalog_total() -> int:
-    return len(rbl_catalog("ip", dqs_key, abusix_key)) + len(
-        rbl_catalog("domain", dqs_key, abusix_key)
-    )
+    return _ip_catalog_total() + _domain_catalog_total()
+
+
+def _ip_catalog_total() -> int:
+    return len(rbl_catalog("ip", dqs_key, abusix_key))
+
+
+def _domain_catalog_total() -> int:
+    return len(rbl_catalog("domain", dqs_key, abusix_key))
 
 
 def _infer_target_type(target: str) -> Literal["ip", "domain"]:
@@ -108,6 +114,21 @@ async def _check_target_rows(target_rows: list[dict], concurrency: int = 80) -> 
         errors=sum(1 for result in all_results if result.error),
         new_events=len(events),
         events=events,
+        results=[
+            {
+                "target": result.target,
+                "type": result.target_type,
+                "rbl": result.rbl,
+                "status": result.status,
+                "listed": result.listed,
+                "response": result.response,
+                "error": result.error,
+                "last_checked": result.checked_at,
+                "response_time_ms": result.response_time_ms,
+                "delist_url": get_delist_url(result.target, result.rbl),
+            }
+            for result in all_results
+        ],
     )
     logger.info(
         "Finished RBL check batch target_count=%s checked_rbls=%s listed=%s errors=%s new_events=%s duration_ms=%s",
@@ -190,7 +211,14 @@ async def shutdown() -> None:
 
 @app.get("/health")
 async def health() -> dict:
-    return {"ok": True}
+    return {
+        "ok": True,
+        "dqs_configured": bool(dqs_key),
+        "abusix_enabled": abusix_key is not None,
+        "rbls_total": _catalog_total(),
+        "ip_rbls_total": _ip_catalog_total(),
+        "domain_rbls_total": _domain_catalog_total(),
+    }
 
 
 @app.post("/check", response_model=CheckSummary)
@@ -267,6 +295,8 @@ async def status(organization_id: str | None = None) -> dict:
             conn,
             abusix_enabled=abusix_key is not None,
             rbls_total=_catalog_total(),
+            ip_rbls_total=_ip_catalog_total(),
+            domain_rbls_total=_domain_catalog_total(),
             organization_id=organization_id,
         )
 
@@ -320,7 +350,6 @@ async def add_target(body: TargetCreate) -> dict:
         body.type,
         body.organization_id,
     )
-    asyncio.create_task(run_check(target=body.value, organization_id=body.organization_id))
     return {"data": result}
 
 

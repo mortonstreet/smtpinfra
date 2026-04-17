@@ -99,6 +99,19 @@ const env = envSchema.parse(process.env)
 const DEVELOPMENT_BETTER_AUTH_SECRET =
   'smtpinfra-development-better-auth-secret'
 
+const rblMonitorHostname = new URL(env.RBL_MONITOR_URL).hostname
+const localRblMonitorHostnames = new Set(['localhost', '127.0.0.1', '::1'])
+
+if (
+  env.NODE_ENV === 'production' &&
+  localRblMonitorHostnames.has(rblMonitorHostname) &&
+  process.env.RBL_MONITOR_ALLOW_LOCAL !== 'true'
+) {
+  throw new Error(
+    'RBL_MONITOR_URL must point at the production rbl-monitor service. Use an internal service URL such as http://rbl-monitor:8000, or set RBL_MONITOR_ALLOW_LOCAL=true only for a deliberate localhost sidecar deployment.',
+  )
+}
+
 const resolveBetterAuthSecret = () => {
   const secret = env.BETTER_AUTH_SECRET ?? env.BETTER_AUTH_TOKEN
 

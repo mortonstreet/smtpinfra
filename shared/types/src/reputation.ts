@@ -243,6 +243,8 @@ export interface RblStatusSummary {
   last_checked: string | null
   abusix_enabled: boolean
   rbls_total: number
+  ip_rbls_total?: number
+  domain_rbls_total?: number
 }
 
 export interface RblListing {
@@ -269,6 +271,7 @@ export interface RblMonitorStatus {
   summary: RblStatusSummary
   listings: RblListing[]
   targets: RblTargetSummary[]
+  monitor_error?: string | null
 }
 
 export interface RblTargetRblStatus {
@@ -322,6 +325,12 @@ export interface RblCheckSummary {
   errors: number
   new_events: number
   events: Array<Record<string, unknown>>
+  results: RblCheckResult[]
+}
+
+export interface RblCheckResult extends RblTargetRblStatus {
+  target: string
+  type: RblTargetType
 }
 
 export interface RblDiscoverResponse {

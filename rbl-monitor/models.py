@@ -70,6 +70,8 @@ class StatusSummary(BaseModel):
     last_checked: datetime | None
     abusix_enabled: bool
     rbls_total: int
+    ip_rbls_total: int
+    domain_rbls_total: int
 
 
 class ListingResponse(BaseModel):
@@ -120,6 +122,19 @@ class TargetStatusResponse(BaseModel):
     rbls: list[TargetRblStatus]
 
 
+class CheckResultResponse(BaseModel):
+    target: str
+    type: TargetType
+    rbl: str
+    status: LookupStatus
+    listed: bool
+    response: str | None = None
+    error: str | None = None
+    last_checked: datetime
+    response_time_ms: int | None = None
+    delist_url: str | None = None
+
+
 class CheckSummary(BaseModel):
     checked_targets: int
     checked_rbls: int
@@ -127,6 +142,7 @@ class CheckSummary(BaseModel):
     errors: int
     new_events: int
     events: list[dict[str, Any]]
+    results: list[CheckResultResponse] = Field(default_factory=list)
 
 
 class DiscoverResponse(BaseModel):

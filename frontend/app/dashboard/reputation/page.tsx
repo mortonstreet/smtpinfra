@@ -1,42 +1,48 @@
 'use client'
 
-import { Fragment, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
-  CheckCircle,
+  ArrowUpRight,
   ChevronDown,
-  ChevronRight,
-  Circle,
-  ExternalLink,
-  XCircle,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react'
-import { Badge } from '@/components/ui/badge'
+import { formatDistanceToNow } from 'date-fns'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { BaseInput } from '@/components/ui/input'
 import {
-  useAddRblTarget,
-  useDiscoverRblTargets,
   useRblEvents,
   useRblStatus,
   useRblTargetStatus,
   useRunRblCheck,
-  useRunRblInfrastructureCheck,
 } from '@/hooks/api/useReputation'
 import { cn } from '@/lib/utils'
 import {
+  RblCheckSummary,
   RblListing,
   RblTargetRblStatus,
   RblTargetSummary,
 } from '@shared/types/src'
 import { toast } from 'sonner'
 
-function formatDate(value?: string | null) {
-  if (!value) return 'Never'
+const CACHE_WINDOW_MS = 24 * 60 * 60 * 1000
 
+// ------------------------------------------------------------------
+// formatting helpers
+// ------------------------------------------------------------------
+
+function safeDate(value?: string | null) {
+  if (!value) return null
   const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Never'
+  return Number.isNaN(date.getTime()) ? null : date
+}
 
+function absoluteDate(value?: string | null) {
+  const date = safeDate(value)
+  if (!date) return 'Never'
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
@@ -45,192 +51,595 @@ function formatDate(value?: string | null) {
   }).format(date)
 }
 
-function formatResponseTime(value?: number | null) {
-  return typeof value === 'number' ? String(value) : '-'
+function relativeTime(value?: string | null, now?: number) {
+  const date = safeDate(value)
+  if (!date) return '—'
+  const diff = (now ?? Date.now()) - date.getTime()
+  if (diff < 30_000) return 'just now'
+  return `${formatDistanceToNow(date)} ago`
 }
 
-function targetStatus(target: RblTargetSummary) {
+function countdown(ms: number) {
+  if (ms <= 0) return 'due now'
+  const h = Math.floor(ms / 3_600_000)
+  const m = Math.floor((ms % 3_600_000) / 60_000)
+  if (h > 0) return `${h}h ${m}m`
+  return `${m}m`
+}
+
+function formatMs(value?: number | null) {
+  return typeof value === 'number' ? `${value}ms` : '—'
+}
+
+function isValidIpv4(value: string) {
+  const parts = value.trim().split('.')
+  return (
+    parts.length === 4 &&
+    parts.every((part) => {
+      if (!/^\d{1,3}$/.test(part)) return false
+      const n = Number(part)
+      return n >= 0 && n <= 255
+    })
+  )
+}
+
+// ------------------------------------------------------------------
+// atoms
+// ------------------------------------------------------------------
+
+function Rule({ className }: { className?: string }) {
+  return <div className={cn('h-px w-full bg-border', className)} />
+}
+
+function MonoLabel({
+  children,
+  className,
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <span
+      className={cn(
+        'font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground',
+        className,
+      )}
+    >
+      {children}
+    </span>
+  )
+}
+
+function StatusDot({
+  tone,
+  pulse = false,
+}: {
+  tone: 'ok' | 'listed' | 'error' | 'pending'
+  pulse?: boolean
+}) {
+  const base = 'inline-block size-2 rounded-full'
+  const toneClass = {
+    ok: 'bg-emerald-500',
+    listed: 'bg-red-600',
+    error: 'bg-amber-500',
+    pending: 'bg-neutral-300',
+  }[tone]
+
+  return (
+    <span className="relative inline-flex items-center justify-center">
+      {pulse && tone === 'listed' && (
+        <span className="absolute inline-block size-3.5 animate-ping rounded-full bg-red-500/40" />
+      )}
+      <span className={cn(base, toneClass)} />
+    </span>
+  )
+}
+
+function ResultPill({ target }: { target: RblTargetSummary }) {
   if (!target.last_checked) {
-    return {
-      label: 'Not checked',
-      variant: 'outline' as const,
-      tone: 'text-muted-foreground',
-    }
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-dashed border-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+        <StatusDot tone="pending" />
+        pending
+      </span>
+    )
   }
-
   if (target.listed_count > 0) {
-    return {
-      label: `${target.listed_count} listed`,
-      variant: 'destructive' as const,
-      tone: 'text-red-600',
-    }
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-sm bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white">
+        <StatusDot tone="listed" pulse />
+        {target.listed_count} listed
+      </span>
+    )
   }
-
   if (target.error_count > 0) {
-    return {
-      label: `${target.error_count} errors`,
-      variant: 'warning' as const,
-      tone: 'text-yellow-700',
-    }
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-900">
+        <StatusDot tone="error" />
+        {target.error_count} err
+      </span>
+    )
   }
-
-  return {
-    label: 'Clean',
-    variant: 'success' as const,
-    tone: 'text-green-600',
-  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-sm border border-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-foreground">
+      <StatusDot tone="ok" />
+      clean
+    </span>
+  )
 }
 
-function sourceStatus(source: RblTargetRblStatus) {
-  if (source.listed) {
-    return {
-      label: 'LISTED',
-      variant: 'destructive' as const,
-      icon: <XCircle className="size-5 text-red-600" />,
-    }
-  }
+function SourceRowDot({ source }: { source: RblTargetRblStatus }) {
+  if (source.listed) return <StatusDot tone="listed" />
+  if (source.status === 'error' || source.error)
+    return <StatusDot tone="error" />
+  if (source.status === 'unknown') return <StatusDot tone="pending" />
+  return <StatusDot tone="ok" />
+}
 
-  if (source.status === 'error' || source.error) {
-    return {
-      label: 'ERROR',
-      variant: 'warning' as const,
-      icon: <AlertTriangle className="size-5 text-yellow-700" />,
-    }
-  }
-
-  if (source.status === 'unknown') {
-    return {
-      label: 'PENDING',
-      variant: 'outline' as const,
-      icon: <Circle className="size-5 text-muted-foreground" />,
-    }
-  }
-
-  return {
-    label: 'OK',
-    variant: 'success' as const,
-    icon: <CheckCircle className="size-5 text-green-600" />,
-  }
+function SourceLabel({ source }: { source: RblTargetRblStatus }) {
+  if (source.listed) return 'LISTED'
+  if (source.status === 'error' || source.error) return 'ERROR'
+  if (source.status === 'unknown') return 'PENDING'
+  return 'OK'
 }
 
 function sourceReason(source: RblTargetRblStatus) {
-  if (source.listed) return source.response ?? 'Listed'
+  if (source.listed) return source.response ?? 'Listed on DNSBL'
   if (source.error) return source.error
   if (source.status === 'unknown') return 'No result yet'
-  return '-'
+  return 'No issues detected'
 }
 
-function MetricCard({
-  title,
-  value,
-  subtitle,
-  tone,
+// ------------------------------------------------------------------
+// header: freshness rail
+// ------------------------------------------------------------------
+
+function FreshnessRail({
+  lastChecked,
+  monitorDown,
+  sourcesTotal,
+  fullSourcesTotal,
+  domainSourcesTotal,
+  abusixEnabled,
+  ipsListed,
+  ipsTotal,
+  activeListings,
+  isLoading,
 }: {
-  title: string
-  value: string | number
-  subtitle?: string
-  tone?: 'good' | 'warning' | 'bad'
+  lastChecked?: string | null
+  monitorDown: boolean
+  sourcesTotal: number
+  fullSourcesTotal: number
+  domainSourcesTotal: number
+  abusixEnabled: boolean
+  ipsListed: number
+  ipsTotal: number
+  activeListings: number
+  isLoading: boolean
+}) {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  const last = safeDate(lastChecked)
+  const elapsed = last ? now - last.getTime() : null
+  const pct =
+    elapsed !== null
+      ? Math.min(100, Math.max(0, (elapsed / CACHE_WINDOW_MS) * 100))
+      : 0
+  const remaining = elapsed !== null ? CACHE_WINDOW_MS - elapsed : null
+  const stale = elapsed !== null && elapsed > CACHE_WINDOW_MS
+
+  const globalTone: 'ok' | 'listed' | 'error' | 'pending' = monitorDown
+    ? 'error'
+    : ipsListed > 0 || activeListings > 0
+      ? 'listed'
+      : ipsTotal === 0
+        ? 'pending'
+        : 'ok'
+
+  const globalLabel = monitorDown
+    ? 'monitor degraded'
+    : ipsListed > 0 || activeListings > 0
+      ? 'action required'
+      : ipsTotal === 0
+        ? 'awaiting first scan'
+        : 'all clear'
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2">
+            <MonoLabel>REPUTATION · RBL MONITOR</MonoLabel>
+            <span className="inline-flex h-px w-8 bg-border" />
+            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+              v1 · 24h cache
+            </span>
+          </div>
+          <h1 className="font-mono text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+            Sender&nbsp;infrastructure
+            <span className="text-muted-foreground/40">.</span>
+          </h1>
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Every active server IP is continuously evaluated against{' '}
+            <span className="font-mono text-foreground">
+              {sourcesTotal || '—'}
+            </span>{' '}
+            IP DNSBL reputation sources. The full monitor catalog covers{' '}
+            <span className="font-mono text-foreground">
+              {fullSourcesTotal || '—'}
+            </span>{' '}
+            total sources, including {domainSourcesTotal} domain/URI sources.
+            Results are cached for 24 hours; manual re-scans available per IP.
+          </p>
+        </div>
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+          <div className="inline-flex items-center gap-2 rounded-sm border border-border bg-background px-2.5 py-1">
+            <StatusDot tone={globalTone} pulse={globalTone === 'listed'} />
+            <span className="font-mono text-[11px] uppercase tracking-wider text-foreground">
+              {globalLabel}
+            </span>
+          </div>
+          <MonoLabel className="normal-case tracking-normal">
+            {abusixEnabled
+              ? 'Abusix premium feed enabled'
+              : 'Community sources only'}
+          </MonoLabel>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <Rule />
+        <div className="flex items-end justify-between gap-4">
+          <div className="flex items-baseline gap-3">
+            <MonoLabel>LAST SCAN</MonoLabel>
+            <span
+              className="font-mono text-sm text-foreground"
+              title={absoluteDate(lastChecked)}
+            >
+              {isLoading ? '—' : relativeTime(lastChecked, now)}
+            </span>
+          </div>
+          <div className="flex items-baseline gap-3">
+            <MonoLabel>NEXT AUTO-RECHECK</MonoLabel>
+            <span className="font-mono text-sm text-foreground">
+              {isLoading
+                ? '—'
+                : remaining === null
+                  ? 'on demand'
+                  : stale
+                    ? 'due now'
+                    : `in ${countdown(remaining)}`}
+            </span>
+          </div>
+        </div>
+        <div className="relative h-[3px] w-full overflow-hidden rounded-full bg-muted">
+          <div
+            className={cn(
+              'absolute inset-y-0 left-0 transition-[width] duration-700',
+              stale ? 'bg-red-500' : 'bg-foreground',
+            )}
+            style={{ width: `${pct}%` }}
+          />
+          <div
+            className="absolute inset-y-0 right-0 border-l border-border"
+            style={{ width: 1 }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// metrics
+// ------------------------------------------------------------------
+
+function MetricTile({
+  label,
+  value,
+  subtext,
+  tone,
+  accent,
+}: {
+  label: string
+  value: React.ReactNode
+  subtext?: React.ReactNode
+  tone?: 'ok' | 'bad' | 'warn' | 'muted'
+  accent?: React.ReactNode
 }) {
   return (
-    <div className="rounded-lg border bg-card p-4 shadow-sm">
-      <div className="text-sm text-muted-foreground">{title}</div>
+    <div className="group relative flex h-full flex-col justify-between border-l border-border bg-card/40 px-5 py-5 first:border-l-0">
+      <div className="flex items-center justify-between">
+        <MonoLabel>{label}</MonoLabel>
+        {accent}
+      </div>
       <div
         className={cn(
-          'mt-1 text-2xl font-semibold',
-          tone === 'good' && 'text-green-600',
-          tone === 'warning' && 'text-yellow-700',
+          'mt-6 flex items-baseline gap-2 font-mono text-[32px] font-semibold leading-none tracking-tight',
           tone === 'bad' && 'text-red-600',
+          tone === 'warn' && 'text-amber-700',
+          tone === 'muted' && 'text-muted-foreground',
         )}
       >
         {value}
       </div>
-      {subtitle && (
-        <div className="mt-1 text-xs text-muted-foreground">{subtitle}</div>
+      {subtext && (
+        <div className="mt-2 font-mono text-[11px] text-muted-foreground">
+          {subtext}
+        </div>
       )}
     </div>
   )
 }
 
-function TargetBreakdown({
-  target,
-  sources,
+function MetricStrip({
+  ipsClean,
+  ipsTotal,
+  ipsListed,
+  activeListings,
+  sourcesTotal,
+  fullSourcesTotal,
+  domainSourcesTotal,
+  abusixEnabled,
   isLoading,
 }: {
-  target: string
-  sources: RblTargetRblStatus[] | undefined
+  ipsClean: number
+  ipsTotal: number
+  ipsListed: number
+  activeListings: number
+  sourcesTotal: number
+  fullSourcesTotal: number
+  domainSourcesTotal: number
+  abusixEnabled: boolean
   isLoading: boolean
 }) {
-  if (isLoading || !sources) {
+  const cleanRatio = ipsTotal > 0 ? Math.round((ipsClean / ipsTotal) * 100) : 0
+
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="grid grid-cols-2 md:grid-cols-4">
+        <MetricTile
+          label="Server IPs monitored"
+          value={
+            isLoading ? (
+              '—'
+            ) : (
+              <>
+                <span>{ipsTotal}</span>
+                <span className="text-base font-normal text-muted-foreground">
+                  total
+                </span>
+              </>
+            )
+          }
+          subtext={
+            ipsTotal > 0
+              ? `${cleanRatio}% clean · ${ipsListed} flagged`
+              : 'Connect a server to begin monitoring'
+          }
+          tone="muted"
+        />
+        <MetricTile
+          label="Clean / Listed"
+          value={
+            isLoading ? (
+              '—'
+            ) : (
+              <>
+                <span className={ipsListed > 0 ? 'text-red-600' : undefined}>
+                  {ipsClean}
+                </span>
+                <span className="text-base font-normal text-muted-foreground">
+                  /
+                </span>
+                <span>{ipsTotal}</span>
+              </>
+            )
+          }
+          subtext={
+            ipsListed > 0
+              ? `${ipsListed} require attention`
+              : 'No listings detected'
+          }
+          tone={ipsListed > 0 ? 'bad' : undefined}
+        />
+        <MetricTile
+          label="Active listings"
+          value={isLoading ? '—' : activeListings}
+          subtext={
+            activeListings > 0
+              ? 'Aggregate across all IPs & sources'
+              : 'Zero across all sources'
+          }
+          tone={activeListings > 0 ? 'bad' : undefined}
+          accent={
+            activeListings > 0 ? (
+              <ShieldAlert className="size-3.5 text-red-600" />
+            ) : (
+              <ShieldCheck className="size-3.5 text-emerald-600" />
+            )
+          }
+        />
+        <MetricTile
+          label="IP reputation sources"
+          value={isLoading ? '—' : sourcesTotal}
+          subtext={
+            abusixEnabled
+              ? `${fullSourcesTotal} full catalog · ${domainSourcesTotal} domain/URI`
+              : `${fullSourcesTotal} full catalog · Abusix skipped`
+          }
+          tone="muted"
+        />
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// monitor down banner
+// ------------------------------------------------------------------
+
+function MonitorBanner({ error }: { error: string }) {
+  return (
+    <div className="relative overflow-hidden rounded-lg border border-border">
+      <div className="absolute inset-y-0 left-0 w-1 bg-red-600" />
+      <div className="flex items-start gap-3 bg-red-50/70 py-3.5 pl-5 pr-4">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-700" />
+        <div className="flex-1 space-y-1">
+          <div className="flex items-center gap-2">
+            <MonoLabel className="text-red-700">MONITOR · DEGRADED</MonoLabel>
+            <span className="font-mono text-[10px] uppercase tracking-wider text-red-900/60">
+              showing last cached data
+            </span>
+          </div>
+          <div className="text-sm text-red-900">
+            Server IPs were loaded from the database, but the RBL monitor did
+            not respond. Results below may be stale until connectivity is
+            restored.
+          </div>
+          <div className="font-mono text-[11px] text-red-900/70 break-all">
+            {error}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// server IP table
+// ------------------------------------------------------------------
+
+function SourceBreakdown({
+  sources,
+  isLoading,
+  error,
+}: {
+  sources: RblTargetRblStatus[] | undefined
+  isLoading: boolean
+  error?: unknown
+}) {
+  if (error) {
     return (
-      <div className="px-4 py-6 text-sm text-muted-foreground">
-        Loading source breakdown for {target}...
+      <div className="border-t border-border bg-red-50/40 px-6 py-5 font-mono text-[12px] text-red-800">
+        {error instanceof Error
+          ? error.message
+          : 'Unable to load source breakdown.'}
       </div>
     )
   }
 
-  return (
-    <div className="bg-muted/20 px-4 py-4">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div>
-          <div className="text-sm font-medium">Source Breakdown</div>
-          <div className="text-xs text-muted-foreground">
-            {sources.length} DNSBL and URI reputation sources
-          </div>
+  if (isLoading || !sources) {
+    return (
+      <div className="border-t border-border bg-muted/30 px-6 py-6">
+        <div className="mb-3 h-3 w-40 animate-pulse rounded bg-muted" />
+        <div className="space-y-2">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div
+              key={i}
+              className="h-7 w-full animate-pulse rounded bg-muted/70"
+            />
+          ))}
         </div>
       </div>
-      <div className="overflow-x-auto rounded-lg border bg-background">
-        <table className="w-full min-w-[820px] border-collapse text-sm">
+    )
+  }
+
+  const listed = sources.filter((s) => s.listed)
+  const errored = sources.filter(
+    (s) => !s.listed && (s.error || s.status === 'error'),
+  )
+  const clean = sources.filter(
+    (s) =>
+      !s.listed && !s.error && s.status !== 'error' && s.status !== 'unknown',
+  )
+  const pending = sources.filter(
+    (s) => !s.listed && !s.error && s.status === 'unknown',
+  )
+
+  const ordered = [...listed, ...errored, ...pending, ...clean]
+
+  return (
+    <div className="border-t border-border bg-[linear-gradient(180deg,rgba(0,0,0,0.015),transparent)]">
+      <div className="flex items-center justify-between px-6 pt-5">
+        <div className="flex items-center gap-3">
+          <MonoLabel>SOURCE BREAKDOWN</MonoLabel>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            {sources.length} sources · {listed.length} listed · {errored.length}{' '}
+            errors
+          </span>
+        </div>
+      </div>
+      <div className="mt-3 overflow-x-auto px-3 pb-5">
+        <table className="w-full min-w-[720px] border-collapse font-mono text-[12px]">
           <thead>
-            <tr className="border-b bg-muted/70 text-left text-muted-foreground">
-              <th className="w-40 px-3 py-3 font-medium">Status</th>
-              <th className="px-3 py-3 font-medium">Blacklist</th>
-              <th className="px-3 py-3 font-medium">Reason</th>
-              <th className="w-24 px-3 py-3 font-medium">TTL</th>
-              <th className="w-32 px-3 py-3 text-right font-medium">
-                ResponseTime
+            <tr className="text-left text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+              <th className="w-32 px-3 py-2 font-medium">status</th>
+              <th className="px-3 py-2 font-medium">source</th>
+              <th className="px-3 py-2 font-medium">reason</th>
+              <th className="w-24 px-3 py-2 text-right font-medium">
+                response
               </th>
-              <th className="w-28 px-3 py-3 text-right font-medium">Action</th>
+              <th className="w-24 px-3 py-2 text-right font-medium">action</th>
             </tr>
           </thead>
           <tbody>
-            {sources.map((source) => {
-              const status = sourceStatus(source)
-              return (
-                <tr key={source.rbl} className="border-b last:border-0">
-                  <td className="px-3 py-3">
-                    <div className="flex items-center gap-2">
-                      {status.icon}
-                      <span className="font-medium">{status.label}</span>
-                    </div>
-                  </td>
-                  <td className="px-3 py-3 font-medium">{source.rbl}</td>
-                  <td className="px-3 py-3 text-muted-foreground">
-                    {sourceReason(source)}
-                  </td>
-                  <td className="px-3 py-3 text-muted-foreground">-</td>
-                  <td className="px-3 py-3 text-right font-mono">
-                    {formatResponseTime(source.response_time_ms)}
-                  </td>
-                  <td className="px-3 py-3 text-right">
-                    {source.listed && source.delist_url ? (
-                      <Button variant="outline" size="sm" asChild>
-                        <a
-                          href={source.delist_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          onClick={(event) => event.stopPropagation()}
-                        >
-                          Delist
-                          <ExternalLink className="size-3" />
-                        </a>
-                      </Button>
-                    ) : (
-                      <span className="text-xs text-muted-foreground">-</span>
-                    )}
-                  </td>
-                </tr>
-              )
-            })}
+            {ordered.map((source) => (
+              <tr
+                key={source.rbl}
+                className={cn(
+                  'group/row border-t border-border/60 transition-colors hover:bg-background',
+                  source.listed && 'bg-red-50/40',
+                )}
+              >
+                <td className="px-3 py-2.5">
+                  <span className="inline-flex items-center gap-2">
+                    <SourceRowDot source={source} />
+                    <span
+                      className={cn(
+                        'font-semibold tracking-wider',
+                        source.listed && 'text-red-600',
+                        (source.error || source.status === 'error') &&
+                          'text-amber-700',
+                      )}
+                    >
+                      {SourceLabel({ source })}
+                    </span>
+                  </span>
+                </td>
+                <td className="px-3 py-2.5 text-foreground">{source.rbl}</td>
+                <td
+                  className="max-w-[340px] truncate px-3 py-2.5 text-muted-foreground"
+                  title={sourceReason(source)}
+                >
+                  {sourceReason(source)}
+                </td>
+                <td className="px-3 py-2.5 text-right text-muted-foreground">
+                  {formatMs(source.response_time_ms)}
+                </td>
+                <td className="px-3 py-2.5 text-right">
+                  {source.listed && source.delist_url ? (
+                    <a
+                      href={source.delist_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(event) => event.stopPropagation()}
+                      className="inline-flex items-center gap-1 text-red-700 underline-offset-2 hover:underline"
+                    >
+                      Delist
+                      <ArrowUpRight className="size-3" />
+                    </a>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
@@ -238,12 +647,15 @@ function TargetBreakdown({
   )
 }
 
-function TargetRecordsTable({
+function IpReputationTable({
   targets,
   selectedTarget,
   selectedSources,
   isDetailLoading,
+  detailError,
   isChecking,
+  checkingTarget,
+  isStatusLoading,
   onSelect,
   onCheck,
 }: {
@@ -251,49 +663,103 @@ function TargetRecordsTable({
   selectedTarget?: string
   selectedSources: RblTargetRblStatus[] | undefined
   isDetailLoading: boolean
+  detailError?: unknown
   isChecking: boolean
+  checkingTarget?: string
+  isStatusLoading: boolean
   onSelect: (target: string) => void
   onCheck: (target: string) => void
 }) {
+  if (isStatusLoading) {
+    return (
+      <div className="overflow-hidden rounded-lg border border-border bg-card">
+        <div className="grid grid-cols-[3px_minmax(0,1fr)] gap-0">
+          <div className="bg-muted" />
+          <div className="divide-y divide-border">
+            {Array.from({ length: 4 }).map((_, i) => (
+              <div key={i} className="flex items-center gap-6 px-5 py-5">
+                <div className="h-4 w-36 animate-pulse rounded bg-muted" />
+                <div className="h-4 w-16 animate-pulse rounded bg-muted/70" />
+                <div className="ml-auto h-4 w-24 animate-pulse rounded bg-muted/70" />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (targets.length === 0) {
     return (
-      <Card className="rounded-lg">
-        <CardContent className="py-10">
-          <div className="text-center text-sm text-muted-foreground">
-            Existing server IPs will appear here automatically.
-          </div>
-        </CardContent>
-      </Card>
+      <div className="rounded-lg border border-dashed border-border bg-card/40 px-8 py-14 text-center">
+        <div className="mx-auto flex size-10 items-center justify-center rounded-full border border-border bg-background">
+          <ShieldCheck className="size-4 text-muted-foreground" />
+        </div>
+        <div className="mt-3 font-mono text-[12px] uppercase tracking-wider text-muted-foreground">
+          No active IPs yet
+        </div>
+        <div className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+          Once a server is registered, its primary IP will appear here and
+          reputation checks will run automatically against every configured
+          source.
+        </div>
+      </div>
     )
   }
 
   return (
-    <Card className="overflow-hidden rounded-lg py-0">
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[940px] border-collapse">
+        <table className="w-full min-w-[960px] border-collapse">
           <thead>
-            <tr className="border-b bg-muted/60 text-left text-sm text-muted-foreground">
-              <th className="w-10 px-4 py-3 font-medium" />
-              <th className="px-4 py-3 font-medium">Target</th>
-              <th className="w-24 px-4 py-3 font-medium">Type</th>
-              <th className="px-4 py-3 font-medium">Record</th>
-              <th className="w-32 px-4 py-3 font-medium">Result</th>
-              <th className="w-32 px-4 py-3 text-right font-medium">Sources</th>
-              <th className="w-40 px-4 py-3 font-medium">Last Checked</th>
-              <th className="w-28 px-4 py-3 text-right font-medium">Action</th>
+            <tr className="border-b border-border bg-muted/30 text-left">
+              <th className="w-1 px-0 py-2" aria-hidden />
+              <th className="px-5 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                IP address
+              </th>
+              <th className="w-20 px-3 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                type
+              </th>
+              <th className="px-3 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                server
+              </th>
+              <th className="w-32 px-3 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                result
+              </th>
+              <th className="w-28 px-3 py-3 text-right font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                sources
+              </th>
+              <th className="w-40 px-3 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                checked
+              </th>
+              <th className="w-28 px-5 py-3 text-right font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+                action
+              </th>
             </tr>
           </thead>
           <tbody>
             {targets.map((target) => {
               const expanded = selectedTarget === target.value
-              const status = targetStatus(target)
+              const isThisChecking =
+                isChecking && checkingTarget === target.value
+              const hasIssue = target.listed_count > 0
+              const hasError = !hasIssue && target.error_count > 0
+              const isPending = !target.last_checked
+              const accent = hasIssue
+                ? 'bg-red-600'
+                : hasError
+                  ? 'bg-amber-400'
+                  : isPending
+                    ? 'bg-neutral-200'
+                    : 'bg-transparent'
+
               return (
                 <Fragment key={target.value}>
                   <tr
                     aria-expanded={expanded}
                     className={cn(
-                      'cursor-pointer border-b outline-none transition-colors hover:bg-muted/30 focus-visible:bg-muted/30',
-                      expanded && 'bg-muted/20',
+                      'group relative cursor-pointer border-b border-border/60 outline-none transition-colors hover:bg-muted/40 focus-visible:bg-muted/40',
+                      expanded && 'bg-muted/30',
                     )}
                     role="button"
                     tabIndex={0}
@@ -305,47 +771,62 @@ function TargetRecordsTable({
                       }
                     }}
                   >
-                    <td className="px-4 py-4">
-                      {expanded ? (
-                        <ChevronDown className="size-4 text-muted-foreground" />
-                      ) : (
-                        <ChevronRight className="size-4 text-muted-foreground" />
-                      )}
-                    </td>
-                    <td className="px-4 py-4">
-                      <div className="font-mono text-sm font-medium">
-                        {target.value}
-                      </div>
-                      {target.listed_on.length > 0 && (
-                        <div className="mt-1 max-w-[420px] truncate text-xs text-red-600">
-                          {target.listed_on.join(', ')}
+                    <td className={cn('w-1 p-0', accent)} aria-hidden />
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <ChevronDown
+                          className={cn(
+                            'size-3.5 text-muted-foreground transition-transform duration-200',
+                            !expanded && '-rotate-90',
+                          )}
+                        />
+                        <div className="font-mono text-[13px] font-medium tracking-tight text-foreground">
+                          {target.value}
                         </div>
-                      )}
+                        {hasIssue && (
+                          <span className="hidden rounded-sm bg-red-600/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-red-700 sm:inline">
+                            on {target.listed_count} list
+                            {target.listed_count === 1 ? '' : 's'}
+                          </span>
+                        )}
+                      </div>
                     </td>
-                    <td className="px-4 py-4">
-                      <Badge variant="outline">
-                        {target.type.toUpperCase()}
-                      </Badge>
+                    <td className="px-3 py-4">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {target.type}
+                      </span>
                     </td>
-                    <td className="px-4 py-4 text-sm text-muted-foreground">
-                      {target.label ?? 'Server target'}
+                    <td className="px-3 py-4 text-sm text-muted-foreground">
+                      <span className="block max-w-[240px] truncate">
+                        {target.label ?? '—'}
+                      </span>
                     </td>
-                    <td className="px-4 py-4">
-                      <Badge variant={status.variant}>{status.label}</Badge>
+                    <td className="px-3 py-4">
+                      <ResultPill target={target} />
                     </td>
-                    <td className="px-4 py-4 text-right text-sm">
-                      <span className={status.tone}>
-                        {target.listed_count} listed
+                    <td className="px-3 py-4 text-right font-mono text-[12px]">
+                      <span
+                        className={cn(
+                          target.listed_count > 0 && 'text-red-600',
+                          target.listed_count === 0 && 'text-foreground',
+                        )}
+                      >
+                        {target.listed_count}
                       </span>
                       <span className="text-muted-foreground">
-                        {' '}
-                        / {target.error_count} errors
+                        {' / '}
+                        {target.error_count}
+                      </span>
+                      <span className="ml-1 text-muted-foreground">err</span>
+                    </td>
+                    <td className="px-3 py-4 font-mono text-[12px] text-muted-foreground">
+                      <span title={absoluteDate(target.last_checked)}>
+                        {target.last_checked
+                          ? relativeTime(target.last_checked)
+                          : 'never'}
                       </span>
                     </td>
-                    <td className="px-4 py-4 text-sm text-muted-foreground">
-                      {formatDate(target.last_checked)}
-                    </td>
-                    <td className="px-4 py-4 text-right">
+                    <td className="px-5 py-4 text-right">
                       <Button
                         variant="outline"
                         size="sm"
@@ -354,18 +835,23 @@ function TargetRecordsTable({
                           event.stopPropagation()
                           onCheck(target.value)
                         }}
+                        className="h-7 rounded-sm font-mono text-[11px] uppercase tracking-wider"
                       >
-                        Check
+                        {isThisChecking ? (
+                          <RefreshCw className="size-3 animate-spin" />
+                        ) : (
+                          'Rescan'
+                        )}
                       </Button>
                     </td>
                   </tr>
                   {expanded && (
-                    <tr className="border-b">
+                    <tr>
                       <td colSpan={8} className="p-0">
-                        <TargetBreakdown
-                          target={target.value}
+                        <SourceBreakdown
                           sources={selectedSources}
                           isLoading={isDetailLoading}
+                          error={detailError}
                         />
                       </td>
                     </tr>
@@ -376,140 +862,385 @@ function TargetRecordsTable({
           </tbody>
         </table>
       </div>
-    </Card>
+    </div>
   )
 }
 
-function ActiveListings({ listings }: { listings: RblListing[] }) {
+// ------------------------------------------------------------------
+// active listings panel
+// ------------------------------------------------------------------
+
+function ActiveListingsPanel({ listings }: { listings: RblListing[] }) {
   return (
-    <Card className="rounded-lg">
-      <CardHeader>
-        <CardTitle>Active Listings</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {listings.length === 0 ? (
-          <div className="py-8 text-center text-sm text-muted-foreground">
-            No active RBL listings detected.
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+        <div className="flex items-center gap-2">
+          <MonoLabel>ACTIVE LISTINGS</MonoLabel>
+          {listings.length > 0 && (
+            <span className="inline-flex items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white">
+              <StatusDot tone="listed" pulse />
+              {listings.length} open
+            </span>
+          )}
+        </div>
+        {listings.length > 0 && (
+          <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            action required
+          </span>
+        )}
+      </div>
+
+      {listings.length === 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+          <ShieldCheck className="size-5 text-emerald-600" />
+          <div className="font-mono text-[12px] uppercase tracking-wider text-foreground">
+            no active listings
           </div>
-        ) : (
-          <div className="space-y-3">
-            {listings.map((listing) => (
-              <div
-                key={`${listing.target}-${listing.rbl}`}
-                className="rounded-lg border p-3"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="font-mono text-sm font-medium">
+          <div className="max-w-xs text-xs text-muted-foreground">
+            All monitored IPs are passing every configured reputation source.
+          </div>
+        </div>
+      ) : (
+        <ul className="divide-y divide-border">
+          {listings.map((listing) => (
+            <li
+              key={`${listing.target}-${listing.rbl}`}
+              className="group relative px-5 py-4 transition-colors hover:bg-red-50/40"
+            >
+              <div className="absolute inset-y-2 left-0 w-0.5 bg-red-600" />
+              <div className="flex items-start justify-between gap-3 pl-2">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono text-[13px] font-semibold text-foreground">
                       {listing.target}
-                    </div>
-                    <div className="mt-1 text-sm text-muted-foreground">
-                      {listing.rbl}
-                      {listing.response ? ` / ${listing.response}` : ''}
-                    </div>
+                    </span>
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      {listing.type}
+                    </span>
                   </div>
-                  <Badge variant="destructive">{listing.type}</Badge>
-                </div>
-                <div className="mt-3 flex items-center justify-between gap-3 text-xs text-muted-foreground">
-                  <span>{formatDate(listing.detected_at)}</span>
-                  {listing.delist_url ? (
-                    <Button variant="outline" size="sm" asChild>
-                      <a
-                        href={listing.delist_url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Delist
-                      </a>
-                    </Button>
-                  ) : (
-                    <span>Manual delist</span>
+                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-red-700">
+                    <StatusDot tone="listed" />
+                    <span className="truncate">{listing.rbl}</span>
+                  </div>
+                  {listing.response && (
+                    <div
+                      className="truncate font-mono text-[11px] text-muted-foreground"
+                      title={listing.response}
+                    >
+                      {listing.response}
+                    </div>
                   )}
                 </div>
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  {listing.delist_url ? (
+                    <a
+                      href={listing.delist_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-sm border border-red-200 bg-red-600 px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-white transition-colors hover:bg-red-700"
+                    >
+                      Delist
+                      <ArrowUpRight className="size-3" />
+                    </a>
+                  ) : (
+                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      manual delist
+                    </span>
+                  )}
+                  <span
+                    className="font-mono text-[10px] text-muted-foreground"
+                    title={absoluteDate(listing.detected_at)}
+                  >
+                    {listing.detected_at
+                      ? relativeTime(listing.detected_at)
+                      : '—'}
+                  </span>
+                </div>
               </div>
-            ))}
-          </div>
-        )}
-      </CardContent>
-    </Card>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
+
+// ------------------------------------------------------------------
+// manual scan
+// ------------------------------------------------------------------
+
+function ManualScanPanel({
+  value,
+  result,
+  isScanning,
+  onValueChange,
+  onScan,
+}: {
+  value: string
+  result?: RblCheckSummary
+  isScanning: boolean
+  onValueChange: (value: string) => void
+  onScan: () => void
+}) {
+  const resultSources = result?.results ?? []
+
+  return (
+    <div className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+        <MonoLabel>MANUAL SCAN</MonoLabel>
+        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          ad-hoc
+        </span>
+      </div>
+      <div className="flex-1 space-y-4 px-5 py-4">
+        <div className="relative flex gap-2">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <BaseInput
+              value={value}
+              onChange={(event) => onValueChange(event.target.value)}
+              placeholder="87.99.137.177"
+              className="h-9 rounded-sm pl-8 font-mono text-sm"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  onScan()
+                }
+              }}
+            />
+          </div>
+          <Button
+            onClick={onScan}
+            disabled={isScanning}
+            className="h-9 rounded-sm font-mono text-[11px] uppercase tracking-wider"
+          >
+            {isScanning ? (
+              <>
+                <RefreshCw className="size-3.5 animate-spin" /> scanning
+              </>
+            ) : (
+              'Run scan'
+            )}
+          </Button>
+        </div>
+        <p className="font-mono text-[11px] leading-relaxed text-muted-foreground">
+          Paste any IPv4 address to query every configured source on demand.
+          Results here bypass the 24&#8209;hour cache but do not affect the
+          Server IPs table above.
+        </p>
+
+        {result && (
+          <div className="space-y-3">
+            <Rule />
+            <div className="grid grid-cols-4 gap-0 border border-border">
+              <ScanStat label="sources" value={result.checked_rbls} />
+              <ScanStat
+                label="listed"
+                value={result.listed}
+                tone={result.listed > 0 ? 'bad' : undefined}
+              />
+              <ScanStat
+                label="errors"
+                value={result.errors}
+                tone={result.errors > 0 ? 'warn' : undefined}
+              />
+              <ScanStat
+                label="new events"
+                value={result.new_events}
+                tone={result.new_events > 0 ? 'bad' : undefined}
+              />
+            </div>
+            <div className="overflow-hidden rounded-sm border border-border">
+              <SourceBreakdown sources={resultSources} isLoading={false} />
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ScanStat({
+  label,
+  value,
+  tone,
+}: {
+  label: string
+  value: number
+  tone?: 'bad' | 'warn'
+}) {
+  return (
+    <div className="border-l border-border px-3 py-2.5 first:border-l-0">
+      <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </div>
+      <div
+        className={cn(
+          'mt-1 font-mono text-lg font-semibold leading-none',
+          tone === 'bad' && 'text-red-600',
+          tone === 'warn' && 'text-amber-700',
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// recent events timeline
+// ------------------------------------------------------------------
+
+function EventLog({
+  events,
+}: {
+  events: {
+    id: number
+    target: string
+    rbl: string
+    event: string
+    response?: string | null
+    detected_at: string
+  }[]
+}) {
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+        <div className="flex items-center gap-3">
+          <MonoLabel>STATE-CHANGE LOG</MonoLabel>
+          <span className="font-mono text-[11px] text-muted-foreground">
+            last {events.length}
+          </span>
+        </div>
+        <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          server ips · most recent first
+        </span>
+      </div>
+
+      {events.length === 0 ? (
+        <div className="px-6 py-12 text-center">
+          <div className="font-mono text-[12px] uppercase tracking-wider text-muted-foreground">
+            no state changes yet
+          </div>
+          <div className="mt-1 text-xs text-muted-foreground">
+            Listing and delisting events will appear here as they are detected.
+          </div>
+        </div>
+      ) : (
+        <ol className="divide-y divide-border">
+          {events.map((event) => {
+            const isListed = event.event === 'listed'
+            return (
+              <li
+                key={event.id}
+                className="grid grid-cols-[auto_1fr_auto] items-baseline gap-4 px-5 py-3"
+              >
+                <span
+                  className={cn(
+                    'inline-flex items-center gap-1.5 rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider',
+                    isListed
+                      ? 'bg-red-600 text-white'
+                      : 'border border-emerald-200 bg-emerald-50 text-emerald-700',
+                  )}
+                >
+                  <StatusDot tone={isListed ? 'listed' : 'ok'} />
+                  {event.event}
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-baseline gap-2 font-mono text-[13px]">
+                    <span className="font-semibold text-foreground">
+                      {event.target}
+                    </span>
+                    <span className="text-muted-foreground">→</span>
+                    <span className="truncate text-muted-foreground">
+                      {event.rbl}
+                    </span>
+                  </div>
+                  {event.response && (
+                    <div
+                      className="truncate font-mono text-[11px] text-muted-foreground"
+                      title={event.response}
+                    >
+                      {event.response}
+                    </div>
+                  )}
+                </div>
+                <span
+                  className="shrink-0 font-mono text-[11px] text-muted-foreground"
+                  title={absoluteDate(event.detected_at)}
+                >
+                  {relativeTime(event.detected_at)}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
+      )}
+    </div>
+  )
+}
+
+// ------------------------------------------------------------------
+// page
+// ------------------------------------------------------------------
 
 export default function ReputationPage() {
   const [selectedTarget, setSelectedTarget] = useState<string>()
-  const [seedDomains, setSeedDomains] = useState('')
-  const [newTarget, setNewTarget] = useState({
-    value: '',
-    type: 'ip' as 'ip' | 'domain',
-    label: '',
-  })
+  const [manualIp, setManualIp] = useState('')
+  const [manualResult, setManualResult] = useState<RblCheckSummary>()
+  const [checkingTarget, setCheckingTarget] = useState<string>()
 
+  const { data: status, isPending: isStatusLoading } = useRblStatus()
   const {
-    data: status,
-    isPending: isStatusLoading,
-    isError: isStatusError,
-    error: statusError,
-  } = useRblStatus()
-  const { data: targetDetail, isFetching: isDetailFetching } =
-    useRblTargetStatus(selectedTarget)
+    data: targetDetail,
+    isFetching: isDetailFetching,
+    error: detailError,
+  } = useRblTargetStatus(selectedTarget)
   const { data: events = [] } = useRblEvents({ limit: 20 })
   const runCheck = useRunRblCheck()
-  const runInfrastructureCheck = useRunRblInfrastructureCheck()
-  const discoverTargets = useDiscoverRblTargets()
-  const addTarget = useAddRblTarget()
 
   const summary = status?.summary
   const targetRows = useMemo(
     () =>
       [...(status?.targets ?? [])].sort((a, b) => {
-        if (a.type !== b.type) return a.type === 'ip' ? -1 : 1
+        if (a.listed_count !== b.listed_count) {
+          return b.listed_count - a.listed_count
+        }
+        if (a.error_count !== b.error_count) {
+          return b.error_count - a.error_count
+        }
         return a.value.localeCompare(b.value)
       }),
     [status?.targets],
   )
+  const targetIpValues = useMemo(
+    () => new Set(targetRows.map((target) => target.value)),
+    [targetRows],
+  )
   const activeListings = status?.listings ?? []
+  const serverIpEvents = useMemo(
+    () =>
+      events.filter(
+        (event) =>
+          event.target_type === 'ip' && targetIpValues.has(event.target),
+      ),
+    [events, targetIpValues],
+  )
   const selectedSources =
     targetDetail && targetDetail.target === selectedTarget
       ? targetDetail.rbls
       : undefined
-
-  const metricTone = useMemo(
-    () => ({
-      ips:
-        (summary?.ips_listed ?? 0) > 0 ? ('bad' as const) : ('good' as const),
-      domains:
-        (summary?.domains_listed ?? 0) > 0
-          ? ('bad' as const)
-          : ('good' as const),
-      listings:
-        (summary?.active_listings ?? 0) > 0
-          ? ('bad' as const)
-          : ('good' as const),
-      lastChecked: summary?.last_checked
-        ? ('good' as const)
-        : ('warning' as const),
-    }),
-    [summary],
-  )
+  const ipSourcesTotal = summary?.ip_rbls_total ?? summary?.rbls_total ?? 0
+  const fullSourcesTotal = summary?.rbls_total ?? ipSourcesTotal
+  const domainSourcesTotal =
+    summary?.domain_rbls_total ?? Math.max(0, fullSourcesTotal - ipSourcesTotal)
 
   const toggleTarget = (target: string) => {
     setSelectedTarget((current) => (current === target ? undefined : target))
   }
 
-  const handleRunFullCheck = () => {
-    runInfrastructureCheck.mutate('all', {
-      onSuccess: (result) => {
-        toast.success(
-          `Checked ${result.checked_targets} targets across ${result.checked_rbls} sources`,
-        )
-      },
-      onError: (error) => {
-        toast.error(error instanceof Error ? error.message : 'Check failed')
-      },
-    })
-  }
-
   const handleCheckTarget = (target: string) => {
+    setCheckingTarget(target)
     runCheck.mutate(target, {
       onSuccess: (result) => {
         toast.success(`Checked ${result.checked_rbls} sources for ${target}`)
@@ -517,262 +1248,124 @@ export default function ReputationPage() {
       onError: (error) => {
         toast.error(error instanceof Error ? error.message : 'Check failed')
       },
+      onSettled: () => {
+        setCheckingTarget(undefined)
+      },
     })
   }
 
-  const handleDiscover = () => {
-    const domains = seedDomains
-      .split(/[\n,]/)
-      .map((domain) => domain.trim())
-      .filter(Boolean)
+  const handleManualScan = () => {
+    const value = manualIp.trim()
 
-    if (domains.length === 0) {
-      toast.error('Enter at least one seed domain')
+    if (!isValidIpv4(value)) {
+      toast.error('Enter a valid IPv4 address')
       return
     }
 
-    discoverTargets.mutate(domains, {
+    setCheckingTarget(value)
+    runCheck.mutate(value, {
       onSuccess: (result) => {
-        toast.success(
-          `Discovered ${result.discovered} targets and added ${result.inserted}`,
-        )
-        setSeedDomains('')
+        setManualResult(result)
+        toast.success(`Checked ${result.checked_rbls} sources for ${value}`)
       },
       onError: (error) => {
-        toast.error(error instanceof Error ? error.message : 'Discovery failed')
+        toast.error(error instanceof Error ? error.message : 'Check failed')
+      },
+      onSettled: () => {
+        setCheckingTarget(undefined)
       },
     })
   }
 
-  const handleAddTarget = () => {
-    if (!newTarget.value.trim()) {
-      toast.error('Target value is required')
-      return
-    }
-
-    addTarget.mutate(
-      {
-        value: newTarget.value.trim(),
-        type: newTarget.type,
-        label: newTarget.label.trim() || undefined,
-      },
-      {
-        onSuccess: () => {
-          toast.success('Target added')
-          setNewTarget({ value: '', type: 'ip', label: '' })
-        },
-        onError: (error) => {
-          toast.error(error instanceof Error ? error.message : 'Add failed')
-        },
-      },
-    )
-  }
+  const monitorError = status?.monitor_error ?? undefined
 
   return (
-    <div className="mx-auto w-full max-w-7xl space-y-6 py-2 sm:py-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-            Reputation
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Monitor shared sending IPs and domains across RBL sources.
-          </p>
-        </div>
-        <Button
-          onClick={handleRunFullCheck}
-          disabled={runInfrastructureCheck.isPending || isStatusError}
-        >
-          {runInfrastructureCheck.isPending ? 'Checking...' : 'Run full check'}
-        </Button>
-      </div>
+    <div className="mx-auto w-full max-w-7xl space-y-8 py-4 sm:py-6">
+      <FreshnessRail
+        lastChecked={summary?.last_checked}
+        monitorDown={Boolean(monitorError)}
+        sourcesTotal={ipSourcesTotal}
+        fullSourcesTotal={fullSourcesTotal}
+        domainSourcesTotal={domainSourcesTotal}
+        abusixEnabled={Boolean(summary?.abusix_enabled)}
+        ipsListed={summary?.ips_listed ?? 0}
+        ipsTotal={summary?.ips_total ?? 0}
+        activeListings={summary?.active_listings ?? 0}
+        isLoading={isStatusLoading}
+      />
 
-      {isStatusError && (
-        <Card className="rounded-lg border-red-200 bg-red-50 text-red-950">
-          <CardContent className="py-4 text-sm">
-            {statusError instanceof Error
-              ? statusError.message
-              : 'RBL monitor is unavailable.'}
-          </CardContent>
-        </Card>
-      )}
+      {monitorError && <MonitorBanner error={monitorError} />}
 
-      <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-        <MetricCard
-          title="IPs Clean"
-          value={
-            isStatusLoading
-              ? '-'
-              : `${summary?.ips_clean ?? 0}/${summary?.ips_total ?? 0}`
-          }
-          tone={metricTone.ips}
-        />
-        <MetricCard
-          title="Domains Clean"
-          value={
-            isStatusLoading
-              ? '-'
-              : `${summary?.domains_clean ?? 0}/${summary?.domains_total ?? 0}`
-          }
-          tone={metricTone.domains}
-        />
-        <MetricCard
-          title="Active Listings"
-          value={isStatusLoading ? '-' : (summary?.active_listings ?? 0)}
-          subtitle={`${summary?.rbls_total ?? 0} sources configured`}
-          tone={metricTone.listings}
-        />
-        <MetricCard
-          title="Last Checked"
-          value={formatDate(summary?.last_checked)}
-          subtitle={
-            summary?.abusix_enabled ? 'Abusix enabled' : 'Abusix skipped'
-          }
-          tone={metricTone.lastChecked}
-        />
-      </div>
+      <MetricStrip
+        ipsClean={summary?.ips_clean ?? 0}
+        ipsTotal={summary?.ips_total ?? 0}
+        ipsListed={summary?.ips_listed ?? 0}
+        activeListings={summary?.active_listings ?? 0}
+        sourcesTotal={ipSourcesTotal}
+        fullSourcesTotal={fullSourcesTotal}
+        domainSourcesTotal={domainSourcesTotal}
+        abusixEnabled={Boolean(summary?.abusix_enabled)}
+        isLoading={isStatusLoading}
+      />
 
-      <div>
-        <div className="mb-3 flex items-end justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-medium">Target Records</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Server IPs are loaded automatically; click a row for source-level
-              results.
+      <section className="space-y-3">
+        <div className="flex items-end justify-between gap-3">
+          <div className="space-y-1">
+            <MonoLabel>01 · SERVER IPs</MonoLabel>
+            <h2 className="font-mono text-lg font-semibold tracking-tight text-foreground">
+              Active reputation monitoring
+            </h2>
+            <p className="max-w-2xl text-sm text-muted-foreground">
+              IPs are loaded directly from your server inventory. Click any row
+              to expand the per-source result table, or rescan to bypass the
+              cache.
             </p>
           </div>
-          <div className="text-sm text-muted-foreground">
-            {targetRows.length} records
+          <div className="text-right">
+            <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
+              records
+            </div>
+            <div className="mt-1 font-mono text-2xl font-semibold leading-none tracking-tight">
+              {targetRows.length.toString().padStart(2, '0')}
+            </div>
           </div>
         </div>
-        <TargetRecordsTable
+        <IpReputationTable
           targets={targetRows}
           selectedTarget={selectedTarget}
           selectedSources={selectedSources}
           isDetailLoading={isDetailFetching}
+          detailError={detailError}
           isChecking={runCheck.isPending}
+          checkingTarget={checkingTarget}
+          isStatusLoading={isStatusLoading}
           onSelect={toggleTarget}
           onCheck={handleCheckTarget}
         />
-      </div>
+      </section>
 
-      <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
-        <ActiveListings listings={activeListings} />
-
-        <div className="space-y-4">
-          <Card className="rounded-lg">
-            <CardHeader>
-              <CardTitle>Add Target</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <BaseInput
-                value={newTarget.value}
-                onChange={(event) =>
-                  setNewTarget((current) => ({
-                    ...current,
-                    value: event.target.value,
-                  }))
-                }
-                placeholder="87.99.137.177 or mail.example.com"
-              />
-              <select
-                className="h-9 w-full rounded-md border bg-background px-3 text-sm"
-                value={newTarget.type}
-                onChange={(event) =>
-                  setNewTarget((current) => ({
-                    ...current,
-                    type: event.target.value as 'ip' | 'domain',
-                  }))
-                }
-              >
-                <option value="ip">IP</option>
-                <option value="domain">Domain</option>
-              </select>
-              <BaseInput
-                value={newTarget.label}
-                onChange={(event) =>
-                  setNewTarget((current) => ({
-                    ...current,
-                    label: event.target.value,
-                  }))
-                }
-                placeholder="Label"
-              />
-              <Button
-                className="w-full"
-                onClick={handleAddTarget}
-                disabled={addTarget.isPending}
-              >
-                Add target
-              </Button>
-            </CardContent>
-          </Card>
-
-          <Card className="rounded-lg">
-            <CardHeader>
-              <CardTitle>Discover</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <textarea
-                className="min-h-24 w-full rounded-md border bg-background px-3 py-2 text-sm"
-                value={seedDomains}
-                onChange={(event) => setSeedDomains(event.target.value)}
-                placeholder="mortonstreet.com&#10;yoursendingdomain.com"
-              />
-              <Button
-                className="w-full"
-                variant="outline"
-                onClick={handleDiscover}
-                disabled={discoverTargets.isPending}
-              >
-                Discover DNS targets
-              </Button>
-            </CardContent>
-          </Card>
+      <section className="space-y-3">
+        <div>
+          <MonoLabel>02 · ACTIVE LISTINGS &amp; MANUAL TOOLS</MonoLabel>
         </div>
-      </div>
+        <div className="grid gap-4 lg:grid-cols-[1fr_440px]">
+          <ActiveListingsPanel listings={activeListings} />
+          <ManualScanPanel
+            value={manualIp}
+            result={manualResult}
+            isScanning={runCheck.isPending}
+            onValueChange={setManualIp}
+            onScan={handleManualScan}
+          />
+        </div>
+      </section>
 
-      <Card className="rounded-lg">
-        <CardHeader>
-          <CardTitle>Recent State Changes</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {events.length === 0 ? (
-            <div className="py-8 text-center text-sm text-muted-foreground">
-              No listing or delisting events recorded yet.
-            </div>
-          ) : (
-            <div className="divide-y rounded-lg border">
-              {events.map((event) => (
-                <div
-                  key={event.id}
-                  className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center sm:justify-between"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <Badge
-                        variant={
-                          event.event === 'listed' ? 'destructive' : 'success'
-                        }
-                      >
-                        {event.event}
-                      </Badge>
-                      <span className="font-mono text-sm">{event.target}</span>
-                    </div>
-                    <div className="mt-1 text-sm text-muted-foreground">
-                      {event.rbl}
-                      {event.response ? ` / ${event.response}` : ''}
-                    </div>
-                  </div>
-                  <div className="text-sm text-muted-foreground">
-                    {formatDate(event.detected_at)}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <section className="space-y-3">
+        <div>
+          <MonoLabel>03 · STATE CHANGES</MonoLabel>
+        </div>
+        <EventLog events={serverIpEvents} />
+      </section>
     </div>
   )
 }

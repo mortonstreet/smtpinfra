@@ -8,6 +8,7 @@ import {
   RblEvent,
   RblMonitorStatus,
   RblTarget,
+  RblTargetSummary,
   RblTargetStatus,
 } from '@shared/types/src'
 
@@ -26,6 +27,51 @@ type OrganizationIpTarget = {
 }
 
 const RBL_CHECK_CACHE_MS = 24 * 60 * 60 * 1000
+
+const formatMonitorFetchError = (
+  error: unknown,
+  requestUrl: URL,
+  timeoutMs: number,
+) => {
+  if (!(error instanceof Error)) {
+    return new Error(`RBL monitor request failed: ${String(error)}`)
+  }
+
+  if (error.name === 'AbortError') {
+    return new Error(
+      `RBL monitor request timed out after ${timeoutMs}ms (${requestUrl.origin}${requestUrl.pathname})`,
+    )
+  }
+
+  const cause = (error as Error & { cause?: unknown }).cause
+  const causeDetails: string[] = []
+
+  if (cause && typeof cause === 'object') {
+    const record = cause as Record<string, unknown>
+
+    for (const key of ['code', 'syscall', 'hostname', 'address', 'port']) {
+      const value = record[key]
+
+      if (
+        typeof value === 'string' ||
+        typeof value === 'number' ||
+        typeof value === 'boolean'
+      ) {
+        causeDetails.push(`${key}=${value}`)
+      }
+    }
+  }
+
+  if (error.message === 'fetch failed' || causeDetails.length > 0) {
+    return new Error(
+      `RBL monitor fetch failed for ${requestUrl.origin}${requestUrl.pathname}${
+        causeDetails.length > 0 ? ` (${causeDetails.join(', ')})` : ''
+      }`,
+    )
+  }
+
+  return error
+}
 
 const buildUrl = (
   path: string,
@@ -53,6 +99,8 @@ const monitorRequest = async <T>(
   const logContext = {
     method,
     path,
+    monitorOrigin: requestUrl.origin,
+    monitorHost: requestUrl.host,
     organizationId: search?.organization_id,
     targetType: search?.target_type,
   }
@@ -89,15 +137,18 @@ const monitorRequest = async <T>(
 
     return payload as T
   } catch (error) {
+    const monitorError = formatMonitorFetchError(error, requestUrl, timeoutMs)
+
     logger.error(
       {
         ...logContext,
-        err: error,
+        err: monitorError,
+        originalErr: error,
         durationMs: Date.now() - startedAt,
       },
       'RBL monitor call failed',
     )
-    throw error
+    throw monitorError
   } finally {
     clearTimeout(timeout)
   }
@@ -219,6 +270,18 @@ const isStaleTarget = (lastChecked: string | null | undefined) => {
   return Date.now() - checkedAt >= RBL_CHECK_CACHE_MS
 }
 
+const isAllErrorTarget = (
+  status: RblMonitorStatus,
+  target: RblTargetSummary,
+) => {
+  const sourceCount =
+    target.type === 'ip'
+      ? (status.summary.ip_rbls_total ?? status.summary.rbls_total)
+      : (status.summary.domain_rbls_total ?? status.summary.rbls_total)
+
+  return sourceCount > 0 && target.error_count >= sourceCount
+}
+
 const getLatestCheckedAt = (
   targets: Array<{ last_checked?: string | null }>,
 ) => {
@@ -323,7 +386,7 @@ const refreshStaleServerIpTargets = async (
     (target) =>
       target.type === 'ip' &&
       serverIpValues.has(target.value) &&
-      isStaleTarget(target.last_checked),
+      (isStaleTarget(target.last_checked) || isAllErrorTarget(status, target)),
   )
 
   if (staleTargets.length === 0) return

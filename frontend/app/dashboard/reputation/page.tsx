@@ -266,14 +266,29 @@ function FreshnessRail({
           </h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
             Every active server IP is continuously evaluated against{' '}
-            <span className="font-mono text-foreground">
-              {sourcesTotal || '—'}
-            </span>{' '}
-            IP DNSBL reputation sources. The full monitor catalog covers{' '}
-            <span className="font-mono text-foreground">
-              {fullSourcesTotal || '—'}
-            </span>{' '}
-            total sources, including {domainSourcesTotal} domain/URI sources.
+            {sourcesTotal > 0 ? (
+              <>
+                <span className="font-mono text-foreground">
+                  {sourcesTotal}
+                </span>{' '}
+                IP DNSBL reputation sources
+              </>
+            ) : (
+              'the configured IP DNSBL reputation sources'
+            )}
+            .{' '}
+            {fullSourcesTotal > 0 ? (
+              <>
+                The full monitor catalog covers{' '}
+                <span className="font-mono text-foreground">
+                  {fullSourcesTotal}
+                </span>{' '}
+                total sources, including {domainSourcesTotal} domain/URI
+                sources.
+              </>
+            ) : (
+              'Source coverage loads after the RBL monitor responds.'
+            )}{' '}
             Results are cached for 24 hours; manual re-scans available per IP.
           </p>
         </div>
@@ -780,15 +795,14 @@ function IpReputationTable({
                             !expanded && '-rotate-90',
                           )}
                         />
-                        <div className="font-mono text-[13px] font-medium tracking-tight text-foreground">
+                        <div
+                          className={cn(
+                            'font-mono text-[13px] font-medium tracking-tight',
+                            hasIssue ? 'text-red-700' : 'text-foreground',
+                          )}
+                        >
                           {target.value}
                         </div>
-                        {hasIssue && (
-                          <span className="hidden rounded-sm bg-red-600/10 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-red-700 sm:inline">
-                            on {target.listed_count} list
-                            {target.listed_count === 1 ? '' : 's'}
-                          </span>
-                        )}
                       </div>
                     </td>
                     <td className="px-3 py-4">

@@ -18,8 +18,10 @@ import {
   DashboardTimelineResponse,
   DashboardCampaignsResponse,
   DashboardInfrastructureResponse,
+  IpHealthSummary,
 } from '@shared/types/src'
 import logger from '@/lib/logger'
+import * as rblMonitorService from '@/services/rbl-monitor.service'
 
 interface DateRange {
   start: Date
@@ -243,6 +245,47 @@ export const getCampaigns = async (
   }
 }
 
+const applyRblIpHealth = async (
+  organizationId: string,
+  ips: IpHealthSummary[],
+): Promise<IpHealthSummary[]> => {
+  const status = await rblMonitorService.getStatus(organizationId)
+
+  if (status.monitor_error || (status.summary.ip_rbls_total ?? 0) <= 0) {
+    return ips
+  }
+
+  const byAddress = new Map(
+    status.targets.map((target) => [target.value, target]),
+  )
+
+  return ips.map((ip) => {
+    const rblTarget = byAddress.get(ip.address)
+
+    if (!rblTarget || !rblTarget.last_checked) {
+      return ip
+    }
+
+    const blacklistCount = rblTarget.listed_count
+    const mappedStatus =
+      blacklistCount > 0
+        ? 'blacklisted'
+        : rblTarget.error_count > 0
+          ? 'warning'
+          : 'clean'
+
+    return {
+      ...ip,
+      status: mappedStatus,
+      blacklistCount,
+      reputationScore:
+        blacklistCount > 0
+          ? Math.min(ip.reputationScore, 60)
+          : ip.reputationScore,
+    }
+  })
+}
+
 export const getInfrastructure = async (
   organizationId: string,
 ): Promise<DashboardInfrastructureResponse> => {
@@ -265,7 +308,7 @@ export const getInfrastructure = async (
         ),
         [])
 
-  const ips =
+  const repositoryIps =
     ipsResult.status === 'fulfilled'
       ? ipsResult.value
       : (logger.error(
@@ -277,6 +320,16 @@ export const getInfrastructure = async (
           'Failed to load dashboard infrastructure IPs',
         ),
         [])
+
+  const ips = await applyRblIpHealth(organizationId, repositoryIps).catch(
+    (error) => (
+      logger.error(
+        { error, organizationId, section: 'ips' },
+        'Failed to apply RBL dashboard IP health',
+      ),
+      repositoryIps
+    ),
+  )
 
   const inboxes =
     inboxesResult.status === 'fulfilled'

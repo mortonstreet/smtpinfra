@@ -612,64 +612,42 @@ async def get_events(
     conn: asyncpg.Connection,
     limit: int = 50,
     event_type: EventType | None = None,
+    rbl_names: list[str] | None = None,
     organization_id: str | None = None,
 ) -> list[dict[str, Any]]:
-    organization_filter = """
-      AND target IN (
-          SELECT value
-          FROM monitored_targets
-          WHERE active = true
-            AND (organization_id IS NULL OR organization_id = $3)
-      )
-    """
+    filters = ["true"]
+    args: list[Any] = []
 
-    if event_type and organization_id:
-        rows = await conn.fetch(
+    if event_type:
+        args.append(event_type)
+        filters.append(f"event = ${len(args)}")
+
+    if organization_id:
+        args.append(organization_id)
+        filters.append(
             f"""
-            SELECT id, target, target_type, rbl, event, response, detected_at
-            FROM blacklist_events
-            WHERE event = $1
-            {organization_filter}
-            ORDER BY detected_at DESC
-            LIMIT $2
-            """,
-            event_type,
-            limit,
-            organization_id,
-        )
-    elif event_type:
-        rows = await conn.fetch(
+            target IN (
+                SELECT value
+                FROM monitored_targets
+                WHERE active = true
+                  AND (organization_id IS NULL OR organization_id = ${len(args)})
+            )
             """
-            SELECT id, target, target_type, rbl, event, response, detected_at
-            FROM blacklist_events
-            WHERE event = $1
-            ORDER BY detected_at DESC
-            LIMIT $2
-            """,
-            event_type,
-            limit,
         )
-    elif organization_id:
-        rows = await conn.fetch(
-            f"""
-            SELECT id, target, target_type, rbl, event, response, detected_at
-            FROM blacklist_events
-            WHERE true
-            {organization_filter.replace('$3', '$2')}
-            ORDER BY detected_at DESC
-            LIMIT $1
-            """,
-            limit,
-            organization_id,
-        )
-    else:
-        rows = await conn.fetch(
-            """
-            SELECT id, target, target_type, rbl, event, response, detected_at
-            FROM blacklist_events
-            ORDER BY detected_at DESC
-            LIMIT $1
-            """,
-            limit,
-        )
+
+    if rbl_names:
+        args.append(rbl_names)
+        filters.append(f"rbl = ANY(${len(args)}::text[])")
+
+    args.append(limit)
+    rows = await conn.fetch(
+        f"""
+        SELECT id, target, target_type, rbl, event, response, detected_at
+        FROM blacklist_events
+        WHERE {" AND ".join(filters)}
+        ORDER BY detected_at DESC
+        LIMIT ${len(args)}
+        """,
+        *args,
+    )
     return [dict(row) for row in rows]

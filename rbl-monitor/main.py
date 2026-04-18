@@ -337,6 +337,7 @@ async def events(
             conn,
             limit=limit,
             event_type=event_type,
+            rbl_names=_catalog_names(),
             organization_id=organization_id,
         )
     return {"data": result}

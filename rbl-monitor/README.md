@@ -30,20 +30,27 @@ the Abusix premium sources.
 
 The catalog count is split by target type:
 
-- Without Abusix: 34 IP RBLs + 19 domain/URI RBLs = 53 total sources
-- With Abusix: 37 IP RBLs + 20 domain/URI RBLs = 57 total sources
+- Without Abusix: 27 IP RBLs + 18 domain/URI RBLs = 45 total sources
+- With Abusix: 30 IP RBLs + 19 domain/URI RBLs = 49 total sources
 
-An IP-only scan should therefore check 34 sources without Abusix or 37 sources
-with Abusix. It should not show 53 or 57 checked sources for one IP because the
+An IP-only scan should therefore check 27 sources without Abusix or 30 sources
+with Abusix. It should not show 45 or 49 checked sources for one IP because the
 remaining sources are domain/URI blocklists.
+
+Invaluement is intentionally excluded from the default catalog. Its public zone
+names can return listed responses for known-good control IPs when queried
+without the correct private access, which would create false positives.
+SpamRATS, Sender Score, and NiX Spam are also excluded because current DNS
+responses are REFUSED, SERVFAIL, or rate-limit style responses from normal
+resolver paths.
 
 The monitor exposes these counts on `GET /health` and `GET /status`:
 
 ```json
 {
-  "rbls_total": 57,
-  "ip_rbls_total": 37,
-  "domain_rbls_total": 20
+  "rbls_total": 49,
+  "ip_rbls_total": 30,
+  "domain_rbls_total": 19
 }
 ```
 
@@ -71,9 +78,8 @@ Expected with Abusix enabled:
   "ok": true,
   "dqs_configured": true,
   "abusix_enabled": true,
-  "rbls_total": 57,
-  "ip_rbls_total": 37,
-  "domain_rbls_total": 20
+  "rbls_total": 49,
+  "ip_rbls_total": 30,
+  "domain_rbls_total": 19
 }
 ```
-

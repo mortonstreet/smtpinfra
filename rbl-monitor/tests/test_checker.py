@@ -98,6 +98,14 @@ def test_abusix_is_skipped_without_key():
     assert "Abusix Exploit" not in ip_names
     assert "Abusix AuthBL" not in ip_names
     assert "Abusix Domain Black" not in domain_names
+    assert "ivmSIP" not in ip_names
+    assert "ivmSIP/24" not in ip_names
+    assert "ivmURI" not in domain_names
+    assert "RATS Spam" not in ip_names
+    assert "RATS Dyna" not in ip_names
+    assert "RATS NoPtr" not in ip_names
+    assert "Sender Score" not in ip_names
+    assert "NiX Spam" not in ip_names
     assert "Nordspam DBL" in domain_names
     assert "SEM FRESH" in domain_names
     assert "SEM URI" in domain_names

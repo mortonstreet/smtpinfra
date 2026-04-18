@@ -103,6 +103,9 @@ DELIST_URLS = {
     "Abusix Exploit": "https://lookup.abusix.com/{target}",
     "Abusix AuthBL": "https://lookup.abusix.com/{target}",
     "Abusix Domain Black": "https://lookup.abusix.com/{target}",
+    "ivmSIP": "https://www.invaluement.com/lookup/?item={target}",
+    "ivmSIP/24": "https://www.invaluement.com/lookup/?item={target}",
+    "ivmURI": "https://www.invaluement.com/lookup/?item={target}",
     "URIBL Black": "https://uribl.com/lookup.shtml?domain={target}",
     "SURBL Multi": "https://www.surbl.org/surbl-analysis?d={target}",
 }
@@ -381,6 +384,7 @@ async def get_status(
     rbls_total: int,
     ip_rbls_total: int,
     domain_rbls_total: int,
+    rbl_names: list[str],
     organization_id: str | None = None,
 ) -> dict[str, Any]:
     targets = await list_active_targets(conn, organization_id=organization_id)
@@ -412,8 +416,10 @@ async def get_status(
                last_checked, first_listed_at
         FROM blacklist_status
         WHERE target = ANY($1::text[])
+          AND rbl = ANY($2::text[])
         """,
         target_values,
+        rbl_names,
     )
 
     by_target: dict[str, list[asyncpg.Record]] = defaultdict(list)
@@ -427,9 +433,11 @@ async def get_status(
         FROM blacklist_events
         WHERE event = 'listed'
           AND target = ANY($1::text[])
+          AND rbl = ANY($2::text[])
         ORDER BY target, rbl, detected_at DESC
         """,
         target_values,
+        rbl_names,
     )
     detected_map = {
         (row["target"], row["rbl"]): row["detected_at"] for row in event_rows

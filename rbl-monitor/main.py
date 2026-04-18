@@ -62,6 +62,14 @@ def _catalog_total() -> int:
     return _ip_catalog_total() + _domain_catalog_total()
 
 
+def _catalog_names() -> list[str]:
+    return [
+        rbl.name
+        for target_type in ("ip", "domain")
+        for rbl in rbl_catalog(target_type, dqs_key, abusix_key)
+    ]
+
+
 def _ip_catalog_total() -> int:
     return len(rbl_catalog("ip", dqs_key, abusix_key))
 
@@ -297,6 +305,7 @@ async def status(organization_id: str | None = None) -> dict:
             rbls_total=_catalog_total(),
             ip_rbls_total=_ip_catalog_total(),
             domain_rbls_total=_domain_catalog_total(),
+            rbl_names=_catalog_names(),
             organization_id=organization_id,
         )
 

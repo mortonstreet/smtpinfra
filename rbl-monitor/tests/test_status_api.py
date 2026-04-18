@@ -6,9 +6,9 @@ def test_rbl_catalog_uses_supplied_spec_entries_without_abusix():
     domain_total = len(build_domain_rbls("dqs-key", None))
     total = ip_total + domain_total
 
-    assert ip_total == 34
-    assert domain_total == 19
-    assert total == 53
+    assert ip_total == 27
+    assert domain_total == 18
+    assert total == 45
 
 
 def test_rbl_catalog_uses_supplied_spec_entries_with_abusix():
@@ -16,6 +16,6 @@ def test_rbl_catalog_uses_supplied_spec_entries_with_abusix():
     domain_total = len(build_domain_rbls("dqs-key", "abusix-key"))
     total = ip_total + domain_total
 
-    assert ip_total == 37
-    assert domain_total == 20
-    assert total == 57
+    assert ip_total == 30
+    assert domain_total == 19
+    assert total == 49

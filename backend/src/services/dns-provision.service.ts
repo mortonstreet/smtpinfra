@@ -133,9 +133,7 @@ function hasDedicatedServerNameservers(nameservers?: string[]) {
   if (hosts.length === 0) return false
 
   const platformZone = escapeRegex(normalizeHost(config.platformDns.zone))
-  const dedicatedPattern = new RegExp(
-    `^ns-[a-z0-9-]+-[12]\\.${platformZone}$`,
-  )
+  const dedicatedPattern = new RegExp(`^ns-[a-z0-9-]+-[12]\\.${platformZone}$`)
 
   return hosts.every((host) => dedicatedPattern.test(host))
 }

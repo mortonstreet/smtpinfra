@@ -344,9 +344,7 @@ function hasDedicatedServerNameservers(nameservers: string[]) {
   const platformZone = escapeRegex(
     normalizeNameserverHost(config.platformDns.zone),
   )
-  const dedicatedPattern = new RegExp(
-    `^ns-[a-z0-9-]+-[12]\\.${platformZone}$`,
-  )
+  const dedicatedPattern = new RegExp(`^ns-[a-z0-9-]+-[12]\\.${platformZone}$`)
 
   return nameservers.every((host) => dedicatedPattern.test(host))
 }
@@ -3643,9 +3641,7 @@ async function resolveDelegation(
       return {
         verified: false,
         error: `No NS records found for ${domainName}`,
-        ...(expectedNameservers.length > 0
-          ? { expectedNameservers }
-          : {}),
+        ...(expectedNameservers.length > 0 ? { expectedNameservers } : {}),
         checkedAt,
       }
     }
@@ -3743,7 +3739,10 @@ export const verifyDomainDns = async (
   const existingDnsStatus = parseRecordObject(domain.dnsStatus)
   const storedDnsRecords = parseRecordObject(domain.dnsRecords)
   const storedSelector = getStoredDkimSelector(storedDnsRecords)
-  const server = await serverRepository.findById(organizationId, domain.serverId)
+  const server = await serverRepository.findById(
+    organizationId,
+    domain.serverId,
+  )
   const expectedNameservers = resolveExpectedDomainNameservers(domain, server)
 
   const dnsStatus: DomainDnsVerificationStatus = {
@@ -4153,10 +4152,9 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           continue
         }
 
-        const verifiedDomain =
-          autoCreateInboxes
-            ? ((await verifyDomainDns(data.organizationId, domain.id)) ?? domain)
-            : domain
+        const verifiedDomain = autoCreateInboxes
+          ? ((await verifyDomainDns(data.organizationId, domain.id)) ?? domain)
+          : domain
         const verifiedActivationStatus = autoCreateInboxes
           ? getDomainInboxActivationStatus(verifiedDomain, server, provisioning)
           : activationStatus
@@ -4731,8 +4729,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
             data.organizationId,
             domain.id,
           )
-          domain =
-            (reprovisioned.domain as DomainRecord | undefined) ?? domain
+          domain = (reprovisioned.domain as DomainRecord | undefined) ?? domain
           provisioning = reprovisioned.provisioning
         }
 
@@ -4766,14 +4763,15 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
           domain: domainName,
           status: 'failed',
           detail: `Domain DNS provisioning is not ready: ${activationStatus.detail}. Inbox creation skipped.`,
-          ...(provisioning?.dnsRecords ? { dnsRecords: provisioning.dnsRecords } : {}),
+          ...(provisioning?.dnsRecords
+            ? { dnsRecords: provisioning.dnsRecords }
+            : {}),
           ...(provisioning?.steps ? { dnsSteps: provisioning.steps } : {}),
         })
         continue
       }
 
-      domain =
-        (await verifyDomainDns(data.organizationId, domain.id)) ?? domain
+      domain = (await verifyDomainDns(data.organizationId, domain.id)) ?? domain
       const verifiedActivationStatus = getDomainInboxActivationStatus(
         domain,
         effectiveServer,

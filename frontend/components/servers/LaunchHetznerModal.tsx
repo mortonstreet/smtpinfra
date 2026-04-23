@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import Image from 'next/image'
 import Link from 'next/link'
 import {
+  AlertTriangle,
   Check,
   Clipboard,
   Cpu,
@@ -293,15 +294,33 @@ function SummaryRow({
   )
 }
 
-function StatusPill({ ready, label }: { ready: boolean; label: string }) {
+function StatusPill({
+  state,
+  label,
+}: {
+  state: 'ready' | 'missing' | 'loading' | 'error'
+  label: string
+}) {
+  const copy =
+    state === 'ready'
+      ? 'Ready'
+      : state === 'loading'
+        ? 'Loading'
+        : state === 'error'
+          ? 'Unavailable'
+          : 'Missing'
+
   return (
     <span
       className={cn(
         'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
-        ready ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800',
+        state === 'ready' && 'bg-green-100 text-green-700',
+        state === 'missing' && 'bg-amber-100 text-amber-800',
+        state === 'loading' && 'bg-slate-100 text-slate-700',
+        state === 'error' && 'bg-red-100 text-red-700',
       )}
     >
-      {ready ? 'Ready' : 'Missing'}: {label}
+      {copy}: {label}
     </span>
   )
 }
@@ -543,8 +562,12 @@ export default function LaunchHetznerModal({
     status: 'idle',
   })
   const { data: clients } = useClients()
-  const { data: providers, isLoading: providersLoading } =
-    useInfrastructureProviders()
+  const {
+    data: providers,
+    isLoading: providersLoading,
+    isError: providersErrorState,
+    error: providersError,
+  } = useInfrastructureProviders()
   const provisionHetzner = useProvisionHetznerMailServer()
   const testProvisioning = useTestServerProvisioning()
   const { data: runningJobs } = useProvisioningJobs({
@@ -584,6 +607,26 @@ export default function LaunchHetznerModal({
   const cloudflareReady = Boolean(
     cloudflareProvider?.isActive && cloudflareProvider?.hasApiKey,
   )
+  const providerErrorMessage =
+    providersError instanceof Error
+      ? providersError.message
+      : 'Provider status could not be loaded from the backend.'
+  const providerStatus =
+    providersLoading
+      ? 'loading'
+      : providersErrorState
+        ? 'error'
+        : providerReady
+          ? 'ready'
+          : 'missing'
+  const porkbunStatus =
+    providersLoading
+      ? 'loading'
+      : providersErrorState
+        ? 'error'
+        : porkbunReady
+          ? 'ready'
+          : 'missing'
   const providerSource =
     provider?.source === 'environment' ? 'Coolify env' : 'Settings'
   const label = slugifyLabel(
@@ -683,6 +726,14 @@ export default function LaunchHetznerModal({
       toast.error('Choose a client before launching a Hetzner server')
       return
     }
+    if (providersErrorState) {
+      toast.error(
+        providersError instanceof Error
+          ? providersError.message
+          : 'Unable to load infrastructure provider status from the backend',
+      )
+      return
+    }
     if (!providerReady || !provider) {
       toast.error('Add a Hetzner API token in Coolify env or Settings first')
       return
@@ -777,14 +828,33 @@ export default function LaunchHetznerModal({
               <div className="space-y-5">
                 <div className="rounded-lg border border-border p-4">
                   <div className="mb-4 flex flex-wrap gap-2">
-                    <StatusPill ready={providerReady} label="Hetzner API" />
-                    <StatusPill ready={porkbunReady} label="Porkbun glue" />
+                    <StatusPill state={providerStatus} label="Hetzner API" />
+                    <StatusPill state={porkbunStatus} label="Porkbun glue" />
                     <span className="inline-flex items-center rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
                       Cloudflare parent DNS:{' '}
                       {cloudflareReady ? 'connected' : 'optional'}
                     </span>
                   </div>
-                  {!providerReady || !porkbunReady ? (
+                  {providersErrorState ? (
+                    <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                      <div className="flex items-start gap-3">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>
+                          <p className="font-medium">
+                            Unable to load provisioning credential status
+                          </p>
+                          <p className="mt-1">
+                            The frontend could not confirm provider status from
+                            the backend. This can be an auth, CORS, API, or
+                            backend error rather than missing env vars.
+                          </p>
+                          <p className="mt-2 break-words text-xs text-red-800/90">
+                            {providerErrorMessage}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  ) : !providerReady || !porkbunReady ? (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
                       <div className="flex items-start gap-3">
                         <LockKeyhole className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1044,14 +1114,15 @@ export default function LaunchHetznerModal({
                   : formatDate(provider?.lastVerifiedAt)}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={
-                providersLoading ||
-                provisionHetzner.isPending ||
-                !form.clientId ||
-                !providerReady ||
+              <button
+                type="button"
+                onClick={handleSubmit}
+                disabled={
+                  providersLoading ||
+                  providersErrorState ||
+                  provisionHetzner.isPending ||
+                  !form.clientId ||
+                  !providerReady ||
                 !porkbunReady
               }
               className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50"

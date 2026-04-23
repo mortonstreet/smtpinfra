@@ -8,6 +8,7 @@ export const MAIL_SERVER_PACKAGES = [
   'dovecot-lmtpd',
   'opendkim',
   'opendkim-tools',
+  'opendmarc',
   'pdns-server',
   'pdns-backend-sqlite3',
   'sqlite3',
@@ -191,7 +192,7 @@ def fail2ban_status():
 def main():
     services = {
         name: service_status(name)
-        for name in ["postfix", "dovecot", "opendkim", "pdns", "rspamd", "fail2ban"]
+        for name in ["postfix", "dovecot", "opendkim", "opendmarc", "pdns", "rspamd", "fail2ban"]
     }
     queue = parse_queue()
     tls = cert_status()
@@ -200,7 +201,7 @@ def main():
         "smtpdMilters": postconf_value("smtpd_milters"),
         "nonSmtpdMilters": postconf_value("non_smtpd_milters"),
     }
-    critical_services = ["postfix", "dovecot", "opendkim", "pdns", "rspamd", "fail2ban"]
+    critical_services = ["postfix", "dovecot", "opendkim", "opendmarc", "pdns", "rspamd", "fail2ban"]
     service_failures = [name for name in critical_services if not services[name]["active"]]
     warnings = []
 
@@ -242,9 +243,10 @@ export const buildMailSecurityScript = (hostname: string) => {
 set -euo pipefail
 
 fqdn='${quotedFqdn}'
-milters='inet:127.0.0.1:11332,inet:127.0.0.1:8891'
+milters='inet:127.0.0.1:11332,inet:127.0.0.1:8891,inet:127.0.0.1:8893'
 
 install -d -m 0755 /etc/rspamd/local.d /etc/fail2ban/jail.d /etc/rsyslog.d /etc/smtpinfra/tls /usr/local/sbin /usr/local/bin
+install -d -m 0755 -o opendmarc -g opendmarc /run/opendmarc /var/run/opendmarc 2>/dev/null || true
 
 cat > /etc/rsyslog.d/49-smtpinfra-mail.conf <<'SMTPINFRA_RSYSLOG'
 mail.* -/var/log/mail.log
@@ -277,6 +279,23 @@ SMTPINFRA_RSPAMD_HEADERS
 
 systemctl enable rspamd || true
 systemctl restart rspamd || true
+
+cat > /etc/opendmarc.conf <<SMTPINFRA_OPENDMARC
+AuthservID $fqdn
+TrustedAuthservIDs $fqdn
+Socket inet:8893@localhost
+UserID opendmarc:opendmarc
+PidFile /run/opendmarc/opendmarc.pid
+Syslog true
+RejectFailures false
+SPFSelfValidate true
+IgnoreAuthenticatedClients true
+RequiredHeaders false
+UMask 002
+SMTPINFRA_OPENDMARC
+
+systemctl enable opendmarc || true
+systemctl restart opendmarc || true
 
 cat > /etc/fail2ban/jail.d/smtpinfra-mail.conf <<'SMTPINFRA_FAIL2BAN'
 [DEFAULT]

@@ -41,6 +41,7 @@ export type DnsProvisionTarget = {
 type ClientNameserver = {
   host: string
   ip?: string
+  ipv6?: string
 }
 
 type InfrastructureProviderName = 'hetzner' | 'cloudflare' | 'porkbun'
@@ -60,16 +61,17 @@ const ENV_PROVIDER_IDS = {
 
 const HETZNER_MAIL_SERVER_BUDGETS = {
   usd_5: {
-    label: '$5/mo test server',
-    defaultServerType: 'cx23',
-    allowedServerTypes: ['cx23', 'cax11'],
+    label: '$5/mo mail server',
+    defaultServerType: 'cax11',
+    allowedServerTypes: ['cax11'],
   },
   usd_6: {
-    label: '$6/mo test server',
+    label: '$6/mo mail server',
     defaultServerType: 'cx33',
-    allowedServerTypes: ['cx23', 'cax11', 'cx33'],
+    allowedServerTypes: ['cax11', 'cx33'],
   },
 } as const
+const SUPPORTED_HETZNER_MAIL_SERVER_TYPES = ['cax11', 'cx33'] as const
 
 const normalizeHost = (host: string) =>
   host.trim().toLowerCase().replace(/\.+$/, '')
@@ -81,6 +83,9 @@ const slugifyLabel = (value: string) =>
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48)
+
+const escapeRegExp = (value: string) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 const parseRecord = (value: unknown): Record<string, unknown> => {
   if (!value) return {}
@@ -266,7 +271,12 @@ const parseNameservers = (value: unknown): ClientNameserver[] => {
       const host = parseString(row.host)
       if (!host) return null
       const ip = parseString(row.ip)
-      return ip ? { host, ip } : { host }
+      const ipv6 = parseString(row.ipv6)
+      return {
+        host,
+        ...(ip ? { ip } : {}),
+        ...(ipv6 ? { ipv6 } : {}),
+      }
     })
     .filter((item): item is ClientNameserver => Boolean(item))
 }
@@ -334,14 +344,32 @@ function resolveBudgetedServerType(
   const budget = data.budgetTier
     ? HETZNER_MAIL_SERVER_BUDGETS[data.budgetTier]
     : undefined
+  const configuredDefault = parseString(providerConfig.defaultServerType)
+  const supportedConfiguredDefault =
+    configuredDefault &&
+    SUPPORTED_HETZNER_MAIL_SERVER_TYPES.includes(
+      configuredDefault as (typeof SUPPORTED_HETZNER_MAIL_SERVER_TYPES)[number],
+    )
+      ? configuredDefault
+      : undefined
   const serverType =
     data.serverType ||
     budget?.defaultServerType ||
-    parseString(providerConfig.defaultServerType, 'cx23') ||
-    'cx23'
+    supportedConfiguredDefault ||
+    'cax11'
   const allowedServerTypes = budget?.allowedServerTypes as
     | readonly string[]
     | undefined
+
+  if (
+    !SUPPORTED_HETZNER_MAIL_SERVER_TYPES.includes(
+      serverType as (typeof SUPPORTED_HETZNER_MAIL_SERVER_TYPES)[number],
+    )
+  ) {
+    throw new Error(
+      'Automated Hetzner mail provisioning only supports CAX11 and CX33',
+    )
+  }
 
   if (
     budget &&
@@ -906,6 +934,7 @@ export const ensureClientDnsNamespace = async (
 function buildMailServerNameservers(
   hostname: string,
   ipAddress: string,
+  ipv6Address?: string | null,
 ): ClientNameserver[] {
   const platformZone = normalizeHost(config.platformDns.zone)
   const normalizedHostname = normalizeHost(hostname)
@@ -918,10 +947,12 @@ function buildMailServerNameservers(
     {
       host: `ns-${nameserverLabel}-1.${platformZone}`,
       ip: ipAddress,
+      ...(ipv6Address ? { ipv6: ipv6Address } : {}),
     },
     {
       host: `ns-${nameserverLabel}-2.${platformZone}`,
       ip: ipAddress,
+      ...(ipv6Address ? { ipv6: ipv6Address } : {}),
     },
   ]
 }
@@ -939,50 +970,105 @@ async function getRequiredActiveProvider(
   return provider
 }
 
+async function assertHetznerMailServerPreflight({
+  organizationId,
+  provisionNameservers,
+}: {
+  organizationId: string
+  provisionNameservers: boolean
+}) {
+  if (provisionNameservers) {
+    await getRequiredActiveProvider(organizationId, 'porkbun')
+  }
+
+  const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
+  if (dnsTargets.length === 0) {
+    throw new Error(
+      'No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a Hetzner mail server.',
+    )
+  }
+}
+
 async function provisionNameserverAutomation({
   organizationId,
   hostname,
   publicIp,
+  publicIpv6,
   nameservers,
 }: {
   organizationId: string
   hostname: string
   publicIp: string
+  publicIpv6?: string | null
   nameservers: ClientNameserver[]
 }) {
-  const cloudflareProvider = await getRequiredActiveProvider(
-    organizationId,
-    'cloudflare',
-  )
   const porkbunProvider = await getRequiredActiveProvider(
     organizationId,
     'porkbun',
   )
-  const cloudflareConfig = parseRecord(cloudflareProvider.config)
-  const cloudflareToken = decryptSecret(cloudflareProvider.encryptedApiKey)
-  const zone = await cloudflare.getZone(cloudflareToken, {
-    zoneId: parseString(cloudflareConfig.zoneId),
-    zoneName: parseString(cloudflareConfig.zoneName, config.platformDns.zone),
-    accountId: parseString(cloudflareConfig.accountId),
-  })
-  const ttl = parseNumber(cloudflareConfig.ttl, 300) ?? 300
   const dnsHostnames = [
     normalizeHost(hostname),
     ...nameservers.map((nameserver) => normalizeHost(nameserver.host)),
   ]
-  const cloudflareRecords = []
+  const cloudflareProvider = await resolveActiveProvider(
+    organizationId,
+    'cloudflare',
+  )
+  let cloudflareResult:
+    | {
+        skipped: true
+        reason: string
+      }
+    | {
+        zone: Awaited<ReturnType<typeof cloudflare.getZone>>
+        records: Array<Awaited<ReturnType<typeof cloudflare.upsertDnsRecord>>>
+      }
 
-  for (const dnsHostname of dnsHostnames) {
-    cloudflareRecords.push(
-      await cloudflare.upsertARecord(cloudflareToken, {
-        zoneId: zone.id,
-        name: dnsHostname,
-        content: publicIp,
-        ttl,
-        proxied: false,
-        comment: 'Managed by SMTPInfra mail server provisioning',
-      }),
-    )
+  if (cloudflareProvider) {
+    const cloudflareConfig = parseRecord(cloudflareProvider.config)
+    const cloudflareToken = decryptSecret(cloudflareProvider.encryptedApiKey)
+    const zone = await cloudflare.getZone(cloudflareToken, {
+      zoneId: parseString(cloudflareConfig.zoneId),
+      zoneName: parseString(cloudflareConfig.zoneName, config.platformDns.zone),
+      accountId: parseString(cloudflareConfig.accountId),
+    })
+    const ttl = parseNumber(cloudflareConfig.ttl, 300) ?? 300
+    const cloudflareRecords = []
+
+    for (const dnsHostname of dnsHostnames) {
+      cloudflareRecords.push(
+        await cloudflare.upsertARecord(cloudflareToken, {
+          zoneId: zone.id,
+          name: dnsHostname,
+          content: publicIp,
+          ttl,
+          proxied: false,
+          comment: 'Managed by SMTPInfra mail server provisioning',
+        }),
+      )
+      if (publicIpv6) {
+        cloudflareRecords.push(
+          await cloudflare.upsertAaaaRecord(cloudflareToken, {
+            zoneId: zone.id,
+            name: dnsHostname,
+            content: publicIpv6,
+            ttl,
+            proxied: false,
+            comment: 'Managed by SMTPInfra mail server provisioning',
+          }),
+        )
+      }
+    }
+
+    cloudflareResult = {
+      zone,
+      records: cloudflareRecords,
+    }
+  } else {
+    cloudflareResult = {
+      skipped: true,
+      reason: 'No active Cloudflare provider configured',
+    }
   }
 
   const porkbunConfig = parseRecord(porkbunProvider.config)
@@ -991,6 +1077,9 @@ async function provisionNameserverAutomation({
     config.platformDns.zone
   const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
   const glueRecords = []
+  const glueIps = [publicIp, publicIpv6].filter((ip): ip is string =>
+    Boolean(ip),
+  )
 
   for (const nameserver of nameservers) {
     glueRecords.push(
@@ -998,16 +1087,13 @@ async function provisionNameserverAutomation({
         porkbunCredentials,
         porkbunDomain,
         nameserver.host,
-        [publicIp],
+        glueIps,
       ),
     )
   }
 
   return {
-    cloudflare: {
-      zone,
-      records: cloudflareRecords,
-    },
+    cloudflare: cloudflareResult,
     porkbun: {
       domain: porkbunDomain,
       glueRecords,
@@ -1044,6 +1130,17 @@ debconf_selections:
     postfix postfix/main_mailer_type string Internet Site
 package_update: true
 write_files:
+  - path: /etc/ssh/sshd_config.d/99-smtpinfra-hardening.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      ChallengeResponseAuthentication no
+      PermitEmptyPasswords no
+      PermitRootLogin prohibit-password
+      X11Forwarding no
+      MaxAuthTries 4
   - path: /usr/local/sbin/smtpinfra-configure-powerdns
     owner: root:root
     permissions: '0755'
@@ -1226,10 +1323,11 @@ runcmd:
   - ufw allow 80/tcp
   - ufw allow 443/tcp
   - /usr/local/sbin/smtpinfra-configure-mail-security
+  - systemctl reload ssh || systemctl reload sshd || true
   - postmap /etc/postfix/virtual/domains
   - postmap /etc/postfix/virtual/mailboxes
-  - systemctl enable postfix dovecot opendkim pdns rspamd fail2ban rsyslog
-  - systemctl restart postfix dovecot opendkim pdns rspamd fail2ban rsyslog
+  - systemctl enable postfix dovecot opendkim opendmarc pdns rspamd fail2ban rsyslog
+  - systemctl restart postfix dovecot opendkim opendmarc pdns rspamd fail2ban rsyslog
   - ufw allow 22/tcp
   - ufw allow 53/tcp
   - ufw allow 53/udp
@@ -1247,6 +1345,7 @@ const allocateHostname = async (
   organizationId: string,
   clientId: string,
   requestedHostname?: string,
+  requestedLabel?: string,
 ) => {
   if (requestedHostname?.trim()) return normalizeHost(requestedHostname)
 
@@ -1256,9 +1355,26 @@ const allocateHostname = async (
   }
 
   const servers = await serverRepository.findAll(organizationId, clientId)
-  const next = String(servers.length + 1).padStart(3, '0')
-  const clientSlug = slugifyLabel(client.slug || client.name) || 'client'
-  return `smtp-${clientSlug}-${next}.${config.platformDns.zone}`
+  const clientSlug =
+    slugifyLabel(requestedLabel || client.slug || client.name) || 'client'
+  const platformZone = normalizeHost(config.platformDns.zone)
+  const hostnamePattern = new RegExp(
+    `^${escapeRegExp(clientSlug)}(\\d+)\\.${escapeRegExp(platformZone)}$`,
+  )
+  const highestExisting = servers.reduce((highest, server) => {
+    const match = normalizeHost(server.hostname).match(hostnamePattern)
+    if (!match) return highest
+    const iteration = Number(match[1])
+    return Number.isFinite(iteration) ? Math.max(highest, iteration) : highest
+  }, 0)
+  const next = await infrastructureRepository.reserveClientServerIteration(
+    organizationId,
+    clientId,
+    clientSlug,
+    highestExisting + 1,
+  )
+
+  return `${clientSlug}${next}.${platformZone}`
 }
 
 export const provisionHetznerMailServer = async (
@@ -1287,6 +1403,7 @@ export const provisionHetznerMailServer = async (
     data.organizationId,
     data.clientId,
     data.hostname,
+    data.nameserverLabel,
   )
   const serverName = data.name || hostname
   const job = await infrastructureRepository.createProvisioningJob({
@@ -1301,6 +1418,7 @@ export const provisionHetznerMailServer = async (
     input: {
       name: serverName,
       hostname,
+      nameserverLabel: data.nameserverLabel,
       location: data.location,
       serverType: data.serverType,
       budgetTier: data.budgetTier,
@@ -1364,6 +1482,10 @@ export const provisionHetznerMailServer = async (
         'Managed Hetzner mail firewall is required for automated mail server provisioning',
       )
     }
+    await assertHetznerMailServerPreflight({
+      organizationId: data.organizationId,
+      provisionNameservers: data.provisionNameservers,
+    })
 
     const namespace = await ensureClientDnsNamespace(
       data.organizationId,
@@ -1377,11 +1499,18 @@ export const provisionHetznerMailServer = async (
       location,
       ssh_keys: sshKeys,
       start_after_create: data.startAfterCreate,
+      public_net: {
+        enable_ipv4: true,
+        enable_ipv6: true,
+      },
       user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
       labels: {
         managed_by: 'smtpinfra',
         purpose: 'mail-server',
         client: slugifyLabel(client.slug || client.name) || 'client',
+        server_label:
+          slugifyLabel(data.nameserverLabel || client.slug || client.name) ||
+          'client',
       },
     })
 
@@ -1391,8 +1520,17 @@ export const provisionHetznerMailServer = async (
         'Hetzner server was created without a public IPv4 address',
       )
     }
+    const publicIpv6 = hetzner.getPrimaryIpv6(createResponse.server)
+    const publicIpv6Network = hetzner.getPrimaryIpv6Network(
+      createResponse.server,
+    )
+    if (!publicIpv6) {
+      throw new Error(
+        'Hetzner server was created without a public IPv6 address',
+      )
+    }
     const mailServerNameservers = data.provisionNameservers
-      ? buildMailServerNameservers(hostname, publicIp)
+      ? buildMailServerNameservers(hostname, publicIp, publicIpv6)
       : namespace.nameservers
 
     await updateJob({
@@ -1400,6 +1538,8 @@ export const provisionHetznerMailServer = async (
       result: {
         hetznerServerId: createResponse.server.id,
         publicIp,
+        publicIpv6,
+        publicIpv6Network,
         rootPasswordReturned: Boolean(createResponse.root_password),
       },
     })
@@ -1408,6 +1548,12 @@ export const provisionHetznerMailServer = async (
       apiKey,
       createResponse.server.id,
       publicIp,
+      hostname,
+    )
+    const ipv6PtrAction = await hetzner.changeDnsPtr(
+      apiKey,
+      createResponse.server.id,
+      publicIpv6,
       hostname,
     )
 
@@ -1441,17 +1587,38 @@ export const provisionHetznerMailServer = async (
         organizationId: data.organizationId,
         hostname,
         publicIp,
+        publicIpv6,
         nameservers: mailServerNameservers,
       })
     }
 
     await updateJob({ currentStep: 'publishing_platform_dns' })
-    const platformDnsSteps = await publishPlatformRecords(data.organizationId, [
+    const platformRrsets: powerdns.PdnsRRSet[] = [
       powerdns.aRecord(normalizeHost(hostname), publicIp),
-      ...mailServerNameservers.map((nameserver) =>
+      powerdns.aaaaRecord(normalizeHost(hostname), publicIpv6),
+    ]
+    for (const nameserver of mailServerNameservers) {
+      platformRrsets.push(
         powerdns.aRecord(nameserver.host, nameserver.ip ?? publicIp),
-      ),
-    ])
+      )
+      if (nameserver.ipv6) {
+        platformRrsets.push(
+          powerdns.aaaaRecord(nameserver.host, nameserver.ipv6),
+        )
+      }
+    }
+    const platformDnsSteps = await publishPlatformRecords(
+      data.organizationId,
+      platformRrsets,
+    )
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS publishing failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
 
     await updateJob({ currentStep: 'creating_server_inventory' })
     const server = await serverRepository.create({
@@ -1470,8 +1637,10 @@ export const provisionHetznerMailServer = async (
       imapConfig: null,
       sshConfig: {
         host: publicIp,
+        ipv6Address: publicIpv6,
         port: 22,
         username: 'provision',
+        dnsAuthority: data.provisionNameservers ? 'local' : 'shared',
         mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
         mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
         nameservers: mailServerNameservers,
@@ -1505,6 +1674,8 @@ export const provisionHetznerMailServer = async (
         clientId: data.clientId,
         hetznerServerId: createResponse.server.id,
         publicIp,
+        publicIpv6,
+        publicIpv6Network,
         hostname,
       },
     })
@@ -1517,9 +1688,12 @@ export const provisionHetznerMailServer = async (
       result: {
         hetznerServerId: createResponse.server.id,
         publicIp,
+        publicIpv6,
+        publicIpv6Network,
         hostname,
         serverId: server.id,
         ptrAction,
+        ipv6PtrAction,
         firewall,
         firewallRules: hetzner.MAIL_SERVER_FIREWALL_RULES,
         nameserverAutomation,

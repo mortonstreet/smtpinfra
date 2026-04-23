@@ -57,6 +57,7 @@ export const ClientDnsNamespaceSchema = z.object({
     z.object({
       host: z.string(),
       ip: z.string().optional(),
+      ipv6: z.string().optional(),
     }),
   ),
   status: z.string(),
@@ -114,8 +115,17 @@ export const ProvisionHetznerMailServerRequestSchema = z.object({
   providerId: z.string().optional(),
   name: z.string().trim().min(1).optional(),
   hostname: z.string().trim().min(1).optional(),
-  location: z.string().trim().min(1).default('ash'),
-  serverType: z.string().trim().min(1).optional(),
+  nameserverLabel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(48)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*$/, {
+      message: 'Use letters, numbers, and hyphens only',
+    })
+    .optional(),
+  location: z.literal('ash').default('ash'),
+  serverType: z.enum(['cax11', 'cx33']).optional(),
   budgetTier: z.enum(['usd_5', 'usd_6']).optional(),
   image: z.string().trim().min(1).default('ubuntu-24.04'),
   sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),

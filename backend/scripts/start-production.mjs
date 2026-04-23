@@ -36,7 +36,7 @@ const parseBooleanEnv = (key, defaultValue) => {
   return defaultValue
 }
 
-const runRuntimeMigrations = parseBooleanEnv('RUN_RUNTIME_MIGRATIONS', false)
+const runRuntimeMigrations = parseBooleanEnv('RUN_RUNTIME_MIGRATIONS', true)
 
 const hasRuntimeDbConfig = [
   'DB_HOST',
@@ -276,7 +276,7 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 const main = async () => {
   if (!runRuntimeMigrations) {
     console.warn(
-      '[start-production] Skipping runtime migrations because RUN_RUNTIME_MIGRATIONS is not true. Run Prisma migrations as a one-off release step before deploying schema-dependent code.',
+      '[start-production] Skipping runtime migrations because RUN_RUNTIME_MIGRATIONS is false. Run Prisma migrations as a one-off release step before deploying schema-dependent code.',
     )
   } else if (prismaCliEntry && prismaSchemaPath) {
     await runStep(

@@ -449,6 +449,39 @@ export function mxRecord(
   }
 }
 
+/** Build an AAAA record RRSet */
+export function aaaaRecord(
+  name: string,
+  ipAddress: string,
+  ttl = 300,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'AAAA',
+    ttl,
+    changetype: 'REPLACE',
+    records: [{ content: ipAddress, disabled: false }],
+  }
+}
+
+/** Build an AAAA record RRSet with multiple IPv6 addresses */
+export function aaaaRecords(
+  name: string,
+  ipAddresses: string[],
+  ttl = 300,
+): PdnsRRSet {
+  return {
+    name: fqdn(name),
+    type: 'AAAA',
+    ttl,
+    changetype: 'REPLACE',
+    records: ipAddresses.map((ip) => ({
+      content: ip,
+      disabled: false,
+    })),
+  }
+}
+
 /** Build a TXT record RRSet */
 export function txtRecord(name: string, value: string, ttl = 3600): PdnsRRSet {
   // PowerDNS requires TXT content to be quoted
@@ -468,7 +501,11 @@ export function spfRecord(
   serverIps: string[],
   ttl = 3600,
 ): PdnsRRSet {
-  const ipParts = serverIps.map((ip) => `ip4:${ip}`).join(' ')
+  const ipParts = serverIps
+    .map((ip) => ip.trim())
+    .filter(Boolean)
+    .map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`)
+    .join(' ')
   return txtRecord(domain, `v=spf1 ${ipParts} ~all`, ttl)
 }
 
@@ -510,12 +547,23 @@ export function buildEmailDomainRecords(
   dkimSelector = 'default',
   allServerIps?: string[],
 ): PdnsRRSet[] {
-  const ips = allServerIps || [serverIp]
-  return [
+  const ips = Array.from(
+    new Set(
+      (allServerIps || [serverIp]).map((ip) => ip.trim()).filter(Boolean),
+    ),
+  )
+  const ipv6Addresses = ips.filter((ip) => ip.includes(':'))
+  const records = [
     aRecord(domain, serverIp),
     mxRecord(domain, mailserverHostname),
     spfRecord(domain, ips),
     dkimRecord(domain, dkimPublicKey, dkimSelector),
     dmarcRecord(domain),
   ]
+
+  if (ipv6Addresses.length > 0) {
+    records.splice(1, 0, aaaaRecords(domain, ipv6Addresses))
+  }
+
+  return records
 }

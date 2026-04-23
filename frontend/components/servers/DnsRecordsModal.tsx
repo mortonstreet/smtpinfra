@@ -20,7 +20,8 @@ import { toast } from 'sonner'
 
 type DnsRecordPayload = {
   a?: { host?: string; value?: string }
-  nameservers?: Array<{ host?: string; ip?: string }>
+  aaaa?: { host?: string; values?: string[] }
+  nameservers?: Array<{ host?: string; ip?: string; ipv6?: string }>
   mx?: Array<{ priority?: number; host?: string }>
   spf?: string
   dkim?: {
@@ -296,6 +297,13 @@ export default function DnsRecordsModal({
           value: records.a?.value || 'Not stored yet',
           statusKey: undefined,
         },
+        ...(records.aaaa?.values?.map((value) => ({
+          type: 'AAAA',
+          displayType: 'AAAA',
+          host: records.aaaa?.host || domain.name,
+          value,
+          statusKey: undefined,
+        })) ?? []),
         ...(records.mx?.map((mx) => ({
           type: 'MX',
           displayType: 'MX',
@@ -349,8 +357,8 @@ export default function DnsRecordsModal({
       title={domain ? `DNS records for ${domain.name}` : 'DNS records'}
       subtitle={
         contextLabel
-          ? `Mapped from ${contextLabel} to the shared DNS zone.`
-          : 'Generated shared DNS records for this domain.'
+          ? `Mapped from ${contextLabel} to the authoritative DNS zone.`
+          : 'Generated authoritative DNS records for this domain.'
       }
       className="max-w-2xl"
     >

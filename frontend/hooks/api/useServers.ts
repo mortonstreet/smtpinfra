@@ -31,6 +31,7 @@ interface ImapConfig {
 
 interface SshConfig {
   host?: string
+  ipv6Address?: string | null
   port: number
   username?: string
   pdnsApiKey?: string
@@ -39,6 +40,7 @@ interface SshConfig {
   nameservers?: Array<{
     host: string
     ip?: string
+    ipv6?: string
   }>
 }
 
@@ -147,6 +149,7 @@ export interface BulkDomainImportSummary {
 
 export interface BulkInboxImportDnsRecords {
   a: { host: string; value: string } | null
+  aaaa?: { host: string; values: string[] } | null
   nameservers: { host: string }[]
   spf: string
   dkim: { selector: string; publicKey: string; host: string } | null
@@ -176,6 +179,7 @@ export interface BulkInboxImportDomainResult {
   domain: string
   status: 'created' | 'skipped' | 'failed'
   detail: string
+  publicDnsVerified?: boolean
   dnsRecords?: BulkInboxImportDnsRecords
   dnsSteps?: Array<{
     step: string

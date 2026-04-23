@@ -13,6 +13,7 @@ export const SmtpConfigSchema = z.object({
 export const NameserverSchema = z.object({
   host: z.string().min(1),
   ip: z.string().optional(),
+  ipv6: z.string().optional(),
 })
 
 // SSH Config schema (for automated mailbox provisioning)
@@ -23,6 +24,7 @@ export const SshConfigSchema = z.object({
   // Legacy per-mail-server PowerDNS override. Shared PDNS targets are configured
   // from the backend environment.
   pdnsApiKey: z.string().optional(),
+  dnsAuthority: z.enum(['shared', 'local']).optional(),
   mailboxAddCommand: z.string().min(1).optional(),
   mailboxRemoveCommand: z.string().min(1).optional(),
   // Advertised nameserver hostnames written into domain zones.
@@ -139,6 +141,12 @@ export const DnsRecordsSchema = z.object({
     .object({
       host: z.string(),
       value: z.string(),
+    })
+    .optional(),
+  aaaa: z
+    .object({
+      host: z.string(),
+      values: z.array(z.string()),
     })
     .optional(),
   nameservers: z.array(NameserverSchema).optional(),

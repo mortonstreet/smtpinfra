@@ -87,7 +87,7 @@ function parseServerSshConfig(sshConfig: unknown): {
   pdnsApiKey?: string
   mailboxAddCommand?: string
   mailboxRemoveCommand?: string
-  nameservers?: Array<{ host: string; ip?: string }>
+  nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
 } | null {
   if (!sshConfig) return null
   if (typeof sshConfig === 'string') return JSON.parse(sshConfig)
@@ -97,7 +97,7 @@ function parseServerSshConfig(sshConfig: unknown): {
     pdnsApiKey?: string
     mailboxAddCommand?: string
     mailboxRemoveCommand?: string
-    nameservers?: Array<{ host: string; ip?: string }>
+    nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
   }
 }
 

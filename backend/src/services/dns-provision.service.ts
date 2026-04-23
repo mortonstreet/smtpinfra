@@ -16,18 +16,22 @@ import logger from '@/lib/logger'
 
 interface ServerSshConfig {
   host?: string
+  ipv6Address?: string | null
   port?: number
   username?: string
   pdnsApiKey?: string
-  nameservers?: Array<{ host: string; ip?: string }>
+  dnsAuthority?: 'shared' | 'local'
+  nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
 }
 
 interface MailServerInfo {
   target: SshTarget
   serverIp: string
+  serverIpv6?: string | null
   hostname: string
   clientId?: string | null
   pdnsApiKey?: string
+  dnsAuthority?: 'shared' | 'local'
   nameservers?: string[]
 }
 
@@ -41,7 +45,7 @@ interface PowerDnsProvisionTarget {
   label: string
   target: SshTarget
   pdnsApiKey?: string
-  source: 'shared' | 'legacy'
+  source: 'shared' | 'server' | 'legacy'
 }
 
 export interface UrlForwardingRecord {
@@ -63,6 +67,7 @@ export interface ProvisionResult {
   steps: StepResult[]
   dnsRecords: {
     a: { host: string; value: string } | null
+    aaaa: { host: string; values: string[] } | null
     nameservers: { host: string }[]
     spf: string
     dkim: { selector: string; publicKey: string; host: string } | null
@@ -103,9 +108,11 @@ async function getSshTarget(
       username: sshConfig?.username,
     },
     serverIp: server.ipAddress,
+    serverIpv6: sshConfig?.ipv6Address,
     hostname: server.hostname,
     clientId: server.clientId,
     pdnsApiKey: sshConfig?.pdnsApiKey,
+    dnsAuthority: sshConfig?.dnsAuthority,
     nameservers: resolveMailServerNameserverHosts(
       server.hostname,
       sshConfig?.nameservers,
@@ -113,8 +120,44 @@ async function getSshTarget(
   }
 }
 
+function normalizeHost(value: string) {
+  return value.trim().toLowerCase().replace(/\.+$/, '')
+}
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function hasDedicatedServerNameservers(nameservers?: string[]) {
+  const hosts = (nameservers ?? []).map(normalizeHost).filter(Boolean)
+  if (hosts.length === 0) return false
+
+  const platformZone = escapeRegex(normalizeHost(config.platformDns.zone))
+  const dedicatedPattern = new RegExp(
+    `^ns-[a-z0-9-]+-[12]\\.${platformZone}$`,
+  )
+
+  return hosts.every((host) => dedicatedPattern.test(host))
+}
+
+function usesLocalPowerDns(serverInfo: MailServerInfo) {
+  if (serverInfo.dnsAuthority === 'local') return true
+  if (serverInfo.dnsAuthority === 'shared') return false
+  return hasDedicatedServerNameservers(serverInfo.nameservers)
+}
+
 function escapeSedPattern(value: string): string {
   return value.replace(/[\\#.^$*+?()[\]{}|/]/g, '\\$&')
+}
+
+const buildSpfValue = (ips: string[]) => {
+  const mechanisms = ips
+    .map((ip) => ip.trim())
+    .filter(Boolean)
+    .map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`)
+    .join(' ')
+
+  return `v=spf1 ${mechanisms} ~all`
 }
 
 async function resolveAdvertisedNameservers(
@@ -142,6 +185,17 @@ async function resolvePowerDnsTargets(
   organizationId: string,
   serverInfo: MailServerInfo,
 ): Promise<PowerDnsProvisionTarget[]> {
+  if (usesLocalPowerDns(serverInfo)) {
+    return [
+      {
+        label: `${serverInfo.target.host}:${serverInfo.target.port ?? 22}`,
+        target: serverInfo.target,
+        pdnsApiKey: serverInfo.pdnsApiKey,
+        source: 'server',
+      },
+    ]
+  }
+
   const dbTargets = await resolveDbPowerDnsTargets(organizationId)
   if (dbTargets.length > 0) {
     return dbTargets.map((target) => ({
@@ -338,7 +392,7 @@ async function publishZoneToPowerDnsTargets(
         detail:
           dnsTarget.source === 'shared'
             ? 'Published to shared authoritative DNS'
-            : 'Published to assigned mail server PowerDNS',
+            : 'Published to the assigned mail server PowerDNS',
       })
     } catch (err) {
       steps.push({
@@ -596,6 +650,7 @@ async function removePostfixDomain(
 async function reloadServices(target: SshTarget): Promise<StepResult> {
   const cmd = [
     'sudo systemctl reload opendkim 2>/dev/null || sudo systemctl restart opendkim',
+    'sudo systemctl reload opendmarc 2>/dev/null || sudo systemctl restart opendmarc',
     'sudo systemctl reload postfix 2>/dev/null || sudo systemctl restart postfix',
   ].join(' && ')
 
@@ -617,10 +672,10 @@ async function reloadServices(target: SshTarget): Promise<StepResult> {
 /**
  * Full domain provisioning pipeline:
  * 1. Generate DKIM key pair
- * 2. Publish A, MX, SPF, DKIM, DMARC records to shared PowerDNS targets
+ * 2. Publish A/AAAA, MX, SPF, DKIM, DMARC records to the selected authoritative PowerDNS targets
  * 3. Configure OpenDKIM signing/key tables on the assigned mail server
  * 4. Add domain to Postfix virtual domains on the assigned mail server
- * 5. Reload Postfix + OpenDKIM on the assigned mail server
+ * 5. Reload Postfix + OpenDKIM + OpenDMARC on the assigned mail server
  *
  * Each step is independent and logged. Failures in one step don't block others.
  */
@@ -647,6 +702,7 @@ export async function provisionDomain(
       ],
       dnsRecords: {
         a: null,
+        aaaa: null,
         nameservers: [],
         spf: '',
         dkim: null,
@@ -671,6 +727,7 @@ export async function provisionDomain(
       ],
       dnsRecords: {
         a: null,
+        aaaa: null,
         nameservers: [],
         spf: '',
         dkim: null,
@@ -681,8 +738,10 @@ export async function provisionDomain(
     }
   }
 
-  const { target, serverIp, hostname } = serverInfo
-  const ips = allServerIps || [serverIp]
+  const { target, serverIp, serverIpv6, hostname } = serverInfo
+  const ips =
+    allServerIps ||
+    [serverIp, serverIpv6].filter((ip): ip is string => Boolean(ip))
   const advertisedNameservers = await resolveAdvertisedNameservers(
     organizationId,
     clientId ?? serverInfo.clientId,
@@ -735,7 +794,7 @@ export async function provisionDomain(
     })
   }
 
-  // Step 2: Publish DNS zone to shared authoritative PowerDNS targets.
+  // Step 2: Publish DNS zone to the selected authoritative PowerDNS targets.
   const mailserverHostname = hostname || `smtp2.smtpinfra.com`
   const zoneSerial = Math.floor(Date.now() / 1000)
   const baseRrsets = powerdns.buildEmailDomainRecords(
@@ -828,7 +887,8 @@ export async function provisionDomain(
   }
 
   const allSucceeded = steps.every((s) => s.success)
-  const spfValue = `v=spf1 ${ips.map((ip) => `ip4:${ip}`).join(' ')} ~all`
+  const spfValue = buildSpfValue(ips)
+  const ipv6Addresses = ips.filter((ip) => ip.includes(':'))
   const mailserver = hostname || 'smtp2.smtpinfra.com'
   const apexAValue =
     urlForwardingPlan?.record.status === 'configured' &&
@@ -852,6 +912,10 @@ export async function provisionDomain(
     steps,
     dnsRecords: {
       a: { host: domainName, value: apexAValue },
+      aaaa:
+        ipv6Addresses.length > 0
+          ? { host: domainName, values: ipv6Addresses }
+          : null,
       nameservers: advertisedNameservers.map((host) => ({ host })),
       spf: spfValue,
       dkim: dkimPublicKey
@@ -870,7 +934,7 @@ export async function provisionDomain(
 
 /**
  * Full domain deprovisioning pipeline:
- * 1. Delete PowerDNS zone from shared authoritative DNS targets
+ * 1. Delete the PowerDNS zone from the selected authoritative DNS targets
  * 2. Remove OpenDKIM config + key files from the assigned mail server
  * 3. Remove from Postfix virtual domains on the assigned mail server
  * 4. Reload mail services on the assigned mail server
@@ -913,7 +977,7 @@ export async function deprovisionDomain(
     'Starting domain deprovisioning',
   )
 
-  // Step 1: Delete PowerDNS zone from shared authoritative targets.
+  // Step 1: Delete the PowerDNS zone from the selected authoritative targets.
   steps.push(
     ...(await deleteZoneFromPowerDnsTargets(domainName, powerDnsTargets)),
   )

@@ -37,6 +37,10 @@ export interface HetznerCreateServerRequest {
   location?: string
   ssh_keys?: Array<string | number>
   start_after_create?: boolean
+  public_net?: {
+    enable_ipv4?: boolean
+    enable_ipv6?: boolean
+  }
   user_data?: string
   labels?: Record<string, string>
 }
@@ -341,6 +345,41 @@ export async function changeDnsPtr(
 
 export function getPrimaryIpv4(server: HetznerServer): string | null {
   return server.public_net?.ipv4?.ip ?? null
+}
+
+export function getPrimaryIpv6Network(server: HetznerServer): string | null {
+  return server.public_net?.ipv6?.ip ?? null
+}
+
+const firstUsableIpv6Address = (value?: string | null): string | null => {
+  const trimmed = value?.trim()
+  if (!trimmed) return null
+
+  const [address, cidr] = trimmed.split('/')
+  if (!address) return null
+  if (!cidr) return address
+
+  if (address.endsWith('::')) {
+    return `${address}1`
+  }
+
+  const prefixLength = Number(cidr)
+  const groups = address.split(':')
+  const isExpandedNetwork =
+    Number.isFinite(prefixLength) &&
+    prefixLength <= 64 &&
+    groups.length === 8 &&
+    groups.slice(4).every((group) => /^0+$/.test(group || '0'))
+
+  if (isExpandedNetwork) {
+    return `${groups.slice(0, 4).join(':')}::1`
+  }
+
+  return address
+}
+
+export function getPrimaryIpv6(server: HetznerServer): string | null {
+  return firstUsableIpv6Address(server.public_net?.ipv6?.ip)
 }
 
 export async function findServerByIpv4(

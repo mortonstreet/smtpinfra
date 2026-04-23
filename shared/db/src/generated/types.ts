@@ -110,6 +110,15 @@ export type ClientDnsNamespace = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type ClientServerSequence = {
+  id: string
+  organizationId: string
+  clientId: string
+  label: string
+  nextIteration: Generated<number>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type CreditTransaction = {
   id: string
   organizationId: string
@@ -137,6 +146,35 @@ export type CsvImport = {
   createdAt: Generated<Timestamp>
   completedAt: Timestamp | null
 }
+export type DeliverabilitySignal = {
+  id: string
+  organizationId: string
+  clientId: string | null
+  serverId: string | null
+  domainId: string | null
+  inboxId: string | null
+  source: string
+  metric: string
+  value: number
+  dimensions: Generated<unknown>
+  occurredAt: Timestamp
+  createdAt: Generated<Timestamp>
+}
+export type DnsTarget = {
+  id: string
+  organizationId: string
+  name: string
+  host: string
+  port: Generated<number>
+  publicIp: string | null
+  encryptedApiKey: string | null
+  nameserverHost: string | null
+  isActive: Generated<boolean>
+  isDefault: Generated<boolean>
+  metadata: Generated<unknown>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Domain = {
   id: string
   organizationId: string
@@ -155,20 +193,6 @@ export type DomainHealth = {
   authStatus: unknown
   metrics: Generated<unknown>
   checkedAt: Timestamp
-  createdAt: Generated<Timestamp>
-}
-export type DeliverabilitySignal = {
-  id: string
-  organizationId: string
-  clientId: string | null
-  serverId: string | null
-  domainId: string | null
-  inboxId: string | null
-  source: string
-  metric: string
-  value: number
-  dimensions: Generated<unknown>
-  occurredAt: Timestamp
   createdAt: Generated<Timestamp>
 }
 export type Email = {
@@ -523,21 +547,6 @@ export type Server = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
-export type DnsTarget = {
-  id: string
-  organizationId: string
-  name: string
-  host: string
-  port: Generated<number>
-  publicIp: string | null
-  encryptedApiKey: string | null
-  nameserverHost: string | null
-  isActive: Generated<boolean>
-  isDefault: Generated<boolean>
-  metadata: Generated<unknown>
-  createdAt: Generated<Timestamp>
-  updatedAt: Timestamp
-}
 export type ServerConnectionLog = {
   id: string
   organizationId: string
@@ -663,6 +672,7 @@ export type DB = {
   campaign_lead: CampaignLead
   client: Client
   client_dns_namespace: ClientDnsNamespace
+  client_server_sequence: ClientServerSequence
   credit_transaction: CreditTransaction
   csv_import: CsvImport
   deliverability_signal: DeliverabilitySignal

@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { withId, withIdAndTimestamps, withTimestamps } from './utils'
 import type {
   DBDnsTarget,
@@ -169,6 +170,59 @@ export const updateClientDnsNamespace = async (
     .where('clientId', '=', clientId)
     .returningAll()
     .executeTakeFirst()
+}
+
+export const reserveClientServerIteration = async (
+  organizationId: string,
+  clientId: string,
+  label: string,
+  minimumIteration: number,
+): Promise<number> => {
+  const now = new Date()
+  const reservation = withId({
+    organizationId,
+    clientId,
+    label,
+    nextIteration: minimumIteration + 1,
+    createdAt: now,
+    updatedAt: now,
+  })
+
+  const result = await sql<{ nextIteration: number }>`
+    insert into client_server_sequence (
+      id,
+      "organizationId",
+      "clientId",
+      label,
+      "nextIteration",
+      "createdAt",
+      "updatedAt"
+    )
+    values (
+      ${reservation.id},
+      ${reservation.organizationId},
+      ${reservation.clientId},
+      ${reservation.label},
+      ${reservation.nextIteration},
+      ${reservation.createdAt},
+      ${reservation.updatedAt}
+    )
+    on conflict ("organizationId", "clientId", label)
+    do update set
+      "nextIteration" = greatest(
+        client_server_sequence."nextIteration",
+        ${minimumIteration}
+      ) + 1,
+      "updatedAt" = ${now}
+    returning "nextIteration"
+  `.execute(db)
+
+  const nextIteration = result.rows[0]?.nextIteration
+  if (!nextIteration) {
+    throw new Error('Failed to reserve client server hostname iteration')
+  }
+
+  return Number(nextIteration) - 1
 }
 
 export const createProvisioningJob = async (

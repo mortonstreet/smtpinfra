@@ -36,6 +36,11 @@ export interface CloudflareUpsertARecordInput {
   comment?: string
 }
 
+export interface CloudflareUpsertDnsRecordInput
+  extends CloudflareUpsertARecordInput {
+  type: 'A' | 'AAAA'
+}
+
 const errorMessage = <T>(body: CloudflareApiResponse<T>) =>
   body.errors
     ?.map((error) => error.message || String(error.code || 'Cloudflare error'))
@@ -139,15 +144,20 @@ async function findDnsRecord(
   return records[0]
 }
 
-export async function upsertARecord(
+export async function upsertDnsRecord(
   apiToken: string,
-  input: CloudflareUpsertARecordInput,
+  input: CloudflareUpsertDnsRecordInput,
 ) {
   const ttl = input.ttl ?? 300
   const proxied = input.proxied ?? false
-  const existing = await findDnsRecord(apiToken, input.zoneId, 'A', input.name)
+  const existing = await findDnsRecord(
+    apiToken,
+    input.zoneId,
+    input.type,
+    input.name,
+  )
   const payload = {
-    type: 'A',
+    type: input.type,
     name: input.name,
     content: input.content,
     ttl,
@@ -177,4 +187,18 @@ export async function upsertARecord(
   )
 
   return { record, action: 'created' as const }
+}
+
+export async function upsertARecord(
+  apiToken: string,
+  input: CloudflareUpsertARecordInput,
+) {
+  return upsertDnsRecord(apiToken, { ...input, type: 'A' })
+}
+
+export async function upsertAaaaRecord(
+  apiToken: string,
+  input: CloudflareUpsertARecordInput,
+) {
+  return upsertDnsRecord(apiToken, { ...input, type: 'AAAA' })
 }

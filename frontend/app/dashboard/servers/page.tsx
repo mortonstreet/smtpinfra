@@ -65,6 +65,25 @@ function toCount(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+function parseServerSshConfig(value: ServerType['sshConfig']) {
+  const raw =
+    typeof value === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(value) as unknown
+          } catch {
+            return null
+          }
+        })()
+      : value
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  return raw as {
+    ipv6Address?: string | null
+    nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
+  }
+}
+
 function ServerCard({
   server,
   clientName,
@@ -83,6 +102,8 @@ function ServerCard({
     server.status === 'warning' || server.status === 'degraded'
   const hasStatusMessage =
     (server.status === 'error' || hasWarningStatus) && server.errorMessage
+  const sshConfig = parseServerSshConfig(server.sshConfig)
+  const nameservers = sshConfig?.nameservers ?? []
 
   return (
     <div className="bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow">
@@ -160,9 +181,22 @@ function ServerCard({
       <div className="flex items-center gap-2 mb-4">
         <StatusBadge status={server.status} />
         <span className="text-xs text-muted-foreground">
-          IP: {server.ipAddress}
+          IPv4: {server.ipAddress}
         </span>
       </div>
+
+      {sshConfig?.ipv6Address || nameservers.length > 0 ? (
+        <div className="mb-4 space-y-1 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+          {sshConfig?.ipv6Address ? (
+            <p className="truncate">IPv6: {sshConfig.ipv6Address}</p>
+          ) : null}
+          {nameservers.length > 0 ? (
+            <p className="truncate">
+              NS: {nameservers.map((nameserver) => nameserver.host).join(', ')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       {hasStatusMessage && (
         <div

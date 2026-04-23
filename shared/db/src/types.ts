@@ -8,6 +8,7 @@ import {
   Notification,
   Client,
   ClientDnsNamespace,
+  ClientServerSequence,
   Integration,
   ApiKey,
   Log,
@@ -84,6 +85,10 @@ export type UpdateDBClient = Updateable<Client>;
 export type DBClientDnsNamespace = Selectable<ClientDnsNamespace>;
 export type InsertDBClientDnsNamespace = Insertable<ClientDnsNamespace>;
 export type UpdateDBClientDnsNamespace = Updateable<ClientDnsNamespace>;
+
+export type DBClientServerSequence = Selectable<ClientServerSequence>;
+export type InsertDBClientServerSequence = Insertable<ClientServerSequence>;
+export type UpdateDBClientServerSequence = Updateable<ClientServerSequence>;
 
 export type DBInfrastructureProvider = Selectable<InfrastructureProvider>;
 export type InsertDBInfrastructureProvider = Insertable<InfrastructureProvider>;

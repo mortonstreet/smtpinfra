@@ -43,8 +43,9 @@ export type ProvisionHetznerMailServerData = {
   providerId?: string
   name?: string
   hostname?: string
-  location?: string
-  serverType?: string
+  nameserverLabel?: string
+  location?: 'ash'
+  serverType?: 'cax11' | 'cx33'
   budgetTier?: 'usd_5' | 'usd_6'
   image?: string
   sshKeyIds?: Array<string | number>
@@ -77,7 +78,7 @@ type ProvisionHetznerMailServerResponse =
       namespace?: {
         id: string
         baseDomain: string
-        nameservers: Array<{ host: string; ip?: string }>
+        nameservers: Array<{ host: string; ip?: string; ipv6?: string }>
         status: string
       }
     }
@@ -207,6 +208,10 @@ export function useProvisioningJobs(filters?: {
       return result.jobs
     },
     enabled: !!orgId,
+    refetchInterval:
+      filters?.status === 'running' || filters?.status === 'pending'
+        ? 1500
+        : false,
   })
 }
 

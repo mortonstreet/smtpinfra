@@ -94,48 +94,49 @@ model Verification {
 }
 
 model Organization {
-  id                   String              @id
-  name                 String
-  slug                 String
-  logo                 String?
-  createdAt            DateTime
-  metadata             String?
-  settings             Json?               // WorkspaceSettings JSON
-  members              Member[]
-  invitations          Invitation[]
-  creditTransactions   CreditTransaction[]
-  clients              Client[]
-  integrations         Integration[]
-  apiKeys              ApiKey[]
-  logs                 Log[]
-  emailSendLogs        EmailSendLog[]
-  serverConnectionLogs ServerConnectionLog[]
-  bounceLogs           BounceLog[]
-  servers              Server[]
-  ipAddresses          IpAddress[]
-  domains              Domain[]
-  inboxes              Inbox[]
+  id                       String                   @id
+  name                     String
+  slug                     String
+  logo                     String?
+  createdAt                DateTime
+  metadata                 String?
+  settings                 Json? // WorkspaceSettings JSON
+  members                  Member[]
+  invitations              Invitation[]
+  creditTransactions       CreditTransaction[]
+  clients                  Client[]
+  integrations             Integration[]
+  apiKeys                  ApiKey[]
+  logs                     Log[]
+  emailSendLogs            EmailSendLog[]
+  serverConnectionLogs     ServerConnectionLog[]
+  bounceLogs               BounceLog[]
+  servers                  Server[]
+  ipAddresses              IpAddress[]
+  domains                  Domain[]
+  inboxes                  Inbox[]
   providerDeliverabilities ProviderDeliverability[]
-  reputationAlerts     ReputationAlert[]
-  lists                List[]
-  leads                Lead[]
-  blockListEntries     BlockListEntry[]
-  unsubscribeEntries   UnsubscribeEntry[]
-  csvImports           CsvImport[]
-  inboundEmails        InboundEmail[]
-  emailThreads         EmailThread[]
-  replyDrafts          ReplyDraft[]
-  campaigns            Campaign[]
-  emails               Email[]
-  uniboxFolders        UniboxFolder[]
-  uniboxSavedViews     UniboxSavedView[]
-  threadLabels         ThreadLabel[]
-  inboxIssues          InboxIssue[]
-  infrastructureProviders InfrastructureProvider[]
-  dnsTargets           DnsTarget[]
-  clientDnsNamespaces  ClientDnsNamespace[]
-  provisioningJobs     ProvisioningJob[]
-  deliverabilitySignals DeliverabilitySignal[]
+  reputationAlerts         ReputationAlert[]
+  lists                    List[]
+  leads                    Lead[]
+  blockListEntries         BlockListEntry[]
+  unsubscribeEntries       UnsubscribeEntry[]
+  csvImports               CsvImport[]
+  inboundEmails            InboundEmail[]
+  emailThreads             EmailThread[]
+  replyDrafts              ReplyDraft[]
+  campaigns                Campaign[]
+  emails                   Email[]
+  uniboxFolders            UniboxFolder[]
+  uniboxSavedViews         UniboxSavedView[]
+  threadLabels             ThreadLabel[]
+  inboxIssues              InboxIssue[]
+  infrastructureProviders  InfrastructureProvider[]
+  dnsTargets               DnsTarget[]
+  clientDnsNamespaces      ClientDnsNamespace[]
+  clientServerSequences    ClientServerSequence[]
+  provisioningJobs         ProvisioningJob[]
+  deliverabilitySignals    DeliverabilitySignal[]
 
   @@unique([slug])
   @@map("organization")
@@ -200,26 +201,27 @@ model CreditTransaction {
 }
 
 model Client {
-  id                    String    @id @default(uuid())
-  organizationId        String
-  name                  String
-  slug                  String
-  description           String?
-  primaryDomain         String?
-  privacyPolicyUrl      String?
-  whoisStatus           String    @default("unknown")
-  smartleadApiKey       String?
-  smartleadIsActive     Boolean   @default(true)
+  id                      String    @id @default(uuid())
+  organizationId          String
+  name                    String
+  slug                    String
+  description             String?
+  primaryDomain           String?
+  privacyPolicyUrl        String?
+  whoisStatus             String    @default("unknown")
+  smartleadApiKey         String?
+  smartleadIsActive       Boolean   @default(true)
   smartleadLastVerifiedAt DateTime?
-  createdAt             DateTime  @default(now())
-  updatedAt             DateTime  @updatedAt
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  servers      Server[]
-  domains      Domain[]
-  inboxes      Inbox[]
-  dnsNamespace ClientDnsNamespace?
-  provisioningJobs ProvisioningJob[]
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  servers               Server[]
+  domains               Domain[]
+  inboxes               Inbox[]
+  dnsNamespace          ClientDnsNamespace?
+  serverSequences       ClientServerSequence[]
+  provisioningJobs      ProvisioningJob[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, slug])
@@ -228,18 +230,18 @@ model Client {
 }
 
 model InfrastructureProvider {
-  id               String    @id @default(cuid())
-  organizationId   String
-  provider         String    // hetzner, ...
-  name             String
-  encryptedApiKey  String
-  config           Json      @default("{}")
-  isActive         Boolean   @default(true)
-  lastVerifiedAt   DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id              String    @id @default(cuid())
+  organizationId  String
+  provider        String // hetzner, ...
+  name            String
+  encryptedApiKey String
+  config          Json      @default("{}")
+  isActive        Boolean   @default(true)
+  lastVerifiedAt  DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
-  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   provisioningJobs ProvisioningJob[]
 
   @@unique([organizationId, provider, name])
@@ -263,7 +265,7 @@ model DnsTarget {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@unique([organizationId, name])
   @@index([organizationId])
@@ -282,22 +284,40 @@ model ClientDnsNamespace {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client         Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
   @@index([organizationId])
   @@index([clientId])
   @@map("client_dns_namespace")
 }
 
+model ClientServerSequence {
+  id             String   @id @default(cuid())
+  organizationId String
+  clientId       String
+  label          String
+  nextIteration  Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, clientId, label])
+  @@index([organizationId])
+  @@index([clientId])
+  @@map("client_server_sequence")
+}
+
 model Notification {
-  id        String    @id @default(uuid())
-  userId    String
-  title     String
-  message   String
-  link      String?
-  readAt    DateTime?
-  
+  id      String    @id @default(uuid())
+  userId  String
+  title   String
+  message String
+  link    String?
+  readAt  DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
 
@@ -318,8 +338,8 @@ model Example {
 model Integration {
   id             String    @id @default(uuid())
   organizationId String
-  provider       String    // 'instantly' | 'smartlead'
-  apiKey         String    // encrypted
+  provider       String // 'instantly' | 'smartlead'
+  apiKey         String // encrypted
   isActive       Boolean   @default(true)
   lastVerifiedAt DateTime?
   createdAt      DateTime  @default(now())
@@ -336,8 +356,8 @@ model ApiKey {
   id             String    @id @default(uuid())
   organizationId String
   name           String
-  keyHash        String    // hashed, only shown once on creation
-  keyPrefix      String    // first 8 chars for identification
+  keyHash        String // hashed, only shown once on creation
+  keyPrefix      String // first 8 chars for identification
   lastUsedAt     DateTime?
   expiresAt      DateTime?
   createdAt      DateTime  @default(now())
@@ -356,8 +376,8 @@ model ApiKey {
 model Log {
   id             String   @id @default(uuid())
   organizationId String
-  level          String   // info, warn, error
-  category       String   // email, server, dns, warmup, campaign, system
+  level          String // info, warn, error
+  category       String // email, server, dns, warmup, campaign, system
   message        String
   metadata       Json     @default("{}")
   createdAt      DateTime @default(now())
@@ -378,8 +398,8 @@ model EmailSendLog {
   campaignId     String?
   toEmail        String
   subject        String?
-  status         String   // sent, delivered, bounced, failed
-  provider       String?  // gmail, outlook, yahoo, other
+  status         String // sent, delivered, bounced, failed
+  provider       String? // gmail, outlook, yahoo, other
   messageId      String?
   errorMessage   String?
   metadata       Json     @default("{}")
@@ -401,9 +421,9 @@ model ServerConnectionLog {
   id             String   @id @default(uuid())
   organizationId String
   serverId       String?
-  connectionType String   // smtp, imap
-  status         String   // success, failed
-  responseTime   Int?     // milliseconds
+  connectionType String // smtp, imap
+  status         String // success, failed
+  responseTime   Int? // milliseconds
   errorMessage   String?
   metadata       Json     @default("{}")
   createdAt      DateTime @default(now())
@@ -422,7 +442,7 @@ model BounceLog {
   organizationId String
   inboxId        String?
   emailSendLogId String?
-  bounceType     String   // hard, soft
+  bounceType     String // hard, soft
   bounceCode     String?
   bounceMessage  String?
   recipientEmail String
@@ -459,12 +479,12 @@ model Server {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  ipAddresses  IpAddress[]
-  domains      Domain[]
-  inboxes      Inbox[]
-  provisioningJobs ProvisioningJob[]
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client                Client?                @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  ipAddresses           IpAddress[]
+  domains               Domain[]
+  inboxes               Inbox[]
+  provisioningJobs      ProvisioningJob[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, hostname])
@@ -476,26 +496,26 @@ model Server {
 }
 
 model ProvisioningJob {
-  id                     String    @id @default(cuid())
-  organizationId          String
-  clientId                String?
-  serverId                String?
+  id                       String    @id @default(cuid())
+  organizationId           String
+  clientId                 String?
+  serverId                 String?
   infrastructureProviderId String?
-  type                    String    // hetzner_mail_server, dns_namespace, ...
-  status                  String    @default("queued")
-  currentStep             String?
-  input                   Json      @default("{}")
-  result                  Json      @default("{}")
-  errorMessage            String?
-  startedAt               DateTime?
-  completedAt             DateTime?
-  createdAt               DateTime  @default(now())
-  updatedAt               DateTime  @updatedAt
+  type                     String // hetzner_mail_server, dns_namespace, ...
+  status                   String    @default("queued")
+  currentStep              String?
+  input                    Json      @default("{}")
+  result                   Json      @default("{}")
+  errorMessage             String?
+  startedAt                DateTime?
+  completedAt              DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 
-  organization            Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client                  Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  server                  Server?       @relation(fields: [serverId], references: [id], onDelete: SetNull)
-  infrastructureProvider  InfrastructureProvider? @relation(fields: [infrastructureProviderId], references: [id], onDelete: SetNull)
+  organization           Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client                 Client?                 @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  server                 Server?                 @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  infrastructureProvider InfrastructureProvider? @relation(fields: [infrastructureProviderId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
   @@index([clientId])
@@ -537,11 +557,11 @@ model Domain {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
-  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  server        Server         @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  client        Client?        @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  inboxes       Inbox[]
-  domainHealths DomainHealth[]
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  server                Server                 @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  client                Client?                @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  inboxes               Inbox[]
+  domainHealths         DomainHealth[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, name])
@@ -568,17 +588,17 @@ model Inbox {
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
 
-  organization    Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  server          Server            @relation(fields: [serverId], references: [id], onDelete: Cascade)
-  domain          Domain            @relation(fields: [domainId], references: [id], onDelete: Cascade)
-  client          Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  warmupStats     WarmupStats[]
-  inboundEmails   InboundEmail[]
-  replyDrafts     ReplyDraft[]
-  campaignInboxes CampaignInbox[]
-  emails          Email[]
-  dailyStats      InboxDailyStats[]
-  issues          InboxIssue[]
+  organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  server                Server                 @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  domain                Domain                 @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  client                Client?                @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  warmupStats           WarmupStats[]
+  inboundEmails         InboundEmail[]
+  replyDrafts           ReplyDraft[]
+  campaignInboxes       CampaignInbox[]
+  emails                Email[]
+  dailyStats            InboxDailyStats[]
+  issues                InboxIssue[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, email])
@@ -671,18 +691,18 @@ model DeliverabilitySignal {
   serverId       String?
   domainId       String?
   inboxId        String?
-  source         String   // smartlead, smtp, imap, dns, blacklist, manual
-  metric         String   // bounce_rate, reply_rate, spam_rate, inbox_rate, complaint_rate, ...
+  source         String // smartlead, smtp, imap, dns, blacklist, manual
+  metric         String // bounce_rate, reply_rate, spam_rate, inbox_rate, complaint_rate, ...
   value          Float
   dimensions     Json     @default("{}")
   occurredAt     DateTime
   createdAt      DateTime @default(now())
 
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  client         Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
-  server         Server?      @relation(fields: [serverId], references: [id], onDelete: SetNull)
-  domain         Domain?      @relation(fields: [domainId], references: [id], onDelete: SetNull)
-  inbox          Inbox?       @relation(fields: [inboxId], references: [id], onDelete: SetNull)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  client       Client?      @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  server       Server?      @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  domain       Domain?      @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  inbox        Inbox?       @relation(fields: [inboxId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
   @@index([clientId])
@@ -790,7 +810,7 @@ model LeadActivity {
 model BlockListEntry {
   id             String   @id @default(uuid())
   organizationId String
-  type           String   // 'email' or 'domain'
+  type           String // 'email' or 'domain'
   value          String
   reason         String?
   addedBy        String?
@@ -851,7 +871,7 @@ model CsvImport {
 // ==========================================
 
 model InboundEmail {
-  id             String    @id @default(cuid())
+  id             String   @id @default(cuid())
   organizationId String
   inboxId        String
   threadId       String
@@ -859,17 +879,17 @@ model InboundEmail {
   toAddress      String
   subject        String
   bodyPreview    String
-  bodyHtml       String?   @db.Text
-  bodyText       String    @db.Text
+  bodyHtml       String?  @db.Text
+  bodyText       String   @db.Text
   messageId      String?
   inReplyTo      String?
   campaignId     String?
   leadId         String?
-  isRead         Boolean   @default(false)
-  isStarred      Boolean   @default(false)
-  isArchived     Boolean   @default(false)
+  isRead         Boolean  @default(false)
+  isStarred      Boolean  @default(false)
+  isArchived     Boolean  @default(false)
   receivedAt     DateTime
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   inbox        Inbox        @relation(fields: [inboxId], references: [id], onDelete: Cascade)
@@ -905,15 +925,15 @@ model EmailThread {
   isTracked      Boolean   @default(true)
   folderId       String?
   leadId         String?
-  campaignIds    String[] @default([])
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  campaignIds    String[]  @default([])
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  folder         UniboxFolder?  @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  inboundEmails  InboundEmail[]
-  replyDrafts    ReplyDraft[]
-  labels         ThreadLabelAssignment[]
+  organization  Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  folder        UniboxFolder?           @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  inboundEmails InboundEmail[]
+  replyDrafts   ReplyDraft[]
+  labels        ThreadLabelAssignment[]
 
   @@index([organizationId])
   @@index([organizationId, contactEmail])
@@ -1084,7 +1104,7 @@ model Email {
   repliedAt           DateTime?
   bouncedAt           DateTime?
   bounceType          String?
-  replyClassification String?   // positive, negative, neutral, ooo
+  replyClassification String? // positive, negative, neutral, ooo
   createdAt           DateTime  @default(now())
 
   organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -1155,7 +1175,7 @@ model ThreadLabel {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  organization Organization            @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   assignments  ThreadLabelAssignment[]
 
   @@unique([organizationId, name])
@@ -1208,7 +1228,7 @@ model InboxIssue {
   id             String    @id @default(cuid())
   organizationId String
   inboxId        String
-  type           String    // connection_failed, auth_error, quota_exceeded, blacklisted, dns_issue
+  type           String // connection_failed, auth_error, quota_exceeded, blacklisted, dns_issue
   severity       String    @default("warning") // info, warning, error, critical
   message        String
   details        Json      @default("{}")

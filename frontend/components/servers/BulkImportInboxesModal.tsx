@@ -129,25 +129,28 @@ function buildPreviewLocalParts(
 function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
   const [expanded, setExpanded] = useState(false)
   const hasInboxFailures = (result.inboxes?.failed ?? 0) > 0
+  const publicDnsVerified = result.publicDnsVerified === true
+  const hasDnsSteps = Boolean(result.dnsSteps?.length)
+  const dnsOk = result.dnsSteps?.every((step) => step.success) ?? false
 
   const statusIcon =
     result.status === 'failed' || hasInboxFailures ? (
       <XCircle className="h-4 w-4 text-red-500" />
-    ) : result.status === 'created' ? (
+    ) : publicDnsVerified ? (
       <CheckCircle2 className="h-4 w-4 text-green-600" />
-    ) : result.status === 'skipped' ? (
-      <AlertTriangle className="h-4 w-4 text-amber-500" />
     ) : (
-      <XCircle className="h-4 w-4 text-red-500" />
+      <AlertTriangle className="h-4 w-4 text-amber-500" />
     )
-
-  const hasDnsSteps = Boolean(result.dnsSteps?.length)
-  const dnsOk = result.dnsSteps?.every((step) => step.success) ?? false
-  const dnsBadgeTone = hasDnsSteps
-    ? dnsOk
-      ? 'bg-green-100 text-green-700'
-      : 'bg-amber-100 text-amber-700'
-    : 'bg-muted text-muted-foreground'
+  const dnsBadgeTone = publicDnsVerified
+    ? 'bg-green-100 text-green-700'
+    : hasDnsSteps && !dnsOk
+      ? 'bg-amber-100 text-amber-700'
+      : 'bg-sky-100 text-sky-700'
+  const dnsBadgeLabel = publicDnsVerified
+    ? 'DNS ready'
+    : hasDnsSteps && !dnsOk
+      ? 'DNS warnings'
+      : 'Waiting for delegation'
 
   return (
     <div className="rounded-lg border border-border">
@@ -172,7 +175,7 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
           <span
             className={`rounded-full px-2 py-0.5 text-xs font-medium ${dnsBadgeTone}`}
           >
-            {hasDnsSteps ? (dnsOk ? 'DNS ready' : 'DNS warnings') : 'DNS saved'}
+            {dnsBadgeLabel}
           </span>
         )}
         {expanded ? (
@@ -244,6 +247,15 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
                     value={result.dnsRecords.a.value}
                   />
                 )}
+                {result.dnsRecords.aaaa?.values?.map((value) => (
+                  <DnsRecordRow
+                    key={value}
+                    label="AAAA"
+                    type="AAAA"
+                    host={result.dnsRecords?.aaaa?.host ?? result.domain}
+                    value={value}
+                  />
+                ))}
                 {result.dnsRecords.mx.map((mx) => (
                   <DnsRecordRow
                     key={mx.host}
@@ -486,6 +498,10 @@ export default function BulkImportInboxesModal({
       const totalInboxes = response.inboxes.created
       const totalDomains = response.domains.created + response.domains.skipped
       const totalFailed = response.domains.failed + response.inboxes.failed
+      const stagedDomains = response.results.filter(
+        (domain) =>
+          domain.status !== 'failed' && domain.publicDnsVerified === false,
+      ).length
 
       if (totalFailed > 0) {
         const message =
@@ -498,6 +514,20 @@ export default function BulkImportInboxesModal({
         } else {
           toast.error(message)
         }
+        return
+      }
+
+      if (stagedDomains > 0 && totalInboxes === 0) {
+        toast.success(
+          `Staged ${stagedDomains} domain${stagedDomains === 1 ? '' : 's'}. Update registrar nameservers, then rerun import to create inboxes.`,
+        )
+        return
+      }
+
+      if (stagedDomains > 0) {
+        toast.warning(
+          `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}; ${stagedDomains} domain${stagedDomains === 1 ? '' : 's'} still waiting for nameserver delegation.`,
+        )
         return
       }
 

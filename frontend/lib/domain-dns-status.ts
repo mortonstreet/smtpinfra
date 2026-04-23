@@ -32,6 +32,7 @@ export type DomainDnsStatus = {
     error?: string
     code?: string
     nameservers?: string[]
+    expectedNameservers?: string[]
     checkedAt?: string
   }
 }
@@ -67,8 +68,14 @@ export function getDomainDnsStatusSummary(
   const dnsStatus = parseDomainDnsStatus(dnsStatusValue)
   const authRecords = [dnsStatus.spf, dnsStatus.dkim, dnsStatus.dmarc]
   const allAuthVerified = authRecords.every((record) => record?.verified)
+  const delegationSatisfied =
+    dnsStatus.delegation?.verified !== false &&
+    (dnsStatus.delegation?.verified === true || !dnsStatus.delegation)
 
-  if (verifiedAt || dnsStatus.publicDnsVerified || allAuthVerified) {
+  if (
+    delegationSatisfied &&
+    (verifiedAt || dnsStatus.publicDnsVerified || allAuthVerified)
+  ) {
     return { state: 'verified', label: 'Verified' }
   }
 
@@ -89,8 +96,12 @@ export function getDomainDnsStatusSummary(
     dnsStatus.delegation?.verified === false &&
     Boolean(dnsStatus.delegation.error || dnsStatus.delegation.code)
 
-  if (hasAuthCheck && (hasAuthFailure || hasDelegationFailure)) {
-    return { state: 'public_dns_failed', label: 'Public DNS failed' }
+  if (hasDelegationFailure) {
+    return { state: 'public_dns_pending', label: 'Waiting for delegation' }
+  }
+
+  if (hasAuthCheck && hasAuthFailure) {
+    return { state: 'public_dns_pending', label: 'Public DNS pending' }
   }
 
   if (dnsStatus.provisioned) {

@@ -78,7 +78,8 @@ type ParsedSshConfig = {
   port?: number
   username?: string
   pdnsApiKey?: string
-  nameservers?: Array<{ host: string; ip?: string }>
+  dnsAuthority?: 'shared' | 'local'
+  nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
   mailboxAddCommand?: string
   mailboxRemoveCommand?: string
 }
@@ -103,7 +104,7 @@ export interface ServerProvisioningTestResult {
     host: string
     port: number
   }
-  nameservers: Array<{ host: string; ip?: string }>
+  nameservers: Array<{ host: string; ip?: string; ipv6?: string }>
   steps: ServerProvisioningTestStep[]
 }
 
@@ -190,6 +191,7 @@ type DnsAuthRecordStatus = {
 type DnsDelegationStatus = {
   verified: boolean
   nameservers?: string[]
+  expectedNameservers?: string[]
   error?: string
   code?: string
   checkedAt: string
@@ -202,6 +204,13 @@ type DomainDnsVerificationStatus = {
   delegation: DnsDelegationStatus
   publicDnsVerified: boolean
   publicDnsCheckedAt: string
+}
+
+type DomainInboxActivationState = 'ready' | 'pending' | 'failed'
+
+type DomainInboxActivationStatus = {
+  state: DomainInboxActivationState
+  detail?: string
 }
 
 interface ResolvedImapCredentials {
@@ -308,6 +317,120 @@ function summarizeNameservers(value: unknown, hostname?: string | null) {
       : 'Platform defaults'
   }
   return nameservers.map((nameserver) => nameserver.host).join(', ')
+}
+
+function normalizeNameserverHost(value: string) {
+  return value.trim().toLowerCase().replace(/\.+$/, '')
+}
+
+function uniqueNameserverHosts(values: Array<string | null | undefined>) {
+  return Array.from(
+    new Set(
+      values
+        .map((value) => (typeof value === 'string' ? value : undefined))
+        .filter(Boolean)
+        .map((value) => normalizeNameserverHost(value!)),
+    ),
+  )
+}
+
+function escapeRegex(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function hasDedicatedServerNameservers(nameservers: string[]) {
+  if (nameservers.length === 0) return false
+
+  const platformZone = escapeRegex(
+    normalizeNameserverHost(config.platformDns.zone),
+  )
+  const dedicatedPattern = new RegExp(
+    `^ns-[a-z0-9-]+-[12]\\.${platformZone}$`,
+  )
+
+  return nameservers.every((host) => dedicatedPattern.test(host))
+}
+
+function serverUsesLocalAuthoritativeDns(
+  server:
+    | Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'>
+    | { hostname: string; ipAddress?: string | null; sshConfig?: unknown },
+) {
+  const sshConfig = parseSshConfig(server.sshConfig)
+
+  if (sshConfig?.dnsAuthority === 'local') return true
+  if (sshConfig?.dnsAuthority === 'shared') return false
+
+  const nameservers =
+    resolveMailServerNameservers(
+      server.hostname,
+      server.ipAddress ?? null,
+      sshConfig?.nameservers,
+    ) ?? []
+
+  return hasDedicatedServerNameservers(
+    uniqueNameserverHosts(nameservers.map((nameserver) => nameserver.host)),
+  )
+}
+
+function getStoredDomainNameserverHosts(domain: {
+  dnsRecords?: unknown
+  dnsStatus?: unknown
+}) {
+  const dnsRecords = parseRecordObject(domain.dnsRecords)
+  const recordNameservers = Array.isArray(dnsRecords.nameservers)
+    ? dnsRecords.nameservers
+    : []
+  const storedNameservers = recordNameservers
+    .map((nameserver) =>
+      nameserver &&
+      typeof nameserver === 'object' &&
+      typeof (nameserver as { host?: unknown }).host === 'string'
+        ? (nameserver as { host: string }).host
+        : undefined,
+    )
+    .filter(Boolean) as string[]
+
+  if (storedNameservers.length > 0) {
+    return uniqueNameserverHosts(storedNameservers)
+  }
+
+  const dnsStatus = parseRecordObject(domain.dnsStatus)
+  const delegation = getNestedStatus(dnsStatus.delegation)
+  const expectedNameservers = Array.isArray(delegation.expectedNameservers)
+    ? delegation.expectedNameservers
+    : []
+
+  return uniqueNameserverHosts(
+    expectedNameservers.filter(
+      (nameserver): nameserver is string => typeof nameserver === 'string',
+    ),
+  )
+}
+
+function resolveExpectedServerNameservers(
+  server?: Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'> | null,
+) {
+  if (!server) return []
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const nameservers =
+    resolveMailServerNameservers(
+      server.hostname,
+      server.ipAddress ?? null,
+      sshConfig?.nameservers,
+    ) ?? []
+
+  return uniqueNameserverHosts(nameservers.map((nameserver) => nameserver.host))
+}
+
+function resolveExpectedDomainNameservers(
+  domain: { dnsRecords?: unknown; dnsStatus?: unknown },
+  server?: Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'> | null,
+) {
+  const storedNameservers = getStoredDomainNameserverHosts(domain)
+  if (storedNameservers.length > 0) return storedNameservers
+  return resolveExpectedServerNameservers(server)
 }
 
 const DNS_PROBE_TIMEOUT_MS = 3000
@@ -447,23 +570,26 @@ async function probeUdpDnsPort(
 }
 
 function getNameserverProbeTargets(
-  nameservers: Array<{ host: string; ip?: string }>,
+  nameservers: Array<{ host: string; ip?: string; ipv6?: string }>,
 ) {
   const targets = new Map<string, NameserverProbeTarget>()
 
   for (const nameserver of nameservers) {
     const host = nameserver.host.trim()
-    const target = nameserver.ip?.trim() || host
-    if (!host || !target) continue
+    const addresses = [nameserver.ip, nameserver.ipv6]
+      .map((ip) => ip?.trim())
+      .filter((ip): ip is string => Boolean(ip))
+    const probeTargets = addresses.length > 0 ? addresses : [host]
 
-    const label = nameserver.ip?.trim()
-      ? `${host} (${nameserver.ip.trim()})`
-      : host
-    const existing = targets.get(target)
-    if (existing) {
-      existing.labels.push(label)
-    } else {
-      targets.set(target, { target, labels: [label] })
+    for (const target of probeTargets) {
+      if (!host || !target) continue
+      const label = target === host ? host : `${host} (${target})`
+      const existing = targets.get(target)
+      if (existing) {
+        existing.labels.push(label)
+      } else {
+        targets.set(target, { target, labels: [label] })
+      }
     }
   }
 
@@ -471,7 +597,7 @@ function getNameserverProbeTargets(
 }
 
 async function checkAdvertisedNameserverReachability(
-  nameservers: Array<{ host: string; ip?: string }>,
+  nameservers: Array<{ host: string; ip?: string; ipv6?: string }>,
 ): Promise<ServerProvisioningTestStep | null> {
   const targets = getNameserverProbeTargets(nameservers)
   if (targets.length === 0) return null
@@ -594,11 +720,15 @@ function getNestedStatus(value: unknown) {
 function isDomainPublicDnsVerified(domain: { dnsStatus?: unknown }) {
   const dnsStatus = parseRecordObject(domain.dnsStatus)
   const verifiedAt = (domain as { verifiedAt?: unknown }).verifiedAt
+  const delegation = getNestedStatus(dnsStatus.delegation)
+  const delegationSatisfied =
+    Object.keys(delegation).length === 0 || delegation.verified === true
 
   return Boolean(
     verifiedAt ||
       dnsStatus.publicDnsVerified === true ||
-      (getNestedStatus(dnsStatus.spf).verified === true &&
+      (delegationSatisfied &&
+        getNestedStatus(dnsStatus.spf).verified === true &&
         getNestedStatus(dnsStatus.dkim).verified === true &&
         getNestedStatus(dnsStatus.dmarc).verified === true),
   )
@@ -636,6 +766,13 @@ function summarizePublicDnsFailure(domain: { dnsStatus?: unknown }) {
   const dnsStatus = parseRecordObject(domain.dnsStatus)
   const messages: string[] = []
 
+  const delegation = getNestedStatus(dnsStatus.delegation)
+  const delegationError =
+    getStringValue(delegation.error) ?? getStringValue(delegation.code)
+  if (delegation.verified === false && delegationError) {
+    return `Delegation: ${delegationError}`
+  }
+
   for (const key of ['spf', 'dkim', 'dmarc'] as const) {
     const record = getNestedStatus(dnsStatus[key])
     const error = getStringValue(record.error) ?? getStringValue(record.code)
@@ -644,17 +781,75 @@ function summarizePublicDnsFailure(domain: { dnsStatus?: unknown }) {
     }
   }
 
-  const delegation = getNestedStatus(dnsStatus.delegation)
-  const delegationError =
-    getStringValue(delegation.error) ?? getStringValue(delegation.code)
-  if (delegation.verified === false && delegationError) {
-    messages.push(`Delegation: ${delegationError}`)
-  }
-
   const provisioningFailure = getStoredDomainProvisioningFailure(domain)
   if (provisioningFailure) messages.push(`Provisioning: ${provisioningFailure}`)
 
   return messages.join('; ')
+}
+
+function describeDomainInboxActivationPending(
+  domain: { dnsRecords?: unknown; dnsStatus?: unknown },
+  server?: Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'> | null,
+) {
+  const nameservers = resolveExpectedDomainNameservers(domain, server)
+  const nameserverInstruction =
+    nameservers.length > 0
+      ? `Waiting for registrar nameserver delegation to ${nameservers.join(', ')}.`
+      : 'Waiting for registrar nameserver delegation and public DNS propagation.'
+  const publicDnsDetail = summarizePublicDnsFailure(domain)
+
+  if (!publicDnsDetail) return nameserverInstruction
+  if (publicDnsDetail.startsWith('Delegation:')) {
+    return `${nameserverInstruction} ${publicDnsDetail}`
+  }
+
+  return `${nameserverInstruction} ${publicDnsDetail}`
+}
+
+function getDomainInboxActivationStatus(
+  domain: { dnsRecords?: unknown; dnsStatus?: unknown },
+  server?: Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'> | null,
+  provisioning?: DomainProvisionResult,
+): DomainInboxActivationStatus {
+  const provisioningFailure = getDomainProvisioningBlockReason(
+    domain,
+    provisioning,
+  )
+  if (provisioningFailure) {
+    return {
+      state: 'failed',
+      detail: provisioningFailure,
+    }
+  }
+
+  if (isDomainPublicDnsVerified(domain)) {
+    return { state: 'ready' }
+  }
+
+  return {
+    state: 'pending',
+    detail: describeDomainInboxActivationPending(domain, server),
+  }
+}
+
+function shouldRefreshDomainProvisioning(
+  domain: { dnsRecords?: unknown; dnsStatus?: unknown },
+  server?: Pick<ServerRecord, 'hostname' | 'ipAddress' | 'sshConfig'> | null,
+) {
+  const dnsRecords = parseRecordObject(domain.dnsRecords)
+  const dnsStatus = parseRecordObject(domain.dnsStatus)
+  const hasNameservers =
+    Array.isArray(dnsRecords.nameservers) && dnsRecords.nameservers.length > 0
+
+  if (dnsStatus.provisioned !== true || !hasNameservers) {
+    return true
+  }
+
+  return Boolean(
+    server &&
+      serverUsesLocalAuthoritativeDns(server) &&
+      !isDomainPublicDnsVerified(domain),
+  )
 }
 
 async function ensureDomainDnsReadyForSmartlead(
@@ -1853,8 +2048,8 @@ ufw allow 443/tcp
 
 postmap /etc/postfix/virtual/domains
 postmap /etc/postfix/virtual/mailboxes
-systemctl enable postfix dovecot opendkim pdns rspamd fail2ban rsyslog
-systemctl restart postfix dovecot opendkim pdns rspamd fail2ban rsyslog
+systemctl enable postfix dovecot opendkim opendmarc pdns rspamd fail2ban rsyslog
+systemctl restart postfix dovecot opendkim opendmarc pdns rspamd fail2ban rsyslog
 
 ufw allow 22/tcp
 ufw allow 53/tcp
@@ -2602,7 +2797,7 @@ export const testServerProvisioning = async (
       step: 'mail_health',
       command: 'sudo -n /usr/local/bin/smtpinfra-mail-health',
       detail:
-        'Rspamd, Fail2ban, TLS configuration, and Postfix queue probe are installed',
+        'Postfix, Dovecot, OpenDKIM, OpenDMARC, Rspamd, Fail2ban, TLS, and queue probes are installed',
     },
   ]
 
@@ -2909,7 +3104,7 @@ export const bootstrapExistingServer = async (
       success: result.code === 0,
       detail:
         result.code === 0
-          ? 'Postfix, Dovecot, OpenDKIM, PowerDNS, Rspamd, Fail2ban, TLS automation, queue health probe, firewall rules, and mailbox scripts installed'
+          ? 'Postfix, Dovecot, OpenDKIM, OpenDMARC, PowerDNS, Rspamd, Fail2ban, TLS automation, queue health probe, firewall rules, and mailbox scripts installed'
           : undefined,
       ...(result.code !== 0
         ? {
@@ -3085,6 +3280,7 @@ export const completeDomainProvisioning = async (
       ],
       dnsRecords: {
         a: null,
+        aaaa: null,
         nameservers: [],
         spf: '',
         dkim: null,
@@ -3110,6 +3306,9 @@ export const completeDomainProvisioning = async (
   const dnsRecords: Record<string, unknown> = { ...(data.dnsRecords || {}) }
   if (result.dnsRecords.a) {
     dnsRecords.a = result.dnsRecords.a
+  }
+  if (result.dnsRecords.aaaa) {
+    dnsRecords.aaaa = result.dnsRecords.aaaa
   }
   if (result.dnsRecords.nameservers.length > 0) {
     dnsRecords.nameservers = result.dnsRecords.nameservers
@@ -3181,7 +3380,7 @@ export const completeDomainProvisioning = async (
       organizationId: data.organizationId,
       level: 'info',
       category: 'server',
-      message: `DNS fully provisioned for "${data.name}" (shared DNS + DKIM + OpenDKIM + Postfix)`,
+      message: `DNS fully provisioned for "${data.name}" (authoritative DNS + DKIM + OpenDKIM + Postfix)`,
       metadata: { domainId, dkimSelector: result.dkimSelector },
     })
   }
@@ -3348,7 +3547,7 @@ export const deleteDomain = async (
       metadata: { domainId },
     })
 
-    // Deprovision shared DNS zone and mail-server OpenDKIM/Postfix config.
+    // Deprovision the authoritative DNS zone and mail-server OpenDKIM/Postfix config.
     deprovisionDomainDns(organizationId, domain.serverId, domain.name).catch(
       (err) => {
         logger.warn(
@@ -3436,22 +3635,57 @@ async function resolveTxtStrings(
 async function resolveDelegation(
   domainName: string,
   checkedAt: string,
+  expectedNameservers: string[] = [],
 ): Promise<DnsDelegationStatus> {
   try {
-    const nameservers = await dns.resolveNs(domainName)
-    return nameservers.length > 0
-      ? { verified: true, nameservers, checkedAt }
-      : {
+    const nameservers = uniqueNameserverHosts(await dns.resolveNs(domainName))
+    if (nameservers.length === 0) {
+      return {
+        verified: false,
+        error: `No NS records found for ${domainName}`,
+        ...(expectedNameservers.length > 0
+          ? { expectedNameservers }
+          : {}),
+        checkedAt,
+      }
+    }
+
+    if (expectedNameservers.length > 0) {
+      const normalizedExpected = uniqueNameserverHosts(expectedNameservers)
+      const matches =
+        nameservers.length === normalizedExpected.length &&
+        nameservers.every((nameserver) =>
+          normalizedExpected.includes(nameserver),
+        )
+
+      if (!matches) {
+        return {
           verified: false,
-          error: `No NS records found for ${domainName}`,
+          nameservers,
+          expectedNameservers: normalizedExpected,
+          error: `Expected ${normalizedExpected.join(', ')} but found ${nameservers.join(', ')}`,
           checkedAt,
         }
+      }
+    }
+
+    return {
+      verified: true,
+      nameservers,
+      ...(expectedNameservers.length > 0
+        ? { expectedNameservers: uniqueNameserverHosts(expectedNameservers) }
+        : {}),
+      checkedAt,
+    }
   } catch (error) {
     const described = describeDnsLookupError('NS', domainName, error)
     return {
       verified: false,
       error: described.message,
       code: described.code,
+      ...(expectedNameservers.length > 0
+        ? { expectedNameservers: uniqueNameserverHosts(expectedNameservers) }
+        : {}),
       checkedAt,
     }
   }
@@ -3509,6 +3743,8 @@ export const verifyDomainDns = async (
   const existingDnsStatus = parseRecordObject(domain.dnsStatus)
   const storedDnsRecords = parseRecordObject(domain.dnsRecords)
   const storedSelector = getStoredDkimSelector(storedDnsRecords)
+  const server = await serverRepository.findById(organizationId, domain.serverId)
+  const expectedNameservers = resolveExpectedDomainNameservers(domain, server)
 
   const dnsStatus: DomainDnsVerificationStatus = {
     spf: baseDnsRecordStatus(domainName, checkedAt),
@@ -3520,7 +3756,11 @@ export const verifyDomainDns = async (
       storedSelector,
     ),
     dmarc: baseDnsRecordStatus(`_dmarc.${domainName}`, checkedAt),
-    delegation: await resolveDelegation(domainName, checkedAt),
+    delegation: await resolveDelegation(
+      domainName,
+      checkedAt,
+      expectedNameservers,
+    ),
     publicDnsVerified: false,
     publicDnsCheckedAt: checkedAt,
   }
@@ -3640,6 +3880,7 @@ export const verifyDomainDns = async (
 
   // Determine overall verification status
   const allVerified =
+    dnsStatus.delegation.verified &&
     dnsStatus.spf.verified &&
     dnsStatus.dkim.verified &&
     dnsStatus.dmarc.verified
@@ -3650,7 +3891,7 @@ export const verifyDomainDns = async (
     organizationId,
     level: allVerified ? 'info' : 'warning',
     category: 'server',
-    message: `DNS verification for "${domainName}": SPF=${dnsStatus.spf.verified}, DKIM=${dnsStatus.dkim.verified}, DMARC=${dnsStatus.dmarc.verified}`,
+    message: `DNS verification for "${domainName}": NS=${dnsStatus.delegation.verified}, SPF=${dnsStatus.spf.verified}, DKIM=${dnsStatus.dkim.verified}, DMARC=${dnsStatus.dmarc.verified}`,
     metadata: { domainId, dnsStatus },
   })
 
@@ -3775,7 +4016,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
 
       if (existing) {
         if (data.skipExisting) {
-          const existingDomain =
+          let existingDomain =
             client &&
             (existing as { clientId?: string | null }).clientId !== client.id
               ? ((await domainRepository.update(
@@ -3801,17 +4042,57 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
             )
           }
 
-          const provisioningBlockReason = autoCreateInboxes
-            ? getDomainProvisioningBlockReason(existingDomain)
+          let existingProvisioning: DomainProvisionResult | undefined
+          if (
+            autoCreateInboxes &&
+            shouldRefreshDomainProvisioning(existingDomain, existingServer)
+          ) {
+            const reprovisioned = await reprovisionDomain(
+              data.organizationId,
+              existingDomain.id,
+            )
+            existingDomain =
+              (reprovisioned.domain as DomainRecord | undefined) ??
+              existingDomain
+            existingProvisioning = reprovisioned.provisioning
+          }
+
+          const activationStatus = autoCreateInboxes
+            ? getDomainInboxActivationStatus(
+                existingDomain,
+                existingServer,
+                existingProvisioning,
+              )
             : undefined
-          if (provisioningBlockReason) {
+          if (activationStatus?.state === 'failed') {
             failed += 1
             results.push({
               rowNumber,
               domain: domainName,
               serverId: existingDomain.serverId,
               status: 'failed',
-              detail: `Domain already exists, but DNS provisioning is not ready: ${provisioningBlockReason}. Inbox creation skipped.`,
+              detail: `Domain already exists, but DNS provisioning is not ready: ${activationStatus.detail}. Inbox creation skipped.`,
+            })
+            continue
+          }
+
+          if (autoCreateInboxes) {
+            existingDomain =
+              (await verifyDomainDns(data.organizationId, existingDomain.id)) ??
+              existingDomain
+          }
+
+          const verifiedActivationStatus = autoCreateInboxes
+            ? getDomainInboxActivationStatus(existingDomain, existingServer)
+            : undefined
+          if (verifiedActivationStatus?.state === 'pending') {
+            skipped += 1
+            results.push({
+              rowNumber,
+              domain: domainName,
+              serverId: existingDomain.serverId,
+              status: 'skipped',
+              detail: `Domain already exists. ${verifiedActivationStatus.detail} Inbox creation skipped for now.`,
             })
             continue
           }
@@ -3852,20 +4133,42 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           name: domainName,
         })
 
-        const provisioningBlockReason = getDomainProvisioningBlockReason(
+        const activationStatus = getDomainInboxActivationStatus(
           domain,
+          server,
           provisioning,
         )
-        if (provisioningBlockReason) {
+        if (activationStatus.state === 'failed') {
           failed += 1
           results.push({
             rowNumber,
             domain: domain.name,
             serverId: domain.serverId,
             status: 'failed',
-            detail: `Domain created, but DNS provisioning is not ready: ${provisioningBlockReason}.${
+            detail: `Domain created, but DNS provisioning is not ready: ${activationStatus.detail}.${
               autoCreateInboxes ? ' Inbox creation skipped.' : ''
             }`,
+            provisioning,
+          })
+          continue
+        }
+
+        const verifiedDomain =
+          autoCreateInboxes
+            ? ((await verifyDomainDns(data.organizationId, domain.id)) ?? domain)
+            : domain
+        const verifiedActivationStatus = autoCreateInboxes
+          ? getDomainInboxActivationStatus(verifiedDomain, server, provisioning)
+          : activationStatus
+
+        if (autoCreateInboxes && verifiedActivationStatus.state === 'pending') {
+          created += 1
+          results.push({
+            rowNumber,
+            domain: verifiedDomain.name,
+            serverId: verifiedDomain.serverId,
+            status: 'created',
+            detail: `Domain created and DNS staged. ${verifiedActivationStatus.detail} Inbox creation skipped for now.`,
             provisioning,
           })
           continue
@@ -3877,7 +4180,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
               rowNumber,
               row,
               server,
-              domain,
+              domain: verifiedDomain,
               ...(client ? { client } : {}),
               request: data,
             })
@@ -3890,8 +4193,8 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           : 'Domain created; provisioning reported warnings'
         results.push({
           rowNumber,
-          domain: domain.name,
-          serverId: domain.serverId,
+          domain: verifiedDomain.name,
+          serverId: verifiedDomain.serverId,
           status: 'created',
           detail: appendInboxSummary(detail, inboxes),
           provisioning,
@@ -4103,17 +4406,34 @@ async function createInboxRecord(data: CreateInboxRequest) {
     throw new Error('Domain does not belong to the selected server')
   }
 
-  const domainProvisioningFailure = getDomainProvisioningBlockReason(domain)
-  if (domainProvisioningFailure) {
+  const activationStatus = getDomainInboxActivationStatus(domain, server)
+  if (activationStatus.state === 'failed') {
     throw new Error(
-      `Domain DNS provisioning is not ready for ${domain.name}: ${domainProvisioningFailure}. Re-run DNS provisioning before creating inboxes.`,
+      `Domain DNS provisioning is not ready for ${domain.name}: ${activationStatus.detail}. Re-run DNS provisioning before creating inboxes.`,
+    )
+  }
+
+  const verifiedDomain =
+    activationStatus.state === 'ready'
+      ? domain
+      : ((await verifyDomainDns(data.organizationId, data.domainId)) ?? domain)
+  const verifiedActivationStatus = getDomainInboxActivationStatus(
+    verifiedDomain,
+    server,
+  )
+  if (verifiedActivationStatus.state !== 'ready') {
+    throw new Error(
+      `Domain DNS is not ready for inbox creation on ${domain.name}: ${
+        verifiedActivationStatus.detail ??
+        'wait for nameserver delegation and public DNS verification'
+      }`,
     )
   }
 
   const clientId = await ensureClientExists(
     data.organizationId,
     data.clientId ??
-      (domain as { clientId?: string | null }).clientId ??
+      (verifiedDomain as { clientId?: string | null }).clientId ??
       (server as { clientId?: string | null }).clientId ??
       null,
   )
@@ -4339,6 +4659,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     domainRepository.findAll(data.organizationId),
     clientRepository.findAll(data.organizationId),
   ])
+  const serverById = new Map(servers.map((item) => [item.id, item]))
 
   const server = servers.find((s) => s.id === data.serverId)
   if (!server) {
@@ -4360,6 +4681,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     domain: string
     status: 'created' | 'skipped' | 'failed'
     detail: string
+    publicDnsVerified?: boolean
     dnsRecords?: DomainProvisionResult['dnsRecords']
     dnsSteps?: DomainProvisionResult['steps']
     inboxes?: {
@@ -4382,6 +4704,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
   for (const domainName of uniqueDomains) {
     try {
       let domain = existingDomainByName.get(domainName)
+      let effectiveServer = server
       let provisioning: DomainProvisionResult | undefined
       let domainStatus: 'created' | 'skipped' = 'created'
 
@@ -4401,6 +4724,18 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
             })) ?? domain
         }
 
+        effectiveServer = serverById.get(domain.serverId) ?? server
+
+        if (shouldRefreshDomainProvisioning(domain, effectiveServer)) {
+          const reprovisioned = await reprovisionDomain(
+            data.organizationId,
+            domain.id,
+          )
+          domain =
+            (reprovisioned.domain as DomainRecord | undefined) ?? domain
+          provisioning = reprovisioned.provisioning
+        }
+
         domainStatus = 'skipped'
       } else {
         const { domain: created, provisioning: prov } =
@@ -4417,30 +4752,69 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         provisioning = prov
         existingDomainByName.set(domainName, domain)
 
-        const provisioningBlockReason = getDomainProvisioningBlockReason(
-          domain,
-          provisioning,
-        )
-        if (provisioningBlockReason) {
-          domainsFailed += 1
-          results.push({
-            domain: domainName,
-            status: 'failed',
-            detail: `Domain created, but DNS provisioning is not ready: ${provisioningBlockReason}. Inbox creation skipped.`,
-            dnsRecords: provisioning.dnsRecords,
-            dnsSteps: provisioning.steps,
-          })
-          continue
-        }
-
         domainsCreated += 1
       }
 
-      const provisioningBlockReason = getDomainProvisioningBlockReason(domain)
-      if (provisioningBlockReason) {
-        throw new Error(
-          `Domain DNS provisioning is not ready: ${provisioningBlockReason}. Re-run DNS provisioning before creating inboxes.`,
+      const activationStatus = getDomainInboxActivationStatus(
+        domain,
+        effectiveServer,
+        provisioning,
+      )
+      if (activationStatus.state === 'failed') {
+        domainsFailed += 1
+        results.push({
+          domain: domainName,
+          status: 'failed',
+          detail: `Domain DNS provisioning is not ready: ${activationStatus.detail}. Inbox creation skipped.`,
+          ...(provisioning?.dnsRecords ? { dnsRecords: provisioning.dnsRecords } : {}),
+          ...(provisioning?.steps ? { dnsSteps: provisioning.steps } : {}),
+        })
+        continue
+      }
+
+      domain =
+        (await verifyDomainDns(data.organizationId, domain.id)) ?? domain
+      const verifiedActivationStatus = getDomainInboxActivationStatus(
+        domain,
+        effectiveServer,
+        provisioning,
+      )
+
+      if (verifiedActivationStatus.state === 'pending') {
+        if (domainStatus === 'skipped') {
+          domainsSkipped += 1
+        }
+
+        let dnsRecords = provisioning?.dnsRecords
+        if (!dnsRecords) {
+          const storedRecords = parseRecordObject(
+            (domain as { dnsRecords?: unknown }).dnsRecords,
+          )
+          if (storedRecords) {
+            dnsRecords = storedRecords as DomainProvisionResult['dnsRecords']
+          }
+        }
+        const storedDnsStatus = parseRecordObject(
+          (domain as { dnsStatus?: unknown }).dnsStatus,
         )
+        const storedDnsSteps = Array.isArray(storedDnsStatus.provisionSteps)
+          ? (storedDnsStatus.provisionSteps as DomainProvisionResult['steps'])
+          : undefined
+        const dnsSteps = provisioning?.steps ?? storedDnsSteps
+
+        results.push({
+          domain: domainName,
+          status: domainStatus,
+          detail: `${
+            domainStatus === 'created'
+              ? 'Domain created and DNS staged.'
+              : 'Domain already exists.'
+          } ${verifiedActivationStatus.detail} Inbox creation skipped for now.`,
+          publicDnsVerified: false,
+          ...(dnsRecords ? { dnsRecords } : {}),
+          ...(dnsSteps ? { dnsSteps } : {}),
+        })
+        continue
       }
 
       if (domainStatus === 'skipped') {
@@ -4452,7 +4826,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         organizationId: data.organizationId,
         rowNumber: 0,
         row: {},
-        server,
+        server: effectiveServer,
         domain,
         ...(client ? { client } : {}),
         request: {
@@ -4495,6 +4869,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
         domain: domainName,
         status: domainStatus,
         detail: appendInboxSummary(detail, inboxResult),
+        publicDnsVerified: true,
         ...(dnsRecords ? { dnsRecords } : {}),
         ...(dnsSteps ? { dnsSteps } : {}),
         inboxes: {

@@ -8,6 +8,23 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { authClient } from "@/lib/auth-client";
 import { ArrowRight, Pencil } from "lucide-react";
 
+function getErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error && error.message) {
+    return error.message;
+  }
+
+  if (
+    error &&
+    typeof error === "object" &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+
+  return fallback;
+}
+
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -31,11 +48,16 @@ function LoginPageContent() {
 
   // Always do a fresh server-side session check on mount to avoid stale cache issues
   useEffect(() => {
-    authClient.getSession().then(({ data }) => {
-      if (data?.session) {
-        router.replace(redirectUrl || "/dashboard");
-      }
-    });
+    authClient
+      .getSession()
+      .then(({ data }) => {
+        if (data?.session) {
+          router.replace(redirectUrl || "/dashboard");
+        }
+      })
+      .catch(() => {
+        // Do not block login UI if the session probe fails.
+      });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -61,11 +83,16 @@ function LoginPageContent() {
 
       setIsLoading(true);
       try {
-        // Always check for a live session before sending OTP — catches stale-cache scenarios
-        const { data: liveSession } = await authClient.getSession();
-        if (liveSession?.session) {
-          router.replace(redirectUrl || "/dashboard");
-          return;
+        // This session probe is only an optimization. If it fails, continue
+        // with OTP sign-in instead of blocking the login flow.
+        try {
+          const { data: liveSession } = await authClient.getSession();
+          if (liveSession?.session) {
+            router.replace(redirectUrl || "/dashboard");
+            return;
+          }
+        } catch {
+          // Continue to OTP send even if session introspection is unavailable.
         }
 
         const result = await authClient.emailOtp.sendVerificationOtp({
@@ -78,8 +105,8 @@ function LoginPageContent() {
           setStep("otp");
           setResendCountdown(30);
         }
-      } catch {
-        toast.error("An error occurred. Please try again.");
+      } catch (error) {
+        toast.error(getErrorMessage(error, "An error occurred. Please try again."));
       } finally {
         setIsLoading(false);
       }
@@ -109,8 +136,8 @@ function LoginPageContent() {
           router.push("/dashboard");
         }
       }
-    } catch {
-      toast.error("An error occurred. Please try again.");
+    } catch (error) {
+      toast.error(getErrorMessage(error, "An error occurred. Please try again."));
     } finally {
       setIsLoading(false);
     }

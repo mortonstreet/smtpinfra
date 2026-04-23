@@ -171,11 +171,31 @@ const parsePowerDnsTargets = (value?: string) => {
     }))
 }
 
-const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
-  if (corsOrigin === '*') return [env.FRONTEND_URL]
-  if (Array.isArray(corsOrigin)) return corsOrigin
-  return [corsOrigin]
+const resolveCorsOrigin = (
+  corsOrigin: string | string[],
+): string | string[] => {
+  if (corsOrigin === '*') {
+    return env.FRONTEND_URL
+  }
+
+  if (!Array.isArray(corsOrigin)) {
+    return corsOrigin
+  }
+
+  const resolved = corsOrigin.flatMap((origin) =>
+    origin === '*' ? [env.FRONTEND_URL] : [origin],
+  )
+
+  return resolved.length === 1 ? resolved[0] : resolved
 }
+
+const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
+  const resolved = resolveCorsOrigin(corsOrigin)
+  if (Array.isArray(resolved)) return resolved
+  return [resolved]
+}
+
+const resolvedCorsOrigin = resolveCorsOrigin(env.CORS_ORIGIN)
 
 export const config = {
   webhookApiKey: env.WEBHOOK_API_KEY,
@@ -189,7 +209,7 @@ export const config = {
   nodeEnv: env.NODE_ENV,
   frontendUrl: env.FRONTEND_URL,
   backendUrl: env.BACKEND_URL,
-  corsOrigin: env.CORS_ORIGIN,
+  corsOrigin: resolvedCorsOrigin,
   trustedOrigins: getTrustedOrigins(env.CORS_ORIGIN),
   databaseUrl: env.DATABASE_URL,
   db: {

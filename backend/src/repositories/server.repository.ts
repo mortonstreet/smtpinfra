@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { sql, type SqlBool } from 'kysely'
-import { withIdAndTimestamps, withTimestamps } from './utils'
+import { asJsonb, withIdAndTimestamps, withTimestamps } from './utils'
 import { DBServer, InsertDBServer, UpdateDBServer } from '@shared/db/src/types'
 import {
   isLegacyClientSchemaError,
@@ -103,6 +103,23 @@ export const findByHostname = async (
   return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
 }
 
+export const findByHostnameGlobal = async (
+  hostname: string,
+  excludeId?: string,
+): Promise<DBServer | undefined> => {
+  let query = db
+    .selectFrom('server')
+    .where(
+      sql<SqlBool>`lower(trim(trailing '.' from btrim("hostname"))) = ${hostname}`,
+    )
+
+  if (excludeId) {
+    query = query.where('id', '!=', excludeId)
+  }
+
+  return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
+}
+
 export const findByIpAddress = async (
   organizationId: string,
   ipAddress: string,
@@ -120,23 +137,50 @@ export const findByIpAddress = async (
   return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
 }
 
+export const findByIpAddressGlobal = async (
+  ipAddress: string,
+  excludeId?: string,
+): Promise<DBServer | undefined> => {
+  let query = db
+    .selectFrom('server')
+    .where(sql<SqlBool>`btrim("ipAddress") = ${ipAddress}`)
+
+  if (excludeId) {
+    query = query.where('id', '!=', excludeId)
+  }
+
+  return await query.selectAll().orderBy('createdAt', 'asc').executeTakeFirst()
+}
+
 export const create = async (
   data: Omit<InsertDBServer, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBServer> => {
   const insertData = withIdAndTimestamps(omitNullClientId(data), true)
+  const insertPayload = {
+    ...insertData,
+    smtpConfig: asJsonb(insertData.smtpConfig),
+    imapConfig: asJsonb(insertData.imapConfig),
+    sshConfig: asJsonb(insertData.sshConfig),
+  }
 
   try {
     const server = await db
       .insertInto('server')
-      .values(insertData)
+      .values(insertPayload)
       .returningAll()
       .executeTakeFirstOrThrow()
     return server
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
+      const legacyInsertData = withIdAndTimestamps(omitClientId(data), true)
       const server = await db
         .insertInto('server')
-        .values(withIdAndTimestamps(omitClientId(data), true))
+        .values({
+          ...legacyInsertData,
+          smtpConfig: asJsonb(legacyInsertData.smtpConfig),
+          imapConfig: asJsonb(legacyInsertData.imapConfig),
+          sshConfig: asJsonb(legacyInsertData.sshConfig),
+        })
         .returningAll()
         .executeTakeFirstOrThrow()
       return server
@@ -151,20 +195,44 @@ export const update = async (
   data: Omit<UpdateDBServer, 'id' | 'organizationId' | 'createdAt'>,
 ): Promise<DBServer | undefined> => {
   const updateData = withTimestamps(omitNullClientId(data))
+  const updatePayload = {
+    ...updateData,
+    ...(updateData.smtpConfig !== undefined
+      ? { smtpConfig: asJsonb(updateData.smtpConfig) }
+      : {}),
+    ...(updateData.imapConfig !== undefined
+      ? { imapConfig: asJsonb(updateData.imapConfig) }
+      : {}),
+    ...(updateData.sshConfig !== undefined
+      ? { sshConfig: asJsonb(updateData.sshConfig) }
+      : {}),
+  }
 
   try {
     return await db
       .updateTable('server')
-      .set(updateData)
+      .set(updatePayload)
       .where('organizationId', '=', organizationId)
       .where('id', '=', id)
       .returningAll()
       .executeTakeFirst()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
+      const legacyUpdateData = withTimestamps(omitClientId(data))
       return await db
         .updateTable('server')
-        .set(withTimestamps(omitClientId(data)))
+        .set({
+          ...legacyUpdateData,
+          ...(legacyUpdateData.smtpConfig !== undefined
+            ? { smtpConfig: asJsonb(legacyUpdateData.smtpConfig) }
+            : {}),
+          ...(legacyUpdateData.imapConfig !== undefined
+            ? { imapConfig: asJsonb(legacyUpdateData.imapConfig) }
+            : {}),
+          ...(legacyUpdateData.sshConfig !== undefined
+            ? { sshConfig: asJsonb(legacyUpdateData.sshConfig) }
+            : {}),
+        })
         .where('organizationId', '=', organizationId)
         .where('id', '=', id)
         .returningAll()

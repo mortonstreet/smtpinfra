@@ -74,6 +74,14 @@ interface HetznerListServersResponse {
   }
 }
 
+interface HetznerServerResponse {
+  server?: HetznerServer
+}
+
+interface HetznerActionResponse {
+  action?: HetznerAction
+}
+
 interface HetznerSshKey {
   id: number
   name: string
@@ -200,6 +208,8 @@ function describeFirewallRule(rule: HetznerFirewallRule) {
 
   return `${rule.direction} ${rule.protocol}${port} from ${sources} to ${destinations}`
 }
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 export function getMissingMailFirewallRules(rules: HetznerFirewallRule[]) {
   return MAIL_SERVER_FIREWALL_RULES.filter(
@@ -341,6 +351,93 @@ export async function changeDnsPtr(
     },
   )
   return response.action ?? null
+}
+
+export async function getServer(
+  apiKey: string,
+  serverId: number,
+): Promise<HetznerServer | null> {
+  const response = await apiRequest<HetznerServerResponse>(
+    apiKey,
+    `/servers/${serverId}`,
+  )
+
+  return response.server ?? null
+}
+
+export async function deleteServer(
+  apiKey: string,
+  serverId: number,
+): Promise<void> {
+  await apiRequest<unknown>(apiKey, `/servers/${serverId}`, {
+    method: 'DELETE',
+  })
+}
+
+export async function getAction(
+  apiKey: string,
+  actionId: number,
+): Promise<HetznerAction | null> {
+  const response = await apiRequest<HetznerActionResponse>(
+    apiKey,
+    `/actions/${actionId}`,
+  )
+
+  return response.action ?? null
+}
+
+export async function waitForActions(
+  apiKey: string,
+  actionIds: number[],
+  options?: {
+    timeoutMs?: number
+    pollIntervalMs?: number
+  },
+): Promise<HetznerAction[]> {
+  const pending = [...new Set(actionIds)].filter((id) => Number.isFinite(id))
+  if (pending.length === 0) return []
+
+  const timeoutMs = options?.timeoutMs ?? 180_000
+  const pollIntervalMs = options?.pollIntervalMs ?? 3_000
+  const deadline = Date.now() + timeoutMs
+  const completed = new Map<number, HetznerAction>()
+
+  while (pending.length > 0) {
+    for (let index = pending.length - 1; index >= 0; index -= 1) {
+      const actionId = pending[index]
+      const action = await getAction(apiKey, actionId)
+      if (!action) {
+        throw new Error(`Hetzner action ${actionId} was not found`)
+      }
+
+      if (action.status === 'error') {
+        throw new Error(
+          `Hetzner action ${actionId} failed: ${
+            action.error?.message || 'unknown error'
+          }`,
+        )
+      }
+
+      if (action.status === 'success') {
+        completed.set(actionId, action)
+        pending.splice(index, 1)
+      }
+    }
+
+    if (pending.length === 0) break
+
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Timed out waiting for Hetzner action(s): ${pending.join(', ')}`,
+      )
+    }
+
+    await sleep(pollIntervalMs)
+  }
+
+  return actionIds
+    .map((actionId) => completed.get(actionId))
+    .filter((action): action is HetznerAction => Boolean(action))
 }
 
 export function getPrimaryIpv4(server: HetznerServer): string | null {

@@ -1,8 +1,12 @@
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { spawn } from 'node:child_process'
-
-const env = { ...process.env }
+import {
+  env,
+  isPrismaBaselineError,
+  parseRuntimeMigrationMode,
+  redactDatabaseUrl,
+  resolveDatabaseUrl,
+  resolveRuntimePaths,
+} from './runtime-utils.mjs'
 
 const REQUIRED_PRODUCTION_ENV = [
   [
@@ -16,70 +20,10 @@ const REQUIRED_PRODUCTION_ENV = [
   },
 ]
 
-const parseBooleanEnv = (key, defaultValue) => {
-  const value = env[key]
-  if (!value?.trim()) {
-    return defaultValue
-  }
-
-  const normalized = value.trim().toLowerCase()
-  if (['1', 'true', 'yes', 'on'].includes(normalized)) {
-    return true
-  }
-  if (['0', 'false', 'no', 'off'].includes(normalized)) {
-    return false
-  }
-
-  console.warn(
-    `[start-production] Ignoring invalid ${key}=${value}; expected true or false.`,
-  )
-  return defaultValue
-}
-
-const runRuntimeMigrations = parseBooleanEnv('RUN_RUNTIME_MIGRATIONS', true)
-
-const hasRuntimeDbConfig = [
-  'DB_HOST',
-  'DB_PORT',
-  'DB_USER',
-  'DB_PASSWORD',
-  'DB_NAME',
-].every((key) => Boolean(env[key]))
-
-const redactDatabaseUrl = (value) => {
-  try {
-    const url = new URL(value)
-    if (url.password) {
-      url.password = '***'
-    }
-    return url.toString()
-  } catch {
-    return '<invalid DATABASE_URL>'
-  }
-}
-
-const resolveDatabaseUrl = () => {
-  if (!hasRuntimeDbConfig) {
-    return env.DATABASE_URL
-  }
-
-  let runtimeUrl
-
-  try {
-    runtimeUrl = new URL(env.DATABASE_URL ?? 'postgresql://localhost')
-  } catch {
-    runtimeUrl = new URL('postgresql://localhost')
-  }
-
-  runtimeUrl.protocol = 'postgresql:'
-  runtimeUrl.hostname = env.DB_HOST
-  runtimeUrl.port = env.DB_PORT
-  runtimeUrl.username = env.DB_USER
-  runtimeUrl.password = env.DB_PASSWORD
-  runtimeUrl.pathname = `/${env.DB_NAME}`
-
-  return runtimeUrl.toString()
-}
+const runtimeMigrationMode = parseRuntimeMigrationMode(
+  env.RUN_RUNTIME_MIGRATIONS,
+  'off',
+)
 
 const resolvedDatabaseUrl = resolveDatabaseUrl()
 
@@ -122,33 +66,8 @@ const validateProductionEnv = () => {
   process.exit(1)
 }
 
-const resolveExistingPath = (...candidates) => {
-  for (const candidate of candidates) {
-    const absolutePath = resolve(candidate)
-    if (existsSync(absolutePath)) {
-      return absolutePath
-    }
-  }
-
-  return null
-}
-
 validateProductionEnv()
-
-const prismaCliEntry = resolveExistingPath(
-  'node_modules/prisma/build/index.js',
-  'backend/node_modules/prisma/build/index.js',
-)
-
-const prismaSchemaPath = resolveExistingPath(
-  'prisma/schema.prisma',
-  'shared/db/prisma/schema.prisma',
-)
-
-const serverEntry = resolveExistingPath(
-  'dist/server.mjs',
-  'backend/dist/server.mjs',
-)
+const { prismaCliEntry, prismaSchemaPath, serverEntry } = resolveRuntimePaths()
 
 if (!resolvedDatabaseUrl) {
   console.error(
@@ -267,6 +186,22 @@ const startServer = () => {
   })
 }
 
+const explainRuntimeMigrationFailure = (error) => {
+  const message = error instanceof Error ? error.message : String(error)
+  console.error(message)
+
+  if (isPrismaBaselineError(message)) {
+    console.warn(
+      '[start-production] Prisma reported P3005 because this database already has tables but no Prisma migration baseline. Keep RUN_RUNTIME_MIGRATIONS=off for the web process, baseline the production database separately, and run `node scripts/run-production-migrations.mjs deploy` as a release step once the baseline is in place.',
+    )
+    return
+  }
+
+  console.warn(
+    '[start-production] Runtime migrations failed. Continuing startup only makes sense if the deployed code is compatible with the current database schema.',
+  )
+}
+
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
   process.on(signal, () => {
     killChild(activeChild, signal)
@@ -274,16 +209,31 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 }
 
 const main = async () => {
-  if (!runRuntimeMigrations) {
+  console.log(
+    `[start-production] Runtime migrations mode: ${runtimeMigrationMode}`,
+  )
+
+  if (runtimeMigrationMode === 'off') {
     console.warn(
-      '[start-production] Skipping runtime migrations because RUN_RUNTIME_MIGRATIONS is false. Run Prisma migrations as a one-off release step before deploying schema-dependent code.',
+      '[start-production] Skipping runtime migrations because RUN_RUNTIME_MIGRATIONS is off. Run Prisma migrations as a one-off release step before deploying schema-dependent code.',
     )
   } else if (prismaCliEntry && prismaSchemaPath) {
-    await runStep(
-      'node',
-      [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],
-      'runtime migrations',
-    )
+    try {
+      await runStep(
+        'node',
+        [prismaCliEntry, 'migrate', 'deploy', '--schema', prismaSchemaPath],
+        'runtime migrations',
+      )
+    } catch (error) {
+      if (runtimeMigrationMode === 'required') {
+        throw error
+      }
+
+      explainRuntimeMigrationFailure(error)
+      console.warn(
+        '[start-production] Continuing startup because RUN_RUNTIME_MIGRATIONS is set to best-effort. Run `node scripts/run-production-migrations.mjs deploy` as a separate release step before relying on schema changes.',
+      )
+    }
   } else {
     const missing = [
       !prismaCliEntry ? 'Prisma CLI entrypoint' : null,
@@ -292,9 +242,17 @@ const main = async () => {
       .filter(Boolean)
       .join(' and ')
 
-    console.warn(
-      `[start-production] Skipping runtime migrations because ${missing} could not be located.`,
-    )
+    const message = `[start-production] ${
+      runtimeMigrationMode === 'required'
+        ? 'Runtime migrations are required but'
+        : 'Skipping runtime migrations because'
+    } ${missing} could not be located.`
+
+    if (runtimeMigrationMode === 'required') {
+      throw new Error(message)
+    }
+
+    console.warn(message)
   }
 
   startServer()

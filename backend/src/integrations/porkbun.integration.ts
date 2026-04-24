@@ -151,3 +151,45 @@ export async function ensureGlueRecord(
     return await updateGlueRecord(credentials, normalizedDomain, subdomain, ips)
   }
 }
+
+export async function deleteGlueRecord(
+  credentials: PorkbunCredentials,
+  domain: string,
+  hostname: string,
+) {
+  const normalizedDomain = domain.toLowerCase().replace(/\.+$/, '')
+  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, '')
+  const suffix = `.${normalizedDomain}`
+  const subdomain = normalizedHost.endsWith(suffix)
+    ? normalizedHost.slice(0, -suffix.length)
+    : normalizedHost
+
+  await apiRequest<PorkbunBasicResponse>(
+    `/domain/deleteGlue/${encodeURIComponent(domain)}/${encodeURIComponent(
+      subdomain,
+    )}`,
+    authBody(credentials),
+  )
+
+  return { action: 'deleted' as const, subdomain }
+}
+
+export async function deleteGlueRecordIfPresent(
+  credentials: PorkbunCredentials,
+  domain: string,
+  hostname: string,
+) {
+  const normalizedDomain = domain.toLowerCase().replace(/\.+$/, '')
+  const normalizedHost = hostname.toLowerCase().replace(/\.+$/, '')
+  const existing = await getGlueRecords(credentials, normalizedDomain)
+  const found = existing.find(([host]) => {
+    const normalized = host.toLowerCase().replace(/\.+$/, '')
+    return normalized === normalizedHost
+  })
+
+  if (!found) {
+    return { action: 'missing' as const }
+  }
+
+  return deleteGlueRecord(credentials, normalizedDomain, normalizedHost)
+}

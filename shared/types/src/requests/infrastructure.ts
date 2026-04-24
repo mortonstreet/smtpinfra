@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import {
+  HETZNER_LOCATION_IDS,
+  HETZNER_MAIL_SERVER_TYPES,
+} from '../constants/hetzner'
 
 export const InfrastructureProviderSchema = z.object({
   id: z.string(),
@@ -124,8 +128,8 @@ export const ProvisionHetznerMailServerRequestSchema = z.object({
       message: 'Use letters, numbers, and hyphens only',
     })
     .optional(),
-  location: z.literal('ash').default('ash'),
-  serverType: z.enum(['cax11', 'cx33']).optional(),
+  location: z.enum(HETZNER_LOCATION_IDS).optional(),
+  serverType: z.enum(HETZNER_MAIL_SERVER_TYPES).optional(),
   budgetTier: z.enum(['usd_5', 'usd_6']).optional(),
   image: z.string().trim().min(1).default('ubuntu-24.04'),
   sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
@@ -133,6 +137,11 @@ export const ProvisionHetznerMailServerRequestSchema = z.object({
   firewallId: z.coerce.number().int().positive().optional(),
   provisionNameservers: z.boolean().default(false),
   startAfterCreate: z.boolean().default(true),
+})
+
+export const DeprovisionHetznerMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
 })
 
 export const GetProvisioningJobRequestSchema = z.object({
@@ -185,6 +194,9 @@ export type EnsureClientDnsNamespaceRequest = z.infer<
 >
 export type ProvisionHetznerMailServerRequest = z.infer<
   typeof ProvisionHetznerMailServerRequestSchema
+>
+export type DeprovisionHetznerMailServerRequest = z.infer<
+  typeof DeprovisionHetznerMailServerRequestSchema
 >
 export type GetProvisioningJobRequest = z.infer<
   typeof GetProvisioningJobRequestSchema

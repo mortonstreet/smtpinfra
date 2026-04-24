@@ -41,6 +41,7 @@ import {
   BulkRegisterSmartleadRequest,
   BootstrapExistingServerRequest,
 } from '@shared/types/src/requests/servers'
+import { isDedicatedMailServerNameserverHost } from '@shared/types'
 import * as smtpSendService from '@/services/smtp-send.service'
 import * as uniboxService from '@/services/unibox.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
@@ -341,12 +342,9 @@ function escapeRegex(value: string) {
 function hasDedicatedServerNameservers(nameservers: string[]) {
   if (nameservers.length === 0) return false
 
-  const platformZone = escapeRegex(
-    normalizeNameserverHost(config.platformDns.zone),
+  return nameservers.every((host) =>
+    isDedicatedMailServerNameserverHost(host, config.platformDns.zone),
   )
-  const dedicatedPattern = new RegExp(`^ns-[a-z0-9-]+-[12]\\.${platformZone}$`)
-
-  return nameservers.every((host) => dedicatedPattern.test(host))
 }
 
 function serverUsesLocalAuthoritativeDns(
@@ -2238,6 +2236,11 @@ export const deleteServer = async (
   serverId: string,
 ) => {
   const server = await serverRepository.findById(organizationId, serverId)
+  if (server?.provider === 'hetzner') {
+    throw new Error(
+      'Use Hetzner deprovisioning to remove managed Hetzner servers',
+    )
+  }
   const deleted = await serverRepository.remove(organizationId, serverId)
 
   if (deleted && server) {

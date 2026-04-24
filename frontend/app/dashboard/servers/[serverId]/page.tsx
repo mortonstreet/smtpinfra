@@ -37,6 +37,7 @@ import {
   type ServerConnectionTestResult,
   type ServerProvisioningResult,
 } from '@/hooks/api/useServers'
+import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
 import { useServerConnectionLogs } from '@/hooks/api/useLogs'
 import { useClients } from '@/hooks/api/useSettings'
 import { ServerLogsList, LogDetailModal } from '@/components/logs'
@@ -57,6 +58,7 @@ import AddInboxModal from '@/components/servers/AddInboxModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import BulkImportInboxesModal from '@/components/servers/BulkImportInboxesModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
+import ServerDeleteConfirmModal from '@/components/servers/ServerDeleteConfirmModal'
 
 type Tab = 'overview' | 'domains' | 'inboxes' | 'settings'
 
@@ -354,6 +356,7 @@ export default function ServerDetailPage() {
   const [selectedDnsDomain, setSelectedDnsDomain] = useState<Domain | null>(
     null,
   )
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
 
   const { data: server, isLoading } = useServer(serverId)
   const domainsQuery = useDomains(serverId)
@@ -367,6 +370,7 @@ export default function ServerDetailPage() {
     limit: 5,
   })
   const deleteServer = useDeleteServer()
+  const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
   const testConnection = useTestServerConnection()
   const testProvisioning = useTestServerProvisioning()
   const bootstrapServer = useBootstrapServer()
@@ -455,20 +459,26 @@ export default function ServerDetailPage() {
   }
 
   const handleDeleteServer = async () => {
-    if (
-      !confirm(
-        'Are you sure you want to delete this server? This will also delete all associated domains and inboxes.',
-      )
-    ) {
-      return
-    }
+    if (!server) return
 
     try {
-      await deleteServer.mutateAsync(serverId)
-      toast.success('Server deleted successfully')
+      if (server.provider === 'hetzner') {
+        const result = await deprovisionHetznerServer.mutateAsync({ serverId })
+        if ('error' in result) {
+          toast.error(result.error)
+          return
+        }
+        toast.success('Hetzner server deprovisioned successfully')
+      } else {
+        await deleteServer.mutateAsync(serverId)
+        toast.success('Server deleted successfully')
+      }
+      setIsDeleteDialogOpen(false)
       router.push('/dashboard/servers')
-    } catch {
-      toast.error('Failed to delete server')
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to delete server',
+      )
     }
   }
 
@@ -1668,13 +1678,28 @@ export default function ServerDetailPage() {
                 <h4 className="text-sm font-medium text-destructive mb-4">
                   Danger Zone
                 </h4>
+                {server.provider === 'hetzner' ? (
+                  <p className="mb-3 text-xs text-muted-foreground">
+                    Managed Hetzner servers use a full deprovision flow. Remove
+                    all domains and inboxes first, then tear down the live VPS,
+                    helper DNS, and inventory together.
+                  </p>
+                ) : null}
                 <button
-                  onClick={handleDeleteServer}
-                  disabled={deleteServer.isPending}
+                  onClick={() => setIsDeleteDialogOpen(true)}
+                  disabled={
+                    deleteServer.isPending || deprovisionHetznerServer.isPending
+                  }
                   className="flex items-center gap-2 px-4 py-2 text-sm border border-destructive text-destructive rounded-lg hover:bg-destructive/10 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
-                  {deleteServer.isPending ? 'Deleting...' : 'Delete Server'}
+                  {deprovisionHetznerServer.isPending || deleteServer.isPending
+                    ? server.provider === 'hetzner'
+                      ? 'Deprovisioning...'
+                      : 'Deleting...'
+                    : server.provider === 'hetzner'
+                      ? 'Deprovision Hetzner Server'
+                      : 'Delete Server'}
                 </button>
               </div>
             </div>
@@ -1718,6 +1743,16 @@ export default function ServerDetailPage() {
           isOpen={!!selectedLog}
           onClose={() => setSelectedLog(null)}
           logData={selectedLog}
+        />
+
+        <ServerDeleteConfirmModal
+          isOpen={isDeleteDialogOpen && Boolean(server)}
+          onClose={() => setIsDeleteDialogOpen(false)}
+          servers={server ? [server] : []}
+          isPending={deleteServer.isPending || deprovisionHetznerServer.isPending}
+          onConfirm={async () => {
+            await handleDeleteServer()
+          }}
         />
 
         <DnsRecordsModal

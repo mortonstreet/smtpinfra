@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import Image from 'next/image'
 import {
   Plus,
@@ -20,6 +20,7 @@ import {
   useBootstrapServer,
   type Server as ServerType,
 } from '@/hooks/api/useServers'
+import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
 import { useClients } from '@/hooks/api/useSettings'
 import {
   connectionResultStatus,
@@ -29,6 +30,8 @@ import { toast } from 'sonner'
 import Link from 'next/link'
 import AddServerModal from '@/components/servers/AddServerModal'
 import LaunchHetznerModal from '@/components/servers/LaunchHetznerModal'
+import ServerDeleteConfirmModal from '@/components/servers/ServerDeleteConfirmModal'
+import { cn } from '@/lib/utils'
 
 function StatusBadge({ status }: { status: string }) {
   const statusConfig: Record<string, { color: string; label: string }> = {
@@ -87,13 +90,17 @@ function parseServerSshConfig(value: ServerType['sshConfig']) {
 function ServerCard({
   server,
   clientName,
+  selected,
+  onSelect,
   onDelete,
   onTest,
   onBootstrap,
 }: {
   server: ServerType
   clientName?: string
-  onDelete: (id: string) => void
+  selected: boolean
+  onSelect: (id: string, selected: boolean) => void
+  onDelete: (server: ServerType) => void
   onTest: (id: string) => void
   onBootstrap: (id: string) => void
 }) {
@@ -106,9 +113,23 @@ function ServerCard({
   const nameservers = sshConfig?.nameservers ?? []
 
   return (
-    <div className="bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow">
+    <div
+      className={cn(
+        'bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow',
+        selected && 'border-primary ring-2 ring-primary/20',
+      )}
+    >
       <div className="flex items-start justify-between mb-4">
         <div className="flex items-center gap-3">
+          <label className="mt-0.5 flex h-5 w-5 cursor-pointer items-center justify-center">
+            <input
+              type="checkbox"
+              checked={selected}
+              onChange={(event) => onSelect(server.id, event.target.checked)}
+              aria-label={`Select ${server.hostname}`}
+              className="h-4 w-4 rounded border-border"
+            />
+          </label>
           <div className="p-2 bg-primary/10 rounded-lg">
             <Server className="h-5 w-5 text-primary" />
           </div>
@@ -165,13 +186,13 @@ function ServerCard({
               </button>
               <button
                 onClick={() => {
-                  onDelete(server.id)
+                  onDelete(server)
                   setMenuOpen(false)
                 }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
               >
                 <Trash2 className="h-4 w-4" />
-                Delete
+                {server.provider === 'hetzner' ? 'Deprovision' : 'Delete'}
               </button>
             </div>
           )}
@@ -248,30 +269,89 @@ export default function ServersPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isHetznerModalOpen, setIsHetznerModalOpen] = useState(false)
   const [clientFilter, setClientFilter] = useState('all')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deleteTargets, setDeleteTargets] = useState<ServerType[]>([])
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
   const { data: servers, isLoading } = useServers(selectedClientId)
   const { data: clients } = useClients()
   const deleteServer = useDeleteServer()
+  const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
   const testConnection = useTestServerConnection()
   const bootstrapServer = useBootstrapServer()
   const clientMap = new Map(
     clients?.map((client) => [client.id, client.name]) ?? [],
   )
+  const visibleServerIds = useMemo(
+    () => (servers ?? []).map((server) => server.id),
+    [servers],
+  )
+  const selectedVisibleIds = useMemo(
+    () => selectedIds.filter((id) => visibleServerIds.includes(id)),
+    [selectedIds, visibleServerIds],
+  )
+  const selectedServers = useMemo(
+    () =>
+      (servers ?? []).filter((server) => selectedVisibleIds.includes(server.id)),
+    [servers, selectedVisibleIds],
+  )
+  const allVisibleSelected =
+    visibleServerIds.length > 0 &&
+    selectedVisibleIds.length === visibleServerIds.length
+  const anyDeletionPending =
+    deleteServer.isPending || deprovisionHetznerServer.isPending
 
-  const handleDelete = async (serverId: string) => {
-    if (
-      !confirm(
-        'Are you sure you want to delete this server? This will also delete all associated domains and inboxes.',
-      )
-    ) {
-      return
+  const handleSelectOne = (id: string, selected: boolean) => {
+    setSelectedIds((current) =>
+      selected ? [...new Set([...current, id])] : current.filter((item) => item !== id),
+    )
+  }
+
+  const handleSelectAll = (selected: boolean) => {
+    setSelectedIds(selected ? visibleServerIds : [])
+  }
+
+  const openDeleteModal = (targets: ServerType[]) => {
+    setDeleteTargets(targets)
+  }
+
+  const handleDeleteConfirmed = async (targets: ServerType[]) => {
+    let successCount = 0
+    const failed: Array<{ id: string; message: string }> = []
+
+    for (const server of targets) {
+      try {
+        if (server.provider === 'hetzner') {
+          const result = await deprovisionHetznerServer.mutateAsync({
+            serverId: server.id,
+          })
+          if ('error' in result) {
+            failed.push({ id: server.id, message: `${server.hostname}: ${result.error}` })
+            continue
+          }
+        } else {
+          await deleteServer.mutateAsync(server.id)
+        }
+        successCount += 1
+      } catch (error) {
+        failed.push({
+          id: server.id,
+          message: `${server.hostname}: ${
+            error instanceof Error ? error.message : 'Failed to delete server'
+          }`,
+        })
+      }
     }
 
-    try {
-      await deleteServer.mutateAsync(serverId)
-      toast.success('Server deleted successfully')
-    } catch {
-      toast.error('Failed to delete server')
+    setDeleteTargets([])
+    setSelectedIds(failed.map((item) => item.id))
+
+    if (successCount > 0) {
+      toast.success(
+        `${successCount} server${successCount === 1 ? '' : 's'} removed`,
+      )
+    }
+    if (failed.length > 0) {
+      toast.error(failed[0]?.message || 'Some servers could not be removed')
     }
   }
 
@@ -388,6 +468,30 @@ export default function ServersPage() {
           </div>
         </div>
 
+        {servers && servers.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-card px-4 py-3">
+            <label className="inline-flex items-center gap-2 text-sm font-medium text-foreground">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={(event) => handleSelectAll(event.target.checked)}
+                aria-label="Select all visible servers"
+                className="h-4 w-4 rounded border-border"
+              />
+              Select all visible
+            </label>
+            {selectedVisibleIds.length > 0 ? (
+              <span className="text-sm text-muted-foreground">
+                {selectedVisibleIds.length} selected
+              </span>
+            ) : (
+              <span className="text-sm text-muted-foreground">
+                Select servers to enable guarded delete/deprovision actions
+              </span>
+            )}
+          </div>
+        ) : null}
+
         {!servers || servers.length === 0 ? (
           <div className="text-center py-16 bg-card border border-border rounded-xl">
             <Server className="h-12 w-12 text-muted-foreground mx-auto mb-4" />
@@ -431,13 +535,39 @@ export default function ServersPage() {
                 clientName={
                   server.clientId ? clientMap.get(server.clientId) : undefined
                 }
-                onDelete={handleDelete}
+                selected={selectedIds.includes(server.id)}
+                onSelect={handleSelectOne}
+                onDelete={(target) => openDeleteModal([target])}
                 onTest={handleTest}
                 onBootstrap={handleBootstrap}
               />
             ))}
           </div>
         )}
+
+        {selectedServers.length > 0 ? (
+          <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-4 rounded-2xl border border-border bg-card px-5 py-3 shadow-xl">
+            <span className="text-sm font-medium text-foreground">
+              {selectedServers.length} selected
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Clear
+            </button>
+            <div className="h-6 w-px bg-border" />
+            <button
+              type="button"
+              onClick={() => openDeleteModal(selectedServers)}
+              className="inline-flex items-center gap-2 text-sm font-medium text-destructive transition-colors hover:text-destructive/80"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </button>
+          </div>
+        ) : null}
 
         <AddServerModal
           key={`add-server-${selectedClientId ?? 'none'}`}
@@ -450,6 +580,13 @@ export default function ServersPage() {
           isOpen={isHetznerModalOpen}
           onClose={() => setIsHetznerModalOpen(false)}
           clientId={selectedClientId}
+        />
+        <ServerDeleteConfirmModal
+          isOpen={deleteTargets.length > 0}
+          onClose={() => setDeleteTargets([])}
+          servers={deleteTargets}
+          isPending={anyDeletionPending}
+          onConfirm={handleDeleteConfirmed}
         />
       </div>
     </div>

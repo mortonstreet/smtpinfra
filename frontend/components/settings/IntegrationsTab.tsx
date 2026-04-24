@@ -3,6 +3,14 @@
 import { useState } from 'react'
 import Image from 'next/image'
 import { ExternalLink } from 'lucide-react'
+import {
+  getAllowedHetznerLocationsForServerType,
+  HETZNER_LOCATION_DETAILS,
+  HETZNER_LOCATION_IDS,
+  isHetznerMailServerType,
+  normalizeHetznerLocationForServerType,
+  type HetznerMailServerType,
+} from '@shared/types'
 import Card from '@/components/ui/card'
 import Input from '@/components/ui/input'
 import Button from '@/components/ui/button'
@@ -206,6 +214,9 @@ const parseSshKeyIds = (value: string) =>
     .filter(Boolean)
     .map((item) => (/^\d+$/.test(item) ? Number(item) : item))
 
+const normalizeHetznerServerType = (value: string): HetznerMailServerType =>
+  isHetznerMailServerType(value) ? value : 'cax11'
+
 function HetznerProviderCard() {
   const { data: providers, isLoading } = useInfrastructureProviders()
   const upsertProvider = useUpsertInfrastructureProvider()
@@ -220,12 +231,19 @@ function HetznerProviderCard() {
   const [editedFields, setEditedFields] = useState<Record<string, boolean>>({})
   const isConnected = Boolean(provider?.isActive && provider?.hasApiKey)
   const isEnvironmentBacked = isEnvironmentProvider(provider)
-  const defaultLocationValue = editedFields.defaultLocation
-    ? defaultLocation
-    : parseProviderString(provider, 'defaultLocation', 'hel1')
-  const defaultServerTypeValue = editedFields.defaultServerType
-    ? defaultServerType
-    : parseProviderString(provider, 'defaultServerType', 'cax11')
+  const defaultServerTypeValue = normalizeHetznerServerType(
+    editedFields.defaultServerType
+      ? defaultServerType
+      : parseProviderString(provider, 'defaultServerType', 'cax11'),
+  )
+  const defaultLocationValue = normalizeHetznerLocationForServerType(
+    defaultServerTypeValue,
+    editedFields.defaultLocation
+      ? defaultLocation
+      : parseProviderString(provider, 'defaultLocation', 'hel1'),
+  )
+  const allowedLocationIds =
+    getAllowedHetznerLocationsForServerType(defaultServerTypeValue)
   const defaultSshKeyIdsValue = editedFields.defaultSshKeyIds
     ? defaultSshKeyIds
     : parseProviderSshKeys(provider)
@@ -410,13 +428,24 @@ function HetznerProviderCard() {
                 }}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
               >
-                <option value="hel1">Helsinki</option>
-                <option value="nbg1">Nuremberg</option>
-                <option value="fsn1">Falkenstein</option>
-                <option value="ash">Ashburn, VA</option>
-                <option value="hil">Hillsboro, OR</option>
-                <option value="sin">Singapore</option>
+                {HETZNER_LOCATION_IDS.map((locationId) => {
+                  const location = HETZNER_LOCATION_DETAILS[locationId]
+                  return (
+                    <option
+                      key={locationId}
+                      value={locationId}
+                      disabled={!allowedLocationIds.includes(locationId)}
+                    >
+                      {location.name}
+                    </option>
+                  )
+                })}
               </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {defaultServerTypeValue === 'cax11'
+                  ? 'CAX11 is limited to Nuremberg, Falkenstein, and Helsinki.'
+                  : 'CX33 can use the current supported Hetzner locations.'}
+              </p>
             </div>
             <div>
               <label className="mb-1 block text-sm font-medium text-foreground">
@@ -426,16 +455,25 @@ function HetznerProviderCard() {
                 value={defaultServerTypeValue}
                 disabled={isEnvironmentBacked}
                 onChange={(event) => {
-                  setDefaultServerType(event.target.value)
+                  const nextServerType = normalizeHetznerServerType(
+                    event.target.value,
+                  )
+                  setDefaultServerType(nextServerType)
+                  setDefaultLocation((current) =>
+                    normalizeHetznerLocationForServerType(
+                      nextServerType,
+                      editedFields.defaultLocation ? current : defaultLocationValue,
+                    ),
+                  )
                   setEditedFields((current) => ({
                     ...current,
                     defaultServerType: true,
+                    defaultLocation: true,
                   }))
                 }}
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
               >
                 <option value="cax11">CAX11</option>
-                <option value="cx23">CX23</option>
                 <option value="cx33">CX33</option>
               </select>
             </div>

@@ -7,6 +7,7 @@ import {
 } from '../middlewares/auth'
 import {
   CreateDeliverabilitySignalRequestSchema,
+  DeprovisionHetznerMailServerRequestSchema,
   EnsureClientDnsNamespaceRequestSchema,
   GetProvisioningJobRequestSchema,
   ListDnsTargetsRequestSchema,
@@ -19,6 +20,7 @@ import {
 } from '@shared/types/src/requests/infrastructure'
 import {
   createDeliverabilitySignalController,
+  deprovisionHetznerMailServerController,
   ensureClientDnsNamespaceController,
   getProvisioningJobController,
   listDnsTargetsController,
@@ -86,6 +88,14 @@ router.post(
   validateAndMerge(ProvisionHetznerMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(provisionHetznerMailServerController),
+)
+
+router.post(
+  '/:organizationId/deprovision/hetzner-mail-server',
+  withBetterAuth,
+  validateAndMerge(DeprovisionHetznerMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(deprovisionHetznerMailServerController),
 )
 
 router.get(

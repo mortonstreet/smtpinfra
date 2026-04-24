@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { sql } from 'kysely'
-import { withId } from './utils'
+import { asJsonb, withId } from './utils'
 import {
   InsertDBLog,
   InsertDBEmailSendLog,
@@ -106,7 +106,10 @@ export const findLogById = async (id: string) => {
 export const createLog = async (data: Omit<InsertDBLog, 'id'>) => {
   return db
     .insertInto('log')
-    .values(withId(data))
+    .values({
+      ...withId(data),
+      metadata: asJsonb(data.metadata),
+    })
     .returningAll()
     .executeTakeFirst()
 }
@@ -209,7 +212,10 @@ export const createEmailSendLog = async (
 ) => {
   return db
     .insertInto('email_send_log')
-    .values(withId(data))
+    .values({
+      ...withId(data),
+      metadata: asJsonb(data.metadata),
+    })
     .returningAll()
     .executeTakeFirst()
 }

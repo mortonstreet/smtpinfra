@@ -6,6 +6,8 @@ import * as powerdns from '@/integrations/powerdns.integration'
 import * as infrastructureRepository from '@/repositories/infrastructure.repository'
 import * as clientRepository from '@/repositories/client.repository'
 import * as serverRepository from '@/repositories/server.repository'
+import * as domainRepository from '@/repositories/domain.repository'
+import * as inboxRepository from '@/repositories/inbox.repository'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
 import { addIpBlacklistCheck } from '@/queues'
@@ -20,10 +22,20 @@ import {
 import type { SshTarget } from '@/integrations/ssh.integration'
 import type {
   CreateDeliverabilitySignalRequest,
+  DeprovisionHetznerMailServerRequest,
   ProvisionHetznerMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
 } from '@shared/types/src/requests/infrastructure'
+import {
+  buildDedicatedMailServerNameserverHosts,
+  getAllowedHetznerLocationsForServerType,
+  normalizeHetznerLocationForServerType,
+  HETZNER_LOCATION_DETAILS,
+  HETZNER_MAIL_SERVER_TYPES,
+  type HetznerLocationId,
+  type HetznerMailServerType,
+} from '@shared/types'
 import type {
   DBClientDnsNamespace,
   DBDnsTarget,
@@ -71,10 +83,12 @@ const HETZNER_MAIL_SERVER_BUDGETS = {
     allowedServerTypes: ['cax11', 'cx33'],
   },
 } as const
-const SUPPORTED_HETZNER_MAIL_SERVER_TYPES = ['cax11', 'cx33'] as const
+const PROVISIONING_SCHEMA_ERROR_MESSAGE =
+  'Provisioning schema is not installed in this database. Run the production migration step before launching servers.'
 
 const normalizeHost = (host: string) =>
   host.trim().toLowerCase().replace(/\.+$/, '')
+const platformZoneSuffix = `.${normalizeHost(config.platformDns.zone)}`
 
 const slugifyLabel = (value: string) =>
   value
@@ -143,6 +157,14 @@ const compactRecord = (record: Record<string, unknown>) =>
       return true
     }),
   ) as Record<string, unknown>
+
+function assertProvisioningHostnameInPlatformZone(hostname: string) {
+  if (!hostname.endsWith(platformZoneSuffix)) {
+    throw new Error(
+      `Provisioned Hetzner mail server hostnames must stay inside ${config.platformDns.zone}`,
+    )
+  }
+}
 
 const withSettingsSource = (
   provider: DBInfrastructureProvider,
@@ -347,8 +369,8 @@ function resolveBudgetedServerType(
   const configuredDefault = parseString(providerConfig.defaultServerType)
   const supportedConfiguredDefault =
     configuredDefault &&
-    SUPPORTED_HETZNER_MAIL_SERVER_TYPES.includes(
-      configuredDefault as (typeof SUPPORTED_HETZNER_MAIL_SERVER_TYPES)[number],
+    HETZNER_MAIL_SERVER_TYPES.includes(
+      configuredDefault as HetznerMailServerType,
     )
       ? configuredDefault
       : undefined
@@ -362,9 +384,7 @@ function resolveBudgetedServerType(
     | undefined
 
   if (
-    !SUPPORTED_HETZNER_MAIL_SERVER_TYPES.includes(
-      serverType as (typeof SUPPORTED_HETZNER_MAIL_SERVER_TYPES)[number],
-    )
+    !HETZNER_MAIL_SERVER_TYPES.includes(serverType as HetznerMailServerType)
   ) {
     throw new Error(
       'Automated Hetzner mail provisioning only supports CAX11 and CX33',
@@ -382,7 +402,7 @@ function resolveBudgetedServerType(
   }
 
   return {
-    serverType,
+    serverType: serverType as HetznerMailServerType,
     budget: budget
       ? {
           tier: data.budgetTier,
@@ -394,15 +414,45 @@ function resolveBudgetedServerType(
   }
 }
 
-const isMissingInfrastructureTableError = (error: unknown) => {
+function formatHetznerLocationList(locations: readonly HetznerLocationId[]) {
+  return locations.map((location) => HETZNER_LOCATION_DETAILS[location].name)
+}
+
+function resolveHetznerProvisionLocation(
+  serverType: HetznerMailServerType,
+  data: ProvisionHetznerMailServerRequest,
+  providerConfig: Record<string, unknown>,
+): HetznerLocationId {
+  const allowedLocations = getAllowedHetznerLocationsForServerType(serverType)
+  const requestedLocation = data.location
+  if (requestedLocation && !allowedLocations.includes(requestedLocation)) {
+    throw new Error(
+      `${serverType.toUpperCase()} can only launch in ${formatHetznerLocationList(allowedLocations).join(', ')}`,
+    )
+  }
+  if (requestedLocation) {
+    return requestedLocation
+  }
+
+  const configuredDefaultLocation = parseString(providerConfig.defaultLocation)
+  return normalizeHetznerLocationForServerType(
+    serverType,
+    configuredDefaultLocation,
+  )
+}
+
+function isMissingInfrastructureTableError(error: unknown) {
   const err = error as { code?: unknown; message?: unknown }
   const message = typeof err.message === 'string' ? err.message : ''
 
   return (
     err.code === '42P01' ||
+    message.includes('relation "infrastructure_provider" does not exist') ||
     message.includes('relation "dns_target" does not exist') ||
     message.includes('relation "client_dns_namespace" does not exist') ||
-    message.includes('relation "provisioning_job" does not exist')
+    message.includes('relation "provisioning_job" does not exist') ||
+    message.includes('relation "client_server_sequence" does not exist') ||
+    message.includes('relation "deliverability_signal" does not exist')
   )
 }
 
@@ -520,7 +570,16 @@ const mapNamespace = (namespace: DBClientDnsNamespace) => ({
 })
 
 export const listProviders = async (organizationId: string) => {
-  const providers = await infrastructureRepository.listProviders(organizationId)
+  let providers: DBInfrastructureProvider[]
+  try {
+    providers = await infrastructureRepository.listProviders(organizationId)
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
   return [
     ...listEnvProviders(organizationId),
     ...providers.map(withSettingsSource),
@@ -734,6 +793,9 @@ export const getAdvertisedNameservers = async (
 const publishPlatformRecords = async (
   organizationId: string,
   rrsets: powerdns.PdnsRRSet[],
+  options?: {
+    conflictMode?: 'patch' | 'error'
+  },
 ) => {
   const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (targets.length === 0) {
@@ -772,6 +834,7 @@ const publishPlatformRecords = async (
           ...rrsets,
         ],
         nameservers,
+        options,
       )
       steps.push({ success: true, target: dnsTarget.label })
     } catch (error) {
@@ -779,6 +842,57 @@ const publishPlatformRecords = async (
         success: false,
         target: dnsTarget.label,
         error: error instanceof Error ? error.message : 'Unknown DNS error',
+      })
+    }
+  }
+
+  return steps
+}
+
+const deletePlatformRecords = async (
+  organizationId: string,
+  rrsets: Array<Pick<powerdns.PdnsRRSet, 'name' | 'type'>>,
+) => {
+  const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
+  if (targets.length === 0) {
+    return [
+      {
+        success: false,
+        target: 'none',
+        error:
+          'No DB-backed DNS targets or PDNS_TARGETS are configured for platform DNS cleanup',
+      },
+    ]
+  }
+
+  const zoneName = config.platformDns.zone
+  const steps = []
+
+  for (const dnsTarget of targets) {
+    try {
+      const apiKey = await powerdns.getApiKey(
+        dnsTarget.target,
+        dnsTarget.pdnsApiKey ?? config.powerdns.apiKey,
+      )
+      await powerdns.patchRecords(
+        dnsTarget.target,
+        apiKey,
+        zoneName,
+        rrsets.map((rrset) => ({
+          name: rrset.name.endsWith('.') ? rrset.name : `${rrset.name}.`,
+          type: rrset.type,
+          ttl: 300,
+          changetype: 'DELETE' as const,
+          records: [],
+        })),
+      )
+      steps.push({ success: true, target: dnsTarget.label })
+    } catch (error) {
+      steps.push({
+        success: false,
+        target: dnsTarget.label,
+        error:
+          error instanceof Error ? error.message : 'Unknown DNS cleanup error',
       })
     }
   }
@@ -878,6 +992,7 @@ export const ensureClientDnsNamespace = async (
         .map((nameserver) =>
           powerdns.aRecord(nameserver.host, nameserver.ip as string),
         ),
+      { conflictMode: 'error' },
     )
 
     const failures = dnsSteps.filter((step) => !step.success)
@@ -941,16 +1056,19 @@ function buildMailServerNameservers(
   const hostLabel = normalizedHostname.endsWith(`.${platformZone}`)
     ? normalizedHostname.slice(0, -platformZone.length - 1)
     : normalizedHostname
-  const nameserverLabel = slugifyLabel(hostLabel) || 'mail'
+  const nameserverHosts = buildDedicatedMailServerNameserverHosts(
+    slugifyLabel(hostLabel) || 'mail',
+    platformZone,
+  )
 
   return [
     {
-      host: `ns-${nameserverLabel}-1.${platformZone}`,
+      host: nameserverHosts[0],
       ip: ipAddress,
       ...(ipv6Address ? { ipv6: ipv6Address } : {}),
     },
     {
-      host: `ns-${nameserverLabel}-2.${platformZone}`,
+      host: nameserverHosts[1],
       ip: ipAddress,
       ...(ipv6Address ? { ipv6: ipv6Address } : {}),
     },
@@ -1044,6 +1162,7 @@ async function provisionNameserverAutomation({
           ttl,
           proxied: false,
           comment: 'Managed by SMTPInfra mail server provisioning',
+          conflictMode: 'error',
         }),
       )
       if (publicIpv6) {
@@ -1055,6 +1174,7 @@ async function provisionNameserverAutomation({
             ttl,
             proxied: false,
             comment: 'Managed by SMTPInfra mail server provisioning',
+            conflictMode: 'error',
           }),
         )
       }
@@ -1088,6 +1208,115 @@ async function provisionNameserverAutomation({
         porkbunDomain,
         nameserver.host,
         glueIps,
+      ),
+    )
+  }
+
+  return {
+    cloudflare: cloudflareResult,
+    porkbun: {
+      domain: porkbunDomain,
+      glueRecords,
+    },
+  }
+}
+
+async function deprovisionNameserverAutomation({
+  organizationId,
+  hostname,
+  nameservers,
+}: {
+  organizationId: string
+  hostname: string
+  nameservers: ClientNameserver[]
+}) {
+  const dnsHostnames = [
+    normalizeHost(hostname),
+    ...nameservers.map((nameserver) => normalizeHost(nameserver.host)),
+  ]
+  const cloudflareProvider = await resolveActiveProvider(
+    organizationId,
+    'cloudflare',
+  )
+  const porkbunProvider = await resolveActiveProvider(organizationId, 'porkbun')
+
+  let cloudflareResult:
+    | {
+        skipped: true
+        reason: string
+      }
+    | {
+        zone: Awaited<ReturnType<typeof cloudflare.getZone>>
+        records: Array<{
+          type: 'A' | 'AAAA'
+          hostname: string
+          action: 'deleted' | 'missing'
+        }>
+      }
+
+  if (cloudflareProvider) {
+    const cloudflareConfig = parseRecord(cloudflareProvider.config)
+    const cloudflareToken = decryptSecret(cloudflareProvider.encryptedApiKey)
+    const zone = await cloudflare.getZone(cloudflareToken, {
+      zoneId: parseString(cloudflareConfig.zoneId),
+      zoneName: parseString(cloudflareConfig.zoneName, config.platformDns.zone),
+      accountId: parseString(cloudflareConfig.accountId),
+    })
+    const cloudflareRecords = []
+
+    for (const dnsHostname of dnsHostnames) {
+      cloudflareRecords.push({
+        type: 'A' as const,
+        hostname: dnsHostname,
+        ...(await cloudflare.deleteDnsRecordIfPresent(
+          cloudflareToken,
+          zone.id,
+          'A',
+          dnsHostname,
+        )),
+      })
+      cloudflareRecords.push({
+        type: 'AAAA' as const,
+        hostname: dnsHostname,
+        ...(await cloudflare.deleteDnsRecordIfPresent(
+          cloudflareToken,
+          zone.id,
+          'AAAA',
+          dnsHostname,
+        )),
+      })
+    }
+
+    cloudflareResult = {
+      zone,
+      records: cloudflareRecords,
+    }
+  } else {
+    cloudflareResult = {
+      skipped: true,
+      reason: 'No active Cloudflare provider configured',
+    }
+  }
+
+  if (!porkbunProvider) {
+    throw new Error(
+      'Active porkbun provider not found for nameserver glue cleanup',
+    )
+  }
+
+  const porkbunConfig = parseRecord(porkbunProvider.config)
+  const porkbunDomain =
+    parseString(porkbunConfig.domain, config.platformDns.zone) ??
+    config.platformDns.zone
+  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+  const glueRecords = []
+
+  for (const nameserver of nameservers) {
+    glueRecords.push(
+      await porkbun.deleteGlueRecordIfPresent(
+        porkbunCredentials,
+        porkbunDomain,
+        nameserver.host,
       ),
     )
   }
@@ -1156,13 +1385,10 @@ write_files:
       pdns_local_address="0.0.0.0"
 
       install -d -m 0755 /etc/powerdns/pdns.d
+      install -d -m 0755 /etc/systemd/resolved.conf.d
       install -d -m 0755 /var/lib/powerdns
       if [ ! -s /var/lib/powerdns/pdns.sqlite3 ]; then
-        pdns_schema_path="$(find /usr/share/doc /usr/share/pdns-backend-sqlite3 /usr/share/pdns -path '*schema.sqlite3.sql*' -type f 2>/dev/null | head -1 || true)"
-        if [ -n "$pdns_schema_path" ]; then
-          zcat -f "$pdns_schema_path" | sqlite3 /var/lib/powerdns/pdns.sqlite3
-        else
-          sqlite3 /var/lib/powerdns/pdns.sqlite3 <<'SMTPINFRA_PDNS_SCHEMA'
+        sqlite3 /var/lib/powerdns/pdns.sqlite3 <<'SMTPINFRA_PDNS_SCHEMA'
       CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS name_index ON domains(name);
       CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, domain_id INTEGER DEFAULT NULL, name VARCHAR(255) DEFAULT NULL, type VARCHAR(10) DEFAULT NULL, content VARCHAR(65535) DEFAULT NULL, ttl INTEGER DEFAULT NULL, prio INTEGER DEFAULT NULL, disabled BOOLEAN DEFAULT 0, ordername VARCHAR(255), auth BOOL DEFAULT 1);
@@ -1180,14 +1406,20 @@ write_files:
       CREATE TABLE IF NOT EXISTS tsigkeys (id INTEGER PRIMARY KEY, name VARCHAR(255), algorithm VARCHAR(50), secret VARCHAR(255));
       CREATE UNIQUE INDEX IF NOT EXISTS namealgoindex ON tsigkeys(name, algorithm);
       SMTPINFRA_PDNS_SCHEMA
-        fi
       fi
       chown -R pdns:pdns /var/lib/powerdns
 
-      for pdns_conf in /etc/powerdns/pdns.conf /etc/powerdns/pdns.d/*.conf; do
+      cat > /etc/systemd/resolved.conf.d/smtpinfra.conf <<'SMTPINFRA_RESOLVED_CONF'
+      [Resolve]
+      DNSStubListener=no
+      SMTPINFRA_RESOLVED_CONF
+      systemctl restart systemd-resolved || true
+
+      install -d -m 0755 /etc/powerdns/pdns.d.disabled
+      for pdns_conf in /etc/powerdns/pdns.d/*.conf; do
         [ "$pdns_conf" = "/etc/powerdns/pdns.d/smtpinfra.conf" ] && continue
         [ -f "$pdns_conf" ] || continue
-        sed -i -E 's/^[[:space:]]*launch[+]*[[:space:]]*=/# smtpinfra disabled: &/' "$pdns_conf"
+        mv "$pdns_conf" "/etc/powerdns/pdns.d.disabled/$(basename "$pdns_conf").disabled"
       done
 
       cat > /etc/powerdns/pdns.d/smtpinfra.conf <<SMTPINFRA_PDNS_CONF
@@ -1294,6 +1526,7 @@ runcmd:
   - printf 'passdb {\\n  driver = passwd-file\\n  args = scheme=SHA512-CRYPT username_format=%%u /etc/dovecot/users\\n}\\nuserdb {\\n  driver = static\\n  args = uid=vmail gid=vmail home=/var/mail/vhosts/%%d/%%n\\n}\\n' > /etc/dovecot/conf.d/auth-passwdfile.conf.ext
   - grep -qxF '!include auth-passwdfile.conf.ext' /etc/dovecot/conf.d/10-auth.conf || printf '\\n!include auth-passwdfile.conf.ext\\n' >> /etc/dovecot/conf.d/10-auth.conf
   - sed -i 's#^mail_location =.*#mail_location = maildir:/var/mail/vhosts/%d/%n#' /etc/dovecot/conf.d/10-mail.conf || true
+  - install -d -m 0755 /etc/opendkim
   - touch /etc/opendkim/signing.table /etc/opendkim/key.table /etc/opendkim/trusted.hosts
   - chown -R opendkim:opendkim /etc/opendkim
   - grep -q '^Socket' /etc/opendkim.conf && sed -i 's#^Socket.*#Socket inet:8891@localhost#' /etc/opendkim.conf || printf '\\nSocket inet:8891@localhost\\n' >> /etc/opendkim.conf
@@ -1347,7 +1580,19 @@ const allocateHostname = async (
   requestedHostname?: string,
   requestedLabel?: string,
 ) => {
-  if (requestedHostname?.trim()) return normalizeHost(requestedHostname)
+  if (requestedHostname?.trim()) {
+    const normalizedRequestedHostname = normalizeHost(requestedHostname)
+    assertProvisioningHostnameInPlatformZone(normalizedRequestedHostname)
+    const existingServer = await serverRepository.findByHostnameGlobal(
+      normalizedRequestedHostname,
+    )
+    if (existingServer) {
+      throw new Error(
+        `Server hostname ${normalizedRequestedHostname} is already reserved`,
+      )
+    }
+    return normalizedRequestedHostname
+  }
 
   const client = await clientRepository.findById(organizationId, clientId)
   if (!client) {
@@ -1367,14 +1612,27 @@ const allocateHostname = async (
     const iteration = Number(match[1])
     return Number.isFinite(iteration) ? Math.max(highest, iteration) : highest
   }, 0)
-  const next = await infrastructureRepository.reserveClientServerIteration(
-    organizationId,
-    clientId,
-    clientSlug,
-    highestExisting + 1,
-  )
+  let minimumIteration = highestExisting + 1
 
-  return `${clientSlug}${next}.${platformZone}`
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const next = await infrastructureRepository.reserveClientServerIteration(
+      organizationId,
+      clientId,
+      clientSlug,
+      minimumIteration,
+    )
+    const candidate = `${clientSlug}${next}.${platformZone}`
+    const existingServer =
+      await serverRepository.findByHostnameGlobal(candidate)
+    if (!existingServer) {
+      return candidate
+    }
+    minimumIteration = next + 1
+  }
+
+  throw new Error(
+    `Could not reserve a globally unique hostname for label ${clientSlug}`,
+  )
 }
 
 export const provisionHetznerMailServer = async (
@@ -1399,40 +1657,56 @@ export const provisionHetznerMailServer = async (
     throw new Error('Client not found')
   }
 
-  const hostname = await allocateHostname(
-    data.organizationId,
-    data.clientId,
-    data.hostname,
-    data.nameserverLabel,
-  )
+  let hostname: string
+  try {
+    hostname = await allocateHostname(
+      data.organizationId,
+      data.clientId,
+      data.hostname,
+      data.nameserverLabel,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
   const serverName = data.name || hostname
-  const job = await infrastructureRepository.createProvisioningJob({
-    organizationId: data.organizationId,
-    clientId: data.clientId,
-    infrastructureProviderId:
-      provider.source === 'settings' ? provider.id : null,
-    serverId: null,
-    type: 'hetzner_mail_server',
-    status: 'running',
-    currentStep: 'creating_hetzner_server',
-    input: {
-      name: serverName,
-      hostname,
-      nameserverLabel: data.nameserverLabel,
-      location: data.location,
-      serverType: data.serverType,
-      budgetTier: data.budgetTier,
-      image: data.image,
-      createFirewall: data.createFirewall,
-      firewallId: data.firewallId,
-      provisionNameservers: data.provisionNameservers,
-      startAfterCreate: data.startAfterCreate,
-    },
-    result: {},
-    errorMessage: null,
-    startedAt: new Date(),
-    completedAt: null,
-  })
+  let job: DBProvisioningJob
+  try {
+    job = await infrastructureRepository.createProvisioningJob({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      infrastructureProviderId:
+        provider.source === 'settings' ? provider.id : null,
+      serverId: null,
+      type: 'hetzner_mail_server',
+      status: 'running',
+      currentStep: 'creating_hetzner_server',
+      input: {
+        name: serverName,
+        hostname,
+        nameserverLabel: data.nameserverLabel,
+        location: data.location,
+        serverType: data.serverType,
+        budgetTier: data.budgetTier,
+        image: data.image,
+        createFirewall: data.createFirewall,
+        firewallId: data.firewallId,
+        provisionNameservers: data.provisionNameservers,
+        startAfterCreate: data.startAfterCreate,
+      },
+      result: {},
+      errorMessage: null,
+      startedAt: new Date(),
+      completedAt: null,
+    })
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
 
   const updateJob = (
     patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
@@ -1443,16 +1717,21 @@ export const provisionHetznerMailServer = async (
       patch,
     )
 
+  let hetznerApiKey: string | null = null
+  let createdHetznerServerId: number | null = null
+  let inventoryServerId: string | null = null
+
   try {
     const providerConfig = parseRecord(provider.config)
     const { serverType, budget } = resolveBudgetedServerType(
       data,
       providerConfig,
     )
-    const location =
-      data.location ||
-      parseString(providerConfig.defaultLocation, 'ash') ||
-      'ash'
+    const location = resolveHetznerProvisionLocation(
+      serverType,
+      data,
+      providerConfig,
+    )
     const image =
       data.image ||
       parseString(providerConfig.defaultImage, 'ubuntu-24.04') ||
@@ -1462,6 +1741,7 @@ export const provisionHetznerMailServer = async (
         ? data.sshKeyIds
         : parseStringArray(providerConfig.defaultSshKeyIds)
     const apiKey = decryptSecret(provider.encryptedApiKey)
+    hetznerApiKey = apiKey
     if (sshKeys.length === 0) {
       throw new Error(
         'At least one Hetzner SSH key ID is required for automated mail server provisioning. Set HETZNER_DEFAULT_SSH_KEY_IDS in the backend environment or enter key IDs in the wizard.',
@@ -1513,21 +1793,49 @@ export const provisionHetznerMailServer = async (
           'client',
       },
     })
+    createdHetznerServerId = createResponse.server.id
 
-    const publicIp = hetzner.getPrimaryIpv4(createResponse.server)
+    const createActionIds = [
+      createResponse.action?.id,
+      ...(createResponse.next_actions ?? []).map((action) => action.id),
+    ].filter((actionId): actionId is number => Number.isFinite(actionId))
+
+    if (createActionIds.length > 0) {
+      await updateJob({
+        currentStep: 'waiting_for_hetzner_server',
+        result: {
+          hetznerServerId: createResponse.server.id,
+          createActionIds,
+        },
+      })
+      await hetzner.waitForActions(apiKey, createActionIds)
+    }
+
+    const liveServer =
+      (await hetzner.getServer(apiKey, createResponse.server.id)) ??
+      createResponse.server
+
+    const publicIp = hetzner.getPrimaryIpv4(liveServer)
     if (!publicIp) {
       throw new Error(
         'Hetzner server was created without a public IPv4 address',
       )
     }
-    const publicIpv6 = hetzner.getPrimaryIpv6(createResponse.server)
-    const publicIpv6Network = hetzner.getPrimaryIpv6Network(
-      createResponse.server,
-    )
+    const publicIpv6 = hetzner.getPrimaryIpv6(liveServer)
+    const publicIpv6Network = hetzner.getPrimaryIpv6Network(liveServer)
     if (!publicIpv6) {
       throw new Error(
         'Hetzner server was created without a public IPv6 address',
       )
+    }
+    const existingHostname =
+      await serverRepository.findByHostnameGlobal(hostname)
+    if (existingHostname) {
+      throw new Error(`Server hostname ${hostname} is already reserved`)
+    }
+    const existingIp = await serverRepository.findByIpAddressGlobal(publicIp)
+    if (existingIp) {
+      throw new Error(`Server IP ${publicIp} is already assigned in inventory`)
     }
     const mailServerNameservers = data.provisionNameservers
       ? buildMailServerNameservers(hostname, publicIp, publicIpv6)
@@ -1610,6 +1918,7 @@ export const provisionHetznerMailServer = async (
     const platformDnsSteps = await publishPlatformRecords(
       data.organizationId,
       platformRrsets,
+      { conflictMode: 'error' },
     )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
@@ -1647,6 +1956,7 @@ export const provisionHetznerMailServer = async (
       },
       status: 'disconnected',
     })
+    inventoryServerId = server.id
 
     try {
       const ipAddress = await reputationRepository.createIpAddress({
@@ -1711,6 +2021,230 @@ export const provisionHetznerMailServer = async (
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error'
+    let rollbackMessage: string | null = null
+
+    if (createdHetznerServerId && hetznerApiKey && !inventoryServerId) {
+      try {
+        await hetzner.deleteServer(hetznerApiKey, createdHetznerServerId)
+        rollbackMessage = `Deleted failed Hetzner server ${createdHetznerServerId}`
+      } catch (rollbackError) {
+        const detail =
+          rollbackError instanceof Error
+            ? rollbackError.message
+            : String(rollbackError)
+        rollbackMessage = `Failed to delete Hetzner server ${createdHetznerServerId}: ${detail}`
+      }
+    }
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: message,
+      completedAt: new Date(),
+      ...(rollbackMessage
+        ? {
+            result: {
+              rollback: rollbackMessage,
+              hetznerServerId: createdHetznerServerId,
+            },
+          }
+        : {}),
+    })
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'error',
+      category: 'server',
+      message: rollbackMessage
+        ? `Hetzner mail server provisioning failed: ${message}. ${rollbackMessage}`
+        : `Hetzner mail server provisioning failed: ${message}`,
+      metadata: {
+        clientId: data.clientId,
+        jobId: job.id,
+        ...(createdHetznerServerId
+          ? { hetznerServerId: createdHetznerServerId }
+          : {}),
+        ...(rollbackMessage ? { rollback: rollbackMessage } : {}),
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+export const deprovisionHetznerMailServer = async (
+  data: DeprovisionHetznerMailServerRequest,
+) => {
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+  if (server.provider !== 'hetzner') {
+    throw new Error('Only Hetzner-managed servers can be deprovisioned here')
+  }
+
+  const domains = await domainRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  const inboxes = await inboxRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  if (domains.length > 0 || inboxes.length > 0) {
+    throw new Error(
+      'Remove all domains and inboxes before deprovisioning this Hetzner server',
+    )
+  }
+
+  const provider = await resolveActiveProvider(data.organizationId, 'hetzner')
+  if (!provider) {
+    throw new Error('Active Hetzner provider not found')
+  }
+
+  const sshConfig = parseRecord(server.sshConfig)
+  const nameservers = parseNameservers(sshConfig.nameservers)
+  const publicIpv6 = parseString(sshConfig.ipv6Address)
+  const job = await infrastructureRepository.createProvisioningJob({
+    organizationId: data.organizationId,
+    clientId: server.clientId,
+    serverId: server.id,
+    infrastructureProviderId:
+      provider.source === 'settings' ? provider.id : null,
+    type: 'hetzner_mail_server_deprovision',
+    status: 'running',
+    currentStep: 'deleting_hetzner_server',
+    input: {
+      serverId: server.id,
+      name: server.name,
+      hostname: server.hostname,
+      ipAddress: server.ipAddress,
+      nameservers,
+    },
+    result: {},
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+  })
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(
+      data.organizationId,
+      job.id,
+      patch,
+    )
+
+  try {
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    const hetznerServer = await hetzner.findServerByIpv4(
+      apiKey,
+      server.ipAddress,
+    )
+    const warnings: string[] = []
+
+    if (hetznerServer) {
+      await hetzner.deleteServer(apiKey, hetznerServer.id)
+    } else {
+      warnings.push(
+        `No live Hetzner server was found for IPv4 ${server.ipAddress}; continuing with DNS cleanup`,
+      )
+    }
+
+    let nameserverAutomation:
+      | Awaited<ReturnType<typeof deprovisionNameserverAutomation>>
+      | {
+          skipped: true
+          reason: string
+        } = {
+      skipped: true,
+      reason: 'No dedicated nameserver hosts were configured on this server',
+    }
+    if (nameservers.length > 0) {
+      await updateJob({ currentStep: 'removing_nameserver_automation' })
+      nameserverAutomation = await deprovisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname: server.hostname,
+        nameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'removing_platform_dns' })
+    const platformDnsSteps = await deletePlatformRecords(data.organizationId, [
+      { name: normalizeHost(server.hostname), type: 'A' },
+      ...(publicIpv6
+        ? [{ name: normalizeHost(server.hostname), type: 'AAAA' }]
+        : []),
+      ...nameservers.flatMap((nameserver) => [
+        { name: normalizeHost(nameserver.host), type: 'A' as const },
+        ...(nameserver.ipv6
+          ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+          : []),
+      ]),
+    ])
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS cleanup failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'deleting_server_inventory' })
+    const deleted = await serverRepository.remove(
+      data.organizationId,
+      server.id,
+    )
+    if (!deleted) {
+      throw new Error('Server inventory cleanup failed')
+    }
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Hetzner mail server "${server.name}" deprovisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId: server.clientId,
+        ipAddress: server.ipAddress,
+        hostname: server.hostname,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      completedAt: new Date(),
+      result: {
+        hetznerServerId: hetznerServer?.id ?? null,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+        platformDnsSteps,
+        nameserverAutomation,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server: {
+        id: server.id,
+        name: server.name,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+
     const failed = await updateJob({
       status: 'failed',
       errorMessage: message,
@@ -1721,8 +2255,14 @@ export const provisionHetznerMailServer = async (
       organizationId: data.organizationId,
       level: 'error',
       category: 'server',
-      message: `Hetzner mail server provisioning failed: ${message}`,
-      metadata: { clientId: data.clientId, jobId: job.id },
+      message: `Hetzner mail server deprovisioning failed: ${message}`,
+      metadata: {
+        clientId: server.clientId,
+        serverId: server.id,
+        jobId: job.id,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
     })
 
     return {
@@ -1736,10 +2276,18 @@ export const getProvisioningJob = async (
   organizationId: string,
   jobId: string,
 ) => {
-  const job = await infrastructureRepository.findProvisioningJob(
-    organizationId,
-    jobId,
-  )
+  let job: DBProvisioningJob | undefined
+  try {
+    job = await infrastructureRepository.findProvisioningJob(
+      organizationId,
+      jobId,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
   return job ? mapProvisioningJob(job) : null
 }
 
@@ -1752,10 +2300,18 @@ export const listProvisioningJobs = async (
     limit?: number
   },
 ) => {
-  const jobs = await infrastructureRepository.listProvisioningJobs(
-    organizationId,
-    filters,
-  )
+  let jobs: DBProvisioningJob[]
+  try {
+    jobs = await infrastructureRepository.listProvisioningJobs(
+      organizationId,
+      filters,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      return []
+    }
+    throw error
+  }
   return jobs.map(mapProvisioningJob)
 }
 

@@ -30,6 +30,14 @@ interface PdnsZone {
   rrsets?: PdnsRRSet[]
 }
 
+export interface PdnsZoneDetails extends PdnsApiResponse {
+  id?: string
+  name?: string
+  kind?: string
+  nameservers?: string[]
+  rrsets?: PdnsRRSet[]
+}
+
 interface PdnsApiResponse {
   error?: string
   [key: string]: unknown
@@ -55,6 +63,50 @@ function rrsetsForZoneCreate(
   zoneName: string,
 ): PdnsRRSet[] {
   return rrsets.filter((rrset) => !isZoneLevelNsRecord(rrset, zoneName))
+}
+
+function normalizeRecordContents(rrset: PdnsRRSet): string[] {
+  return [...(rrset.records ?? [])]
+    .map((record) => record.content.trim().toLowerCase())
+    .sort()
+}
+
+function hasConflictingExistingRecords(
+  zoneName: string,
+  existing: PdnsRRSet[],
+  desired: PdnsRRSet[],
+): boolean {
+  const desiredByIdentity = new Map(
+    desired
+      .filter((rrset) => {
+        const type = rrset.type.toUpperCase()
+        const sameZone = fqdn(rrset.name) === fqdn(zoneName)
+        return !(sameZone && (type === 'SOA' || type === 'NS'))
+      })
+      .map((rrset) => [
+        `${fqdn(rrset.name)}:${rrset.type.toUpperCase()}`,
+        rrset,
+      ]),
+  )
+
+  for (const existingRrset of existing) {
+    const key = `${fqdn(existingRrset.name)}:${existingRrset.type.toUpperCase()}`
+    const desiredRrset = desiredByIdentity.get(key)
+    if (!desiredRrset) continue
+
+    const existingContents = normalizeRecordContents(existingRrset)
+    const desiredContents = normalizeRecordContents(desiredRrset)
+    if (
+      existingContents.length !== desiredContents.length ||
+      existingContents.some(
+        (content, index) => content !== desiredContents[index],
+      )
+    ) {
+      return true
+    }
+  }
+
+  return false
 }
 
 /**
@@ -202,6 +254,9 @@ export async function createZone(
   zoneName: string,
   rrsets: PdnsRRSet[],
   nameservers?: string[],
+  options?: {
+    conflictMode?: 'patch' | 'error'
+  },
 ): Promise<boolean> {
   const zoneNameFqdn = fqdn(zoneName)
   const zone: PdnsZone = {
@@ -232,6 +287,18 @@ export async function createZone(
 
   // 409 = zone already exists — fall back to patching records
   if (status === 409) {
+    if (options?.conflictMode === 'error') {
+      const existingZone = await getZone(target, apiKey, zoneName)
+      if (
+        existingZone?.rrsets &&
+        hasConflictingExistingRecords(zoneName, existingZone.rrsets, rrsets)
+      ) {
+        throw new Error(
+          `PowerDNS ownership conflict for ${zoneName}: one or more existing records would be overwritten`,
+        )
+      }
+    }
+
     logger.info(
       { zone: zoneName },
       'PowerDNS zone already exists, patching records',
@@ -358,6 +425,31 @@ export async function zoneExists(
     `/zones/${fqdn(zoneName)}`,
   )
   return status === 200
+}
+
+export async function getZone(
+  target: SshTarget,
+  apiKey: string,
+  zoneName: string,
+): Promise<PdnsZoneDetails | null> {
+  const { status, data } = await pdnsCurl(
+    target,
+    apiKey,
+    'GET',
+    `/zones/${fqdn(zoneName)}`,
+  )
+
+  if (status === 200) {
+    return (data ?? {}) as PdnsZoneDetails
+  }
+
+  if (status === 404) {
+    return null
+  }
+
+  throw new Error(
+    `PowerDNS zone lookup failed (${status}): ${data?.error || 'unknown error'}`,
+  )
 }
 
 // ── Record Builders ────────────────────────────────────────────────────────

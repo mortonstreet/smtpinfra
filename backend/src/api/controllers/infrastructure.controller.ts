@@ -2,6 +2,7 @@ import { AuthRequestHandler } from '@/types/handlers'
 import * as infrastructureService from '@/services/infrastructure.service'
 import type {
   CreateDeliverabilitySignalRequest,
+  DeprovisionHetznerMailServerRequest,
   EnsureClientDnsNamespaceRequest,
   GetProvisioningJobRequest,
   ListDnsTargetsRequest,
@@ -110,6 +111,32 @@ export const provisionHetznerMailServerController: AuthRequestHandler<
         error.message === 'Client not found')
     ) {
       return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const deprovisionHetznerMailServerController: AuthRequestHandler<
+  DeprovisionHetznerMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.deprovisionHetznerMailServer(
+      req.validated,
+    )
+    if ('error' in result) {
+      return res.status(422).json(result)
+    }
+    return res.json(result)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'Server not found' ||
+        error.message === 'Active Hetzner provider not found')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
+    if (error instanceof Error) {
+      return res.status(422).json({ error: error.message })
     }
     throw error
   }

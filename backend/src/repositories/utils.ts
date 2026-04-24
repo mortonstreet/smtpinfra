@@ -1,6 +1,6 @@
 import { DBPagination } from '@shared/db/src/types'
 import { v4 as uuidv4 } from 'uuid'
-import { SelectQueryBuilder } from 'kysely'
+import { SelectQueryBuilder, sql } from 'kysely'
 
 export const withId = <T extends object>(data: T): T & { id: string } => {
   return {
@@ -26,6 +26,9 @@ export const withIdAndTimestamps = <T extends object>(
 ): T & { id: string; updatedAt: Date; createdAt?: Date } => {
   return withId(withTimestamps(data, isNew))
 }
+
+export const asJsonb = <T>(value: T) =>
+  sql<T>`${JSON.stringify(value ?? null)}::jsonb`
 
 export const withPagination = <T>(
   pagination: DBPagination,

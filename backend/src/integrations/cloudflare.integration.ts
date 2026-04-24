@@ -25,6 +25,7 @@ export interface CloudflareDnsRecord {
   content: string
   ttl: number
   proxied?: boolean
+  comment?: string
 }
 
 export interface CloudflareUpsertARecordInput {
@@ -34,6 +35,7 @@ export interface CloudflareUpsertARecordInput {
   ttl?: number
   proxied?: boolean
   comment?: string
+  conflictMode?: 'upsert' | 'error'
 }
 
 export interface CloudflareUpsertDnsRecordInput
@@ -124,7 +126,7 @@ export async function getZone(
   return zone
 }
 
-async function findDnsRecord(
+export async function findDnsRecord(
   apiToken: string,
   zoneId: string,
   type: string,
@@ -166,6 +168,20 @@ export async function upsertDnsRecord(
   }
 
   if (existing) {
+    const sameContent =
+      existing.content === input.content &&
+      Boolean(existing.proxied ?? false) === proxied
+
+    if (sameContent) {
+      return { record: existing, action: 'unchanged' as const }
+    }
+
+    if (input.conflictMode === 'error') {
+      throw new Error(
+        `Cloudflare DNS ownership conflict for ${input.name} (${input.type})`,
+      )
+    }
+
     const record = await apiRequest<CloudflareDnsRecord>(
       apiToken,
       `/zones/${input.zoneId}/dns_records/${existing.id}`,
@@ -201,4 +217,33 @@ export async function upsertAaaaRecord(
   input: CloudflareUpsertARecordInput,
 ) {
   return upsertDnsRecord(apiToken, { ...input, type: 'AAAA' })
+}
+
+export async function deleteDnsRecord(
+  apiToken: string,
+  zoneId: string,
+  recordId: string,
+) {
+  await apiRequest<{ id: string }>(
+    apiToken,
+    `/zones/${zoneId}/dns_records/${recordId}`,
+    {
+      method: 'DELETE',
+    },
+  )
+}
+
+export async function deleteDnsRecordIfPresent(
+  apiToken: string,
+  zoneId: string,
+  type: 'A' | 'AAAA',
+  name: string,
+) {
+  const existing = await findDnsRecord(apiToken, zoneId, type, name)
+  if (!existing) {
+    return { action: 'missing' as const }
+  }
+
+  await deleteDnsRecord(apiToken, zoneId, existing.id)
+  return { action: 'deleted' as const, record: existing }
 }

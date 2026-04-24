@@ -1,6 +1,6 @@
 import { db } from '@/lib/db'
 import { sql } from 'kysely'
-import { withId, withIdAndTimestamps, withTimestamps } from './utils'
+import { asJsonb, withId, withIdAndTimestamps, withTimestamps } from './utils'
 import type {
   DBDnsTarget,
   DBInfrastructureProvider,
@@ -58,11 +58,14 @@ export const upsertProvider = async (
   const insertData = withIdAndTimestamps(data, true)
   return await db
     .insertInto('infrastructure_provider')
-    .values(insertData)
+    .values({
+      ...insertData,
+      config: asJsonb(insertData.config),
+    })
     .onConflict((oc) =>
       oc.columns(['organizationId', 'provider', 'name']).doUpdateSet({
         encryptedApiKey: insertData.encryptedApiKey,
-        config: insertData.config,
+        config: asJsonb(insertData.config),
         isActive: insertData.isActive,
         lastVerifiedAt: insertData.lastVerifiedAt,
         updatedAt: insertData.updatedAt,
@@ -116,7 +119,10 @@ export const upsertDnsTarget = async (
   const insertData = withIdAndTimestamps(data, true)
   return await db
     .insertInto('dns_target')
-    .values(insertData)
+    .values({
+      ...insertData,
+      metadata: asJsonb(insertData.metadata),
+    })
     .onConflict((oc) =>
       oc.columns(['organizationId', 'name']).doUpdateSet({
         host: insertData.host,
@@ -126,7 +132,7 @@ export const upsertDnsTarget = async (
         nameserverHost: insertData.nameserverHost,
         isActive: insertData.isActive,
         isDefault: insertData.isDefault,
-        metadata: insertData.metadata,
+        metadata: asJsonb(insertData.metadata),
         updatedAt: insertData.updatedAt,
       }),
     )
@@ -149,9 +155,14 @@ export const findClientDnsNamespace = async (
 export const createClientDnsNamespace = async (
   data: Omit<InsertDBClientDnsNamespace, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBClientDnsNamespace> => {
+  const insertData = withIdAndTimestamps(data, true)
   return await db
     .insertInto('client_dns_namespace')
-    .values(withIdAndTimestamps(data, true))
+    .values({
+      ...insertData,
+      nameservers: asJsonb(insertData.nameservers),
+      metadata: asJsonb(insertData.metadata),
+    })
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -163,9 +174,19 @@ export const updateClientDnsNamespace = async (
     Omit<InsertDBClientDnsNamespace, 'id' | 'organizationId' | 'clientId'>
   >,
 ): Promise<DBClientDnsNamespace | undefined> => {
+  const patch = withTimestamps({
+    ...data,
+    ...(data.nameservers !== undefined
+      ? { nameservers: asJsonb(data.nameservers) }
+      : {}),
+    ...(data.metadata !== undefined
+      ? { metadata: asJsonb(data.metadata) }
+      : {}),
+  })
+
   return await db
     .updateTable('client_dns_namespace')
-    .set(withTimestamps(data))
+    .set(patch)
     .where('organizationId', '=', organizationId)
     .where('clientId', '=', clientId)
     .returningAll()
@@ -228,9 +249,14 @@ export const reserveClientServerIteration = async (
 export const createProvisioningJob = async (
   data: Omit<InsertDBProvisioningJob, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBProvisioningJob> => {
+  const insertData = withIdAndTimestamps(data, true)
   return await db
     .insertInto('provisioning_job')
-    .values(withIdAndTimestamps(data, true))
+    .values({
+      ...insertData,
+      input: asJsonb(insertData.input),
+      result: asJsonb(insertData.result),
+    })
     .returningAll()
     .executeTakeFirstOrThrow()
 }
@@ -243,9 +269,15 @@ export const updateProvisioningJob = async (
     'id' | 'organizationId' | 'createdAt' | 'updatedAt'
   >,
 ): Promise<DBProvisioningJob | undefined> => {
+  const patch = withTimestamps({
+    ...data,
+    ...(data.input !== undefined ? { input: asJsonb(data.input) } : {}),
+    ...(data.result !== undefined ? { result: asJsonb(data.result) } : {}),
+  })
+
   return await db
     .updateTable('provisioning_job')
-    .set(withTimestamps(data))
+    .set(patch)
     .where('organizationId', '=', organizationId)
     .where('id', '=', id)
     .returningAll()
@@ -295,6 +327,7 @@ export const createDeliverabilitySignal = async (
     .insertInto('deliverability_signal')
     .values({
       ...withId(data),
+      dimensions: asJsonb(data.dimensions),
       createdAt: new Date(),
     })
     .returningAll()

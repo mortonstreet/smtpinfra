@@ -48,7 +48,7 @@ WORKDIR /app
 COPY --from=builder /app/prod/package.json ./package.json
 COPY --from=builder /app/prod/node_modules ./node_modules
 COPY --from=builder /app/backend/dist ./dist
-COPY backend/scripts/start-production.mjs ./scripts/start-production.mjs
+COPY backend/scripts ./scripts
 COPY shared/db/prisma ./prisma
 
 # Set environment

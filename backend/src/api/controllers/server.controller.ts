@@ -146,14 +146,25 @@ export const updateServerController: AuthRequestHandler<
 export const deleteServerController: AuthRequestHandler<
   DeleteServerRequest
 > = async (req, res) => {
-  const deleted = await serverService.deleteServer(
-    req.validated.organizationId,
-    req.validated.serverId,
-  )
-  if (!deleted) {
-    return res.status(404).json({ error: 'Server not found' })
+  try {
+    const deleted = await serverService.deleteServer(
+      req.validated.organizationId,
+      req.validated.serverId,
+    )
+    if (!deleted) {
+      return res.status(404).json({ error: 'Server not found' })
+    }
+    return res.json({ success: true })
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message ===
+        'Use Hetzner deprovisioning to remove managed Hetzner servers'
+    ) {
+      return res.status(409).json({ error: error.message })
+    }
+    throw error
   }
-  return res.json({ success: true })
 }
 
 export const testServerConnectionController: AuthRequestHandler<

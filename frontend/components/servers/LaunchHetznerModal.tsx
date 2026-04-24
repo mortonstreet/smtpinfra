@@ -20,6 +20,16 @@ import {
 import { toast } from 'sonner'
 import { useClients } from '@/hooks/api/useSettings'
 import {
+  buildDedicatedMailServerNameserverHosts,
+  getAllowedHetznerLocationsForServerType,
+  getDefaultHetznerLocationForServerType,
+  HETZNER_LOCATION_DETAILS,
+  HETZNER_LOCATION_IDS,
+  normalizeHetznerLocationForServerType,
+  type HetznerLocationId,
+  type HetznerMailServerType,
+} from '@shared/types'
+import {
   useInfrastructureProviders,
   useProvisionHetznerMailServer,
   useProvisioningJobs,
@@ -31,7 +41,7 @@ import {
 } from '@/hooks/api/useServers'
 import { cn } from '@/lib/utils'
 
-type ServerTypeId = 'cax11' | 'cx33'
+type ServerTypeId = HetznerMailServerType
 
 interface LaunchHetznerModalProps {
   isOpen: boolean
@@ -41,8 +51,10 @@ interface LaunchHetznerModalProps {
 
 type FormState = {
   clientId: string
+  serverName: string
   nameserverLabel: string
   serverType: ServerTypeId
+  location: HetznerLocationId
   sshKeyIds: string
 }
 
@@ -135,7 +147,7 @@ const JOB_STAGES = [
   {
     id: 'creating_hetzner_server',
     label: 'Hetzner server purchase',
-    detail: 'Creating CAX11 or CX33 in Ashburn.',
+    detail: 'Creating the selected server type in the chosen Hetzner location.',
   },
   {
     id: 'configuring_rdns',
@@ -184,8 +196,10 @@ const VERIFICATION_STAGES = [
 
 const initialForm = (clientId?: string): FormState => ({
   clientId: clientId ?? '',
+  serverName: '',
   nameserverLabel: '',
   serverType: 'cax11',
+  location: getDefaultHetznerLocationForServerType('cax11'),
   sshKeyIds: '',
 })
 
@@ -443,9 +457,15 @@ function ProvisioningSummary({
 }) {
   const sshConfig = parseSshConfig(summary.server.sshConfig)
   const jobResult = isRecord(summary.job.result) ? summary.job.result : {}
+  const jobInput = isRecord(summary.job.input) ? summary.job.input : {}
   const publicIpv6 =
     sshConfig.ipv6Address ||
     (typeof jobResult.publicIpv6 === 'string' ? jobResult.publicIpv6 : null)
+  const provisionedLocation =
+    typeof jobInput.location === 'string' &&
+    jobInput.location in HETZNER_LOCATION_DETAILS
+      ? HETZNER_LOCATION_DETAILS[jobInput.location as HetznerLocationId].name
+      : 'Selected Hetzner location'
   const nameservers = sshConfig.nameservers ?? []
   const copyText = nameservers.map((nameserver) => nameserver.host).join('\n')
 
@@ -511,6 +531,7 @@ function ProvisioningSummary({
             Provisioned Settings
           </p>
           <SummaryRow label="Server" value={summary.server.name} />
+          <SummaryRow label="Location" value={provisionedLocation} />
           <SummaryRow label="Hostname" value={summary.server.hostname} />
           <SummaryRow label="IPv4" value={summary.server.ipAddress} strong />
           <SummaryRow label="IPv6" value={publicIpv6 || 'Pending from API'} />
@@ -600,6 +621,13 @@ export default function LaunchHetznerModal({
   const selectedServerType =
     SERVER_TYPES.find((option) => option.id === form.serverType) ??
     SERVER_TYPES[0]
+  const availableLocationIds = getAllowedHetznerLocationsForServerType(
+    form.serverType,
+  )
+  const selectedLocation =
+    HETZNER_LOCATION_DETAILS[
+      normalizeHetznerLocationForServerType(form.serverType, form.location)
+    ]
   const providerReady = Boolean(provider?.isActive && provider?.hasApiKey)
   const porkbunReady = Boolean(
     porkbunProvider?.isActive && porkbunProvider?.hasApiKey,
@@ -635,14 +663,16 @@ export default function LaunchHetznerModal({
   const previewIteration = Math.max(Number(selectedClient?.serverCount ?? 0), 0)
   const previewHostLabel = label ? `${label}${previewIteration + 1}` : 'client1'
   const previewHostname = `${previewHostLabel}.${PLATFORM_ZONE}`
-  const previewNameservers = [
-    `ns-${previewHostLabel}-1.${PLATFORM_ZONE}`,
-    `ns-${previewHostLabel}-2.${PLATFORM_ZONE}`,
-  ]
+  const previewNameservers = buildDedicatedMailServerNameserverHosts(
+    previewHostLabel,
+    PLATFORM_ZONE,
+  )
   const monthlyTotal =
     selectedServerType.monthlyPrice !== undefined
       ? `$${(selectedServerType.monthlyPrice + IPV4_PRICE).toFixed(2)}/mo`
       : `${selectedServerType.priceLabel} + $${IPV4_PRICE.toFixed(2)} IPv4`
+  const previewServerName =
+    form.serverName.trim() || selectedClient?.name || previewHostLabel
   const activeJob = runningJobs?.[0]
   const currentStep =
     activeJob?.currentStep ??
@@ -756,8 +786,12 @@ export default function LaunchHetznerModal({
       const result = await provisionHetzner.mutateAsync({
         clientId: form.clientId,
         providerId: provider.id,
+        name: form.serverName.trim() || selectedClient?.name || undefined,
         nameserverLabel: label || undefined,
-        location: 'ash',
+        location: normalizeHetznerLocationForServerType(
+          form.serverType,
+          form.location,
+        ),
         serverType: form.serverType,
         budgetTier: selectedServerType.budgetTier,
         image: 'ubuntu-24.04',
@@ -803,7 +837,8 @@ export default function LaunchHetznerModal({
                 Launch Hetzner
               </h2>
               <p className="text-sm text-muted-foreground">
-                One dedicated mail server per client, provisioned in Ashburn.
+                One dedicated mail server per client, provisioned in a supported
+                Hetzner location.
               </p>
             </div>
           </div>
@@ -908,8 +943,24 @@ export default function LaunchHetznerModal({
                   </Field>
 
                   <Field
+                    label="Server name"
+                    description="Inventory/display name. Defaults to the selected client company name if left blank."
+                  >
+                    <input
+                      value={form.serverName}
+                      onChange={(event) =>
+                        setFormValue('serverName', event.target.value)
+                      }
+                      placeholder={selectedClient?.name || 'Morton Street'}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+                    />
+                  </Field>
+                </div>
+
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field
                     label="Nameserver label"
-                    description="Example: fundable creates fundable1.smtpinfra.com, then fundable2."
+                    description="Example: mortonstreet creates mortonstreet1.smtpinfra.com with ns-mortonstreet1a/ns-mortonstreet1b."
                   >
                     <input
                       value={form.nameserverLabel}
@@ -929,7 +980,16 @@ export default function LaunchHetznerModal({
                       <button
                         key={option.id}
                         type="button"
-                        onClick={() => setFormValue('serverType', option.id)}
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            serverType: option.id,
+                            location: normalizeHetznerLocationForServerType(
+                              option.id,
+                              current.location,
+                            ),
+                          }))
+                        }
                         className={cn(
                           'rounded-lg border bg-card p-4 text-left transition-colors hover:border-foreground/30',
                           selected && 'bg-primary/5',
@@ -993,6 +1053,67 @@ export default function LaunchHetznerModal({
                 </div>
 
                 <Field
+                  label="Location"
+                  description={
+                    form.serverType === 'cax11'
+                      ? 'CAX11 is only available in Nuremberg, Falkenstein, and Helsinki.'
+                      : 'Pick a supported Hetzner region for this server type.'
+                  }
+                >
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {HETZNER_LOCATION_IDS.map((locationId) => {
+                      const location = HETZNER_LOCATION_DETAILS[locationId]
+                      const supported = availableLocationIds.includes(locationId)
+                      const selected = form.location === locationId
+
+                      return (
+                        <button
+                          key={locationId}
+                          type="button"
+                          disabled={!supported}
+                          onClick={() => setFormValue('location', locationId)}
+                          className={cn(
+                            'rounded-lg border bg-card p-4 text-left transition-colors',
+                            supported && 'hover:border-foreground/30',
+                            !supported && 'cursor-not-allowed opacity-45',
+                            selected && 'bg-primary/5',
+                          )}
+                          style={
+                            selected ? { borderColor: HETZNER_RED } : undefined
+                          }
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {location.name}
+                              </p>
+                              <p className="mt-1 text-sm text-muted-foreground">
+                                {location.zone}
+                              </p>
+                            </div>
+                            {selected && supported ? (
+                              <Check
+                                className="h-4 w-4 shrink-0"
+                                style={{ color: HETZNER_RED }}
+                              />
+                            ) : null}
+                          </div>
+                          {!supported ? (
+                            <p className="mt-3 text-xs text-muted-foreground">
+                              Unavailable for {selectedServerType.name}
+                            </p>
+                          ) : (
+                            <p className="mt-3 text-xs text-muted-foreground">
+                              {location.region}
+                            </p>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </Field>
+
+                <Field
                   label="SSH key IDs"
                   description="Optional. Leave blank to use HETZNER_DEFAULT_SSH_KEY_IDS from env."
                 >
@@ -1012,7 +1133,7 @@ export default function LaunchHetznerModal({
                   </p>
                   <div className="grid gap-2 sm:grid-cols-2">
                     {[
-                      'Ashburn, VA',
+                      selectedLocation.name,
                       'Ubuntu 24.04',
                       'IPv4 and IPv6 enabled',
                       'Key-only SSH',
@@ -1034,8 +1155,9 @@ export default function LaunchHetznerModal({
               <aside className="space-y-4">
                 <div className="rounded-lg border border-border p-4">
                   <p className="mb-3 font-semibold text-foreground">Preview</p>
+                  <SummaryRow label="Name" value={previewServerName} />
                   <SummaryRow label="Server" value={selectedServerType.name} />
-                  <SummaryRow label="Location" value="Ashburn, VA" />
+                  <SummaryRow label="Location" value={selectedLocation.name} />
                   <SummaryRow label="Hostname" value={previewHostname} />
                   <SummaryRow label="IPv4" value="Dedicated" />
                   <SummaryRow label="IPv6" value="Enabled" />
@@ -1097,11 +1219,11 @@ export default function LaunchHetznerModal({
             <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <MapPin className="h-3.5 w-3.5" />
-                ash
+                {selectedLocation.code}
               </span>
               <span className="inline-flex items-center gap-1">
                 <Cpu className="h-3.5 w-3.5" />
-                CAX11 or CX33
+                {selectedServerType.name}
               </span>
               <span className="inline-flex items-center gap-1">
                 <HardDrive className="h-3.5 w-3.5" />

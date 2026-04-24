@@ -960,7 +960,7 @@ export default function LaunchHetznerModal({
                 <div className="grid gap-4 md:grid-cols-2">
                   <Field
                     label="Nameserver label"
-                    description="Example: mortonstreet creates mortonstreet1.smtpinfra.com with ns-mortonstreet1a/ns-mortonstreet1b."
+                    description="Example: mortonstreet creates mortonstreet1.smtpinfra.com with ns1.mortonstreet1/ns2.mortonstreet1 under smtpinfra.com."
                   >
                     <input
                       value={form.nameserverLabel}

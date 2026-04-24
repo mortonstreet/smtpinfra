@@ -8,7 +8,7 @@ export function buildDedicatedMailServerNameserverHosts(
   const label = normalizeHostPart(hostLabel) || 'mail'
   const zone = normalizeHostPart(platformZone)
 
-  return [`ns-${label}a.${zone}`, `ns-${label}b.${zone}`] as const
+  return [`ns1.${label}.${zone}`, `ns2.${label}.${zone}`] as const
 }
 
 export function isDedicatedMailServerNameserverHost(
@@ -20,9 +20,15 @@ export function isDedicatedMailServerNameserverHost(
     '\\$&',
   )
   const normalizedHost = normalizeHostPart(host)
-  const dedicatedPattern = new RegExp(
+  const legacyDedicatedPattern = new RegExp(
     `^ns-[a-z0-9-]+(?:[ab]|-[12])\\.${zone}$`,
   )
+  const hierarchicalDedicatedPattern = new RegExp(
+    `^ns[12]\\.[a-z0-9-]+\\.${zone}$`,
+  )
 
-  return dedicatedPattern.test(normalizedHost)
+  return (
+    legacyDedicatedPattern.test(normalizedHost) ||
+    hierarchicalDedicatedPattern.test(normalizedHost)
+  )
 }

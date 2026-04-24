@@ -12,6 +12,7 @@ import {
 } from '@/services/nameserver-topology'
 import logger from '@/lib/logger'
 import { isDedicatedMailServerNameserverHost } from '@shared/types'
+import { isLegacyClientSchemaError } from '@/repositories/clientSchemaCompat'
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -232,14 +233,26 @@ async function resolveClientDeliverabilityProfile(
 ): Promise<ClientDeliverabilityProfile | null> {
   if (!clientId) return null
 
-  const client = await db
-    .selectFrom('client')
-    .where('organizationId', '=', organizationId)
-    .where('id', '=', clientId)
-    .select(['primaryDomain', 'privacyPolicyUrl', 'whoisStatus'])
-    .executeTakeFirst()
+  try {
+    const client = await db
+      .selectFrom('client')
+      .where('organizationId', '=', organizationId)
+      .where('id', '=', clientId)
+      .select(['primaryDomain', 'privacyPolicyUrl', 'whoisStatus'])
+      .executeTakeFirst()
 
-  return client ?? null
+    return client ?? null
+  } catch (error) {
+    if (isLegacyClientSchemaError(error)) {
+      logger.warn(
+        { organizationId, clientId, error },
+        'Client deliverability profile schema is not installed; falling back to request-only forwarding settings',
+      )
+      return null
+    }
+
+    throw error
+  }
 }
 
 function normalizeDomain(value?: string | null): string | null {
@@ -745,10 +758,12 @@ export async function provisionDomain(
     clientId ?? serverInfo.clientId,
     serverInfo,
   )
-  const deliverabilityProfile = await resolveClientDeliverabilityProfile(
-    organizationId,
-    clientId ?? serverInfo.clientId,
-  )
+  const deliverabilityProfile = primaryDomain
+    ? null
+    : await resolveClientDeliverabilityProfile(
+        organizationId,
+        clientId ?? serverInfo.clientId,
+      )
   const urlForwardingPlan = buildUrlForwardingPlan(
     domainName,
     deliverabilityProfile,

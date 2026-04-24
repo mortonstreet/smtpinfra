@@ -3960,12 +3960,14 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
 
   const results: BulkDomainImportResult[] = []
   let created = 0
+  let createdWithErrors = 0
   let skipped = 0
   let failed = 0
   let inboxCreated = 0
   let inboxSkipped = 0
   let inboxFailed = 0
   const autoCreateInboxes = data.autoCreateInboxes ?? true
+  const shouldWaitForDns = data.waitForProvisioning || autoCreateInboxes
 
   const addInboxTotals = (
     inboxes: BulkDomainImportResult['inboxes'] | undefined,
@@ -4046,7 +4048,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
 
           let existingProvisioning: DomainProvisionResult | undefined
           if (
-            autoCreateInboxes &&
+            shouldWaitForDns &&
             shouldRefreshDomainProvisioning(existingDomain, existingServer)
           ) {
             const reprovisioned = await reprovisionDomain(
@@ -4059,7 +4061,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
             existingProvisioning = reprovisioned.provisioning
           }
 
-          const activationStatus = autoCreateInboxes
+          const activationStatus = shouldWaitForDns
             ? getDomainInboxActivationStatus(
                 existingDomain,
                 existingServer,
@@ -4073,18 +4075,20 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
               domain: domainName,
               serverId: existingDomain.serverId,
               status: 'failed',
-              detail: `Domain already exists, but DNS provisioning is not ready: ${activationStatus.detail}. Inbox creation skipped.`,
+              detail: `Domain already exists, but DNS provisioning is not ready: ${activationStatus.detail}.${
+                autoCreateInboxes ? ' Inbox creation skipped.' : ''
+              }`,
             })
             continue
           }
 
-          if (autoCreateInboxes) {
+          if (shouldWaitForDns) {
             existingDomain =
               (await verifyDomainDns(data.organizationId, existingDomain.id)) ??
               existingDomain
           }
 
-          const verifiedActivationStatus = autoCreateInboxes
+          const verifiedActivationStatus = shouldWaitForDns
             ? getDomainInboxActivationStatus(existingDomain, existingServer)
             : undefined
           if (verifiedActivationStatus?.state === 'pending') {
@@ -4094,7 +4098,9 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
               domain: domainName,
               serverId: existingDomain.serverId,
               status: 'skipped',
-              detail: `Domain already exists. ${verifiedActivationStatus.detail} Inbox creation skipped for now.`,
+              detail: `Domain already exists. ${verifiedActivationStatus.detail}${
+                autoCreateInboxes ? ' Inbox creation skipped for now.' : ''
+              }`,
             })
             continue
           }
@@ -4141,6 +4147,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           provisioning,
         )
         if (activationStatus.state === 'failed') {
+          createdWithErrors += 1
           failed += 1
           results.push({
             rowNumber,
@@ -4233,6 +4240,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
   return {
     success: failed === 0 && inboxFailed === 0,
     created,
+    createdWithErrors,
     skipped,
     failed,
     inboxCreated,

@@ -9,6 +9,7 @@ import {
   Server,
   Globe,
   Mail,
+  Copy,
   Settings,
   Plus,
   Upload,
@@ -382,8 +383,22 @@ export default function ServerDetailPage() {
 
   const sshConfig = parseServerSshConfig(server?.sshConfig)
   const configuredNameservers = sshConfig?.nameservers ?? []
+  const configuredNameserverHosts = configuredNameservers.map(
+    (nameserver) => nameserver.host,
+  )
   const effectiveClientId = selectedClientId ?? server?.clientId ?? ''
   const recentServerLogs = serverLogsQuery.data?.data ?? []
+
+  const copyNameserver = async (value: string) => {
+    await navigator.clipboard.writeText(value)
+    toast.success('Nameserver copied')
+  }
+
+  const copyAllNameservers = async () => {
+    if (configuredNameserverHosts.length === 0) return
+    await navigator.clipboard.writeText(configuredNameserverHosts.join('\n'))
+    toast.success('Nameservers copied')
+  }
 
   const handleTestConnection = async () => {
     try {
@@ -715,15 +730,52 @@ export default function ServerDetailPage() {
                     </dt>
                     <dd className="space-y-1 text-foreground">
                       {configuredNameservers.length > 0 ? (
-                        configuredNameservers.map((nameserver) => (
-                          <div
-                            key={nameserver.host}
-                            className="font-mono text-xs"
-                          >
-                            {nameserver.host}
-                            {nameserver.ip ? ` (${nameserver.ip})` : ''}
+                        <>
+                          <div className="flex items-center justify-between gap-3 rounded-md bg-muted/40 px-3 py-2">
+                            <p className="text-xs text-muted-foreground">
+                              Use these exact authoritative nameservers when you
+                              update registrar delegation.
+                            </p>
+                            <button
+                              type="button"
+                              onClick={copyAllNameservers}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                              title="Copy all nameservers"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                              Copy all
+                            </button>
                           </div>
-                        ))
+                          {configuredNameservers.map((nameserver) => (
+                            <div
+                              key={nameserver.host}
+                              className="group flex items-start justify-between gap-3 rounded-md bg-muted/60 px-3 py-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-mono text-xs break-all">
+                                  {nameserver.host}
+                                </div>
+                                {nameserver.ip || nameserver.ipv6 ? (
+                                  <div className="mt-1 text-[11px] text-muted-foreground">
+                                    {[nameserver.ip, nameserver.ipv6]
+                                      .filter(Boolean)
+                                      .join(' • ')}
+                                  </div>
+                                ) : null}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyNameserver(nameserver.host)
+                                }
+                                className="mt-0.5 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-muted hover:text-foreground group-hover:opacity-100"
+                                title={`Copy ${nameserver.host}`}
+                              >
+                                <Copy className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </>
                       ) : (
                         <span className="text-sm text-muted-foreground">
                           Platform defaults in use

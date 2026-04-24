@@ -14,7 +14,10 @@ export const isLegacyClientSchemaError = (error: unknown): boolean => {
 
   return (
     normalizedMessage.includes('client') ||
-    normalizedMessage.includes('clientid')
+    normalizedMessage.includes('clientid') ||
+    normalizedMessage.includes('primarydomain') ||
+    normalizedMessage.includes('privacypolicyurl') ||
+    normalizedMessage.includes('whoisstatus')
   )
 }
 

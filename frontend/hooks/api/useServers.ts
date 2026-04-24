@@ -122,6 +122,7 @@ export interface ServerConnectionTestResult {
 export interface BulkDomainImportSummary {
   success: boolean
   created: number
+  createdWithErrors: number
   skipped: number
   failed: number
   inboxCreated?: number

@@ -95,9 +95,16 @@ export default function BulkImportDomainsModal({
       })
 
       setResult(response)
-      toast.success(
-        `Provisioned ${response.created} domain${response.created === 1 ? '' : 's'}`,
-      )
+      const processedCount = response.created + response.createdWithErrors
+      if (response.createdWithErrors > 0) {
+        toast.success(
+          `Processed ${processedCount} domain${processedCount === 1 ? '' : 's'}: ${response.created} ready, ${response.createdWithErrors} need attention.`,
+        )
+      } else {
+        toast.success(
+          `Provisioned ${response.created} domain${response.created === 1 ? '' : 's'}`,
+        )
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Import failed')
     }
@@ -272,13 +279,21 @@ export default function BulkImportDomainsModal({
 
         {result && (
           <div className="space-y-3 rounded-xl border border-border bg-card p-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Domains created
+                  Domains ready
                 </p>
                 <p className="text-2xl font-semibold text-foreground">
                   {result.created}
+                </p>
+              </div>
+              <div className="rounded-lg bg-amber-50 p-3">
+                <p className="text-xs uppercase text-amber-700">
+                  Created With Issues
+                </p>
+                <p className="text-2xl font-semibold text-amber-900">
+                  {result.createdWithErrors}
                 </p>
               </div>
               <div className="rounded-lg bg-muted/40 p-3">
@@ -298,6 +313,14 @@ export default function BulkImportDomainsModal({
                 </p>
               </div>
             </div>
+
+            {result.createdWithErrors > 0 && (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+                Some domain rows were created before provisioning failed. Fix
+                the blocking issue, then rerun the same import to reprovision
+                those existing domains.
+              </div>
+            )}
 
             <div className="max-h-56 space-y-2 overflow-y-auto rounded-lg border border-border p-3">
               {result.results.map((row) => (

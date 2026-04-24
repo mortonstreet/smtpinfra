@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { isLegacyClientSchemaError } from '@/repositories/clientSchemaCompat'
 
 type ForwardingMatch = {
   domainName: string
@@ -82,18 +83,39 @@ export async function resolveUrlForwarding(
   if (!requestHost) return null
 
   const domainHost = stripWww(requestHost)
-  const match = await db
-    .selectFrom('domain')
-    .leftJoin('client', 'domain.clientId', 'client.id')
-    .where('domain.name', '=', domainHost)
-    .select([
-      'domain.name as domainName',
-      'domain.dnsRecords as dnsRecords',
-      'domain.dnsStatus as dnsStatus',
-      'client.primaryDomain as primaryDomain',
-    ])
-    .executeTakeFirst()
-    .then((row) => row as ForwardingMatch | undefined)
+  let match: ForwardingMatch | undefined
+
+  try {
+    match = await db
+      .selectFrom('domain')
+      .leftJoin('client', 'domain.clientId', 'client.id')
+      .where('domain.name', '=', domainHost)
+      .select([
+        'domain.name as domainName',
+        'domain.dnsRecords as dnsRecords',
+        'domain.dnsStatus as dnsStatus',
+        'client.primaryDomain as primaryDomain',
+      ])
+      .executeTakeFirst()
+      .then((row) => row as ForwardingMatch | undefined)
+  } catch (error) {
+    if (!isLegacyClientSchemaError(error)) {
+      throw error
+    }
+
+    match = await db
+      .selectFrom('domain')
+      .where('domain.name', '=', domainHost)
+      .select([
+        'domain.name as domainName',
+        'domain.dnsRecords as dnsRecords',
+        'domain.dnsStatus as dnsStatus',
+      ])
+      .executeTakeFirst()
+      .then((row) =>
+        row ? ({ ...row, primaryDomain: null } as ForwardingMatch) : undefined,
+      )
+  }
 
   const targetDomain = normalizeDomain(
     getStoredForwardingTarget(match?.dnsRecords) ??

@@ -4047,18 +4047,47 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           }
 
           let existingProvisioning: DomainProvisionResult | undefined
-          if (
-            shouldWaitForDns &&
-            shouldRefreshDomainProvisioning(existingDomain, existingServer)
-          ) {
-            const reprovisioned = await reprovisionDomain(
-              data.organizationId,
-              existingDomain.id,
-            )
-            existingDomain =
-              (reprovisioned.domain as DomainRecord | undefined) ??
-              existingDomain
-            existingProvisioning = reprovisioned.provisioning
+          const needsProvisioningRefresh = shouldRefreshDomainProvisioning(
+            existingDomain,
+            existingServer,
+          )
+          if (needsProvisioningRefresh) {
+            if (shouldWaitForDns) {
+              const reprovisioned = await reprovisionDomain(
+                data.organizationId,
+                existingDomain.id,
+              )
+              existingDomain =
+                (reprovisioned.domain as DomainRecord | undefined) ??
+                existingDomain
+              existingProvisioning = reprovisioned.provisioning
+            } else {
+              void reprovisionDomain(
+                data.organizationId,
+                existingDomain.id,
+              ).catch((error) => {
+                logger.warn(
+                  {
+                    error,
+                    organizationId: data.organizationId,
+                    domainId: existingDomain.id,
+                    domain: existingDomain.name,
+                  },
+                  'Background reprovisioning failed for existing domain',
+                )
+              })
+
+              skipped += 1
+              results.push({
+                rowNumber,
+                domain: domainName,
+                serverId: existingDomain.serverId,
+                status: 'skipped',
+                detail:
+                  'Domain already exists. DNS reprovisioning has been queued in the background.',
+              })
+              continue
+            }
           }
 
           const activationStatus = shouldWaitForDns

@@ -90,7 +90,7 @@ export default function BulkImportDomainsModal({
           ? { primaryDomain: primaryDomain.trim() }
           : {}),
         skipExisting,
-        waitForProvisioning: true,
+        waitForProvisioning: false,
         autoCreateInboxes: false,
       })
 
@@ -98,15 +98,21 @@ export default function BulkImportDomainsModal({
       const processedCount = response.created + response.createdWithErrors
       if (response.createdWithErrors > 0) {
         toast.success(
-          `Processed ${processedCount} domain${processedCount === 1 ? '' : 's'}: ${response.created} ready, ${response.createdWithErrors} need attention.`,
+          `Processed ${processedCount} domain${processedCount === 1 ? '' : 's'}: ${response.created} queued, ${response.createdWithErrors} need attention.`,
         )
       } else {
         toast.success(
-          `Provisioned ${response.created} domain${response.created === 1 ? '' : 's'}`,
+          `Queued ${response.created} domain${response.created === 1 ? '' : 's'} for provisioning`,
         )
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Import failed')
+      const message =
+        error instanceof Error ? error.message : 'Import failed'
+      toast.error(
+        message === 'Failed to fetch'
+          ? 'The import request did not return a response. Try a smaller batch or retry now that provisioning runs in the background.'
+          : message,
+      )
     }
   }
 
@@ -189,7 +195,7 @@ export default function BulkImportDomainsModal({
           <input
             value={primaryDomain}
             onChange={(event) => setPrimaryDomain(event.target.value)}
-            placeholder="mybusiness.io"
+            placeholder="mortonstreet.ai"
             className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
           />
           <p className="text-xs text-muted-foreground">
@@ -226,13 +232,20 @@ export default function BulkImportDomainsModal({
             }}
             rows={7}
             placeholder={
-              'generaldevworks.com\nbuildwithgeneraldev.com\ngendevstudio.com'
+              'mortonstreet.ai\nusemortonstreet.com\nmortonstreetpartners.net'
             }
             className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
           />
 
           <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-            <p>One domain per line. DNS is provisioned for each domain.</p>
+            <p>
+              One domain per line. DNS provisioning is queued in the
+              background for each domain.
+            </p>
+            <p className="mt-1">
+              Start with one domain if you want a quick smoke test before
+              queueing the full batch.
+            </p>
           </div>
         </div>
 
@@ -261,7 +274,8 @@ export default function BulkImportDomainsModal({
             </div>
 
             <p className="text-xs text-muted-foreground">
-              DNS provisioning finishes before the summary is shown.
+              The request returns quickly while DNS provisioning continues in
+              the background.
             </p>
 
             <p className="text-xs text-muted-foreground">
@@ -282,7 +296,7 @@ export default function BulkImportDomainsModal({
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Domains ready
+                  Domains Queued
                 </p>
                 <p className="text-2xl font-semibold text-foreground">
                   {result.created}

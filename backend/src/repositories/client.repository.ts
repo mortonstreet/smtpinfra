@@ -35,7 +35,44 @@ export const findAll = async (
     return await query.selectAll().orderBy('createdAt', 'desc').execute()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
-      return []
+      let query = db
+        .selectFrom('client')
+        .where('organizationId', '=', organizationId)
+
+      const search = options?.search?.trim()
+      if (search) {
+        const term = `%${search}%`
+        query = query.where((eb) =>
+          eb.or([
+            eb('name', 'ilike', term),
+            eb('slug', 'ilike', term),
+            eb('description', 'ilike', term),
+          ]),
+        )
+      }
+
+      if (options?.limit) {
+        query = query.limit(options.limit)
+      }
+
+      return (await query
+        .select([
+          'id',
+          'organizationId',
+          'name',
+          'slug',
+          'description',
+          'createdAt',
+          'updatedAt',
+          sql<string | null>`null`.as('primaryDomain'),
+          sql<string | null>`null`.as('privacyPolicyUrl'),
+          sql<string>`'unknown'`.as('whoisStatus'),
+          sql<string | null>`null`.as('smartleadApiKey'),
+          sql<boolean>`true`.as('smartleadIsActive'),
+          sql<Date | null>`null`.as('smartleadLastVerifiedAt'),
+        ])
+        .orderBy('createdAt', 'desc')
+        .execute()) as DBClient[]
     }
     throw error
   }
@@ -54,7 +91,26 @@ export const findById = async (
       .executeTakeFirst()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
-      return undefined
+      return (await db
+        .selectFrom('client')
+        .where('organizationId', '=', organizationId)
+        .where('id', '=', clientId)
+        .select([
+          'id',
+          'organizationId',
+          'name',
+          'slug',
+          'description',
+          'createdAt',
+          'updatedAt',
+          sql<string | null>`null`.as('primaryDomain'),
+          sql<string | null>`null`.as('privacyPolicyUrl'),
+          sql<string>`'unknown'`.as('whoisStatus'),
+          sql<string | null>`null`.as('smartleadApiKey'),
+          sql<boolean>`true`.as('smartleadIsActive'),
+          sql<Date | null>`null`.as('smartleadLastVerifiedAt'),
+        ])
+        .executeTakeFirst()) as DBClient | undefined
     }
     throw error
   }
@@ -73,7 +129,26 @@ export const findBySlug = async (
       .executeTakeFirst()
   } catch (error) {
     if (isLegacyClientSchemaError(error)) {
-      return undefined
+      return (await db
+        .selectFrom('client')
+        .where('organizationId', '=', organizationId)
+        .where('slug', '=', slug)
+        .select([
+          'id',
+          'organizationId',
+          'name',
+          'slug',
+          'description',
+          'createdAt',
+          'updatedAt',
+          sql<string | null>`null`.as('primaryDomain'),
+          sql<string | null>`null`.as('privacyPolicyUrl'),
+          sql<string>`'unknown'`.as('whoisStatus'),
+          sql<string | null>`null`.as('smartleadApiKey'),
+          sql<boolean>`true`.as('smartleadIsActive'),
+          sql<Date | null>`null`.as('smartleadLastVerifiedAt'),
+        ])
+        .executeTakeFirst()) as DBClient | undefined
     }
     throw error
   }

@@ -535,7 +535,12 @@ export default function BulkImportInboxesModal({
         `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}`,
       )
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Import failed')
+      const message = error instanceof Error ? error.message : 'Import failed'
+      toast.error(
+        message === 'Failed to fetch'
+          ? 'The inbox import request did not return a response. Start with one domain as a smoke test, then rerun the full batch.'
+          : message,
+      )
     }
   }
 
@@ -544,7 +549,7 @@ export default function BulkImportInboxesModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Bulk Import Inboxes"
-      subtitle="Paste domains to auto-provision DNS and create 4 inboxes per domain."
+      subtitle="Paste domains to create the standard inbox set. Start with one domain if you want a quick smoke test."
       className="max-w-2xl"
     >
       <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
@@ -589,7 +594,7 @@ export default function BulkImportInboxesModal({
                   setPrimaryDomain(event.target.value)
                   setResult(null)
                 }}
-                placeholder="mybusiness.io"
+                placeholder="mortonstreet.ai"
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
               />
               <p className="text-xs text-muted-foreground">
@@ -609,7 +614,9 @@ export default function BulkImportInboxesModal({
                   setResult(null)
                 }}
                 rows={8}
-                placeholder={'example.com\nmydomain.io\nanotherdomain.com'}
+                placeholder={
+                  'mortonstreetpartners.xyz\nmortonstreetai.com\nmortonstreetpartners.net'
+                }
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
               />
               <p className="text-xs text-muted-foreground">
@@ -622,6 +629,10 @@ export default function BulkImportInboxesModal({
                     {plannedInboxCount !== 1 ? 'es' : ''} will be created
                   </span>
                 )}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Start with one delegated domain first if you want to confirm the
+                full inbox flow before running the full batch.
               </p>
             </div>
 

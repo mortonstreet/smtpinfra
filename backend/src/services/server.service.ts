@@ -1875,7 +1875,7 @@ if [ ! -s /var/lib/powerdns/pdns.sqlite3 ]; then
     zcat -f "$pdns_schema_path" | sqlite3 /var/lib/powerdns/pdns.sqlite3
   else
     sqlite3 /var/lib/powerdns/pdns.sqlite3 <<'SMTPINFRA_PDNS_SCHEMA'
-CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
+CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, options VARCHAR(65535) DEFAULT NULL, catalog VARCHAR(255) DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
 CREATE UNIQUE INDEX IF NOT EXISTS name_index ON domains(name);
 CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, domain_id INTEGER DEFAULT NULL, name VARCHAR(255) DEFAULT NULL, type VARCHAR(10) DEFAULT NULL, content VARCHAR(65535) DEFAULT NULL, ttl INTEGER DEFAULT NULL, prio INTEGER DEFAULT NULL, disabled BOOLEAN DEFAULT 0, ordername VARCHAR(255), auth BOOL DEFAULT 1);
 CREATE INDEX IF NOT EXISTS rec_name_index ON records(name);
@@ -1894,6 +1894,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS namealgoindex ON tsigkeys(name, algorithm);
 SMTPINFRA_PDNS_SCHEMA
   fi
 fi
+sqlite3 /var/lib/powerdns/pdns.sqlite3 "ALTER TABLE domains ADD COLUMN options VARCHAR(65535) DEFAULT NULL;" 2>/dev/null || true
+sqlite3 /var/lib/powerdns/pdns.sqlite3 "ALTER TABLE domains ADD COLUMN catalog VARCHAR(255) DEFAULT NULL;" 2>/dev/null || true
 chown -R pdns:pdns /var/lib/powerdns
 
 for pdns_conf in /etc/powerdns/pdns.conf /etc/powerdns/pdns.d/*.conf; do
@@ -4142,7 +4144,10 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
                 server: existingServer,
                 domain: existingDomain,
                 ...(client ? { client } : {}),
-                request: data,
+                request: {
+                  ...data,
+                  skipConnectionTests: true,
+                },
               })
             : undefined
           addInboxTotals(inboxes)
@@ -4219,7 +4224,10 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
               server,
               domain: verifiedDomain,
               ...(client ? { client } : {}),
-              request: data,
+              request: {
+                ...data,
+                skipConnectionTests: true,
+              },
             })
           : undefined
         addInboxTotals(inboxes)
@@ -4324,6 +4332,7 @@ async function createStandardInboxesForDomain(data: {
     }>
     inboxFirstName?: string
     inboxLastName?: string
+    skipConnectionTests?: boolean
   }
 }) {
   const identities = resolveBulkDomainInboxIdentities(data.row, data.request)
@@ -4371,10 +4380,9 @@ async function createStandardInboxesForDomain(data: {
         displayName: displayName || localPart,
         sendingLimits: DEFAULT_INBOX_LIMITS,
       })
-      const testResult = await testCreatedInboxConnection(
-        data.organizationId,
-        inbox.id,
-      )
+      const testResult = data.request.skipConnectionTests
+        ? undefined
+        : await testCreatedInboxConnection(data.organizationId, inbox.id)
 
       created += 1
       results.push({
@@ -4385,9 +4393,13 @@ async function createStandardInboxesForDomain(data: {
           provisioning.success
             ? 'Inbox created and provisioned'
             : 'Inbox created; provisioning reported warnings'
-        }; ${testResult.summary}`,
+        }${
+          testResult
+            ? `; ${testResult.summary}`
+            : '; Connection test skipped in bulk mode'
+        }`,
         provisioning,
-        ...(testResult.connectionTest
+        ...(testResult?.connectionTest
           ? { connectionTest: testResult.connectionTest }
           : {}),
       })
@@ -4871,6 +4883,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
           inboxNames: data.inboxNames,
           inboxFirstName: data.firstName,
           inboxLastName: data.lastName,
+          skipConnectionTests: true,
         },
       })
 

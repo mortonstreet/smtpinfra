@@ -1389,7 +1389,7 @@ write_files:
       install -d -m 0755 /var/lib/powerdns
       if [ ! -s /var/lib/powerdns/pdns.sqlite3 ]; then
         sqlite3 /var/lib/powerdns/pdns.sqlite3 <<'SMTPINFRA_PDNS_SCHEMA'
-      CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
+      CREATE TABLE IF NOT EXISTS domains (id INTEGER PRIMARY KEY, name VARCHAR(255) NOT NULL COLLATE NOCASE, master VARCHAR(128) DEFAULT NULL, last_check INTEGER DEFAULT NULL, type VARCHAR(6) NOT NULL, notified_serial INTEGER DEFAULT NULL, options VARCHAR(65535) DEFAULT NULL, catalog VARCHAR(255) DEFAULT NULL, account VARCHAR(40) DEFAULT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS name_index ON domains(name);
       CREATE TABLE IF NOT EXISTS records (id INTEGER PRIMARY KEY, domain_id INTEGER DEFAULT NULL, name VARCHAR(255) DEFAULT NULL, type VARCHAR(10) DEFAULT NULL, content VARCHAR(65535) DEFAULT NULL, ttl INTEGER DEFAULT NULL, prio INTEGER DEFAULT NULL, disabled BOOLEAN DEFAULT 0, ordername VARCHAR(255), auth BOOL DEFAULT 1);
       CREATE INDEX IF NOT EXISTS rec_name_index ON records(name);
@@ -1407,6 +1407,8 @@ write_files:
       CREATE UNIQUE INDEX IF NOT EXISTS namealgoindex ON tsigkeys(name, algorithm);
       SMTPINFRA_PDNS_SCHEMA
       fi
+      sqlite3 /var/lib/powerdns/pdns.sqlite3 "ALTER TABLE domains ADD COLUMN options VARCHAR(65535) DEFAULT NULL;" 2>/dev/null || true
+      sqlite3 /var/lib/powerdns/pdns.sqlite3 "ALTER TABLE domains ADD COLUMN catalog VARCHAR(255) DEFAULT NULL;" 2>/dev/null || true
       chown -R pdns:pdns /var/lib/powerdns
 
       cat > /etc/systemd/resolved.conf.d/smtpinfra.conf <<'SMTPINFRA_RESOLVED_CONF'

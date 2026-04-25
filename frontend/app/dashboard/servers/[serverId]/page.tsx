@@ -814,37 +814,72 @@ export default function ServerDetailPage() {
 
               <div className="bg-card border border-border rounded-xl p-6">
                 <h3 className="text-sm font-medium text-muted-foreground mb-4">
-                  Quick Actions
+                  Provisioning Workflow
                 </h3>
-                <div className="space-y-2">
+                <p className="mb-4 text-sm text-muted-foreground">
+                  Use these in order. Review DNS and domain state in the
+                  Domains tab, then create inboxes once delegation is ready.
+                </p>
+                <div className="space-y-3">
                   <button
                     onClick={() => setIsBulkDomainImportOpen(true)}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                   >
                     <Upload className="h-4 w-4" />
-                    Import Domains
+                    Step 1: Import Domains
                   </button>
+                  <p className="px-1 text-xs text-muted-foreground">
+                    Queue one or many domains for DNS provisioning on this
+                    server.
+                  </p>
                   <button
                     onClick={() => setIsBulkInboxImportOpen(true)}
                     className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
                   >
                     <Upload className="h-4 w-4" />
-                    Import Inboxes
+                    Step 2: Import Inboxes
                   </button>
-                  <button
-                    onClick={() => setIsAddDomainOpen(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Plus className="h-4 w-4" />
-                    Add One Domain
-                  </button>
-                  <button
-                    onClick={() => setIsAddInboxOpen(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                  >
-                    <Mail className="h-4 w-4" />
-                    Add One Inbox
-                  </button>
+                  <p className="px-1 text-xs text-muted-foreground">
+                    Create mailboxes after the imported domains are delegated
+                    and DNS-ready.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('domains')}
+                      className="rounded-lg border border-border px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      Review Domains Tab
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('inboxes')}
+                      className="rounded-lg border border-border px-3 py-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      Review Inboxes Tab
+                    </button>
+                  </div>
+                  <div className="border-t border-border pt-3">
+                    <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      One-off Actions
+                    </p>
+                    <div className="space-y-2">
+                      <button
+                        onClick={() => setIsAddDomainOpen(true)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add One Domain
+                      </button>
+                      <button
+                        onClick={() => setIsAddInboxOpen(true)}
+                        className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                      >
+                        <Mail className="h-4 w-4" />
+                        Add One Inbox
+                      </button>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

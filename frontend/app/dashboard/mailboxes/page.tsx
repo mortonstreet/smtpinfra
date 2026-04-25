@@ -71,7 +71,9 @@ export default function MailboxesPage() {
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [warmupFilter, setWarmupFilter] = useState<string>('all')
   const [clientFilter, setClientFilter] = useState<string>('all')
+  const [serverFilter, setServerFilter] = useState<string>('all')
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
+  const selectedServerId = serverFilter === 'all' ? undefined : serverFilter
 
   const { data: mailboxes, isLoading } = useMailboxes(selectedClientId)
   const { data: stats } = useMailboxesStats(selectedClientId)
@@ -86,6 +88,21 @@ export default function MailboxesPage() {
   const testConnection = useTestMailboxConnection()
   const sendInboxEmail = useSendInboxEmail()
   const refreshSmartleadData = useRefreshMailboxesSmartleadData()
+
+  const serverOptions = useMemo(() => {
+    if (!mailboxes) return []
+
+    return Array.from(
+      new Map(
+        mailboxes
+          .filter((mailbox) => mailbox.serverId && mailbox.serverName)
+          .map((mailbox) => [
+            mailbox.serverId,
+            { id: mailbox.serverId, name: mailbox.serverName ?? mailbox.serverId },
+          ]),
+      ).values(),
+    ).sort((a, b) => a.name.localeCompare(b.name))
+  }, [mailboxes])
 
   // Filter mailboxes
   const filteredMailboxes = useMemo(() => {
@@ -115,10 +132,11 @@ export default function MailboxesPage() {
       if (warmupFilter === 'enabled' && !m.warmupEnabled) return false
       if (warmupFilter === 'disabled' && m.warmupEnabled) return false
       if (warmupFilter === 'issues' && !m.hasIssue) return false
+      if (serverFilter !== 'all' && m.serverId !== serverFilter) return false
 
       return true
     })
-  }, [mailboxes, searchQuery, statusFilter, warmupFilter])
+  }, [mailboxes, searchQuery, statusFilter, warmupFilter, serverFilter])
 
   // Convert to table row data
   const tableData: MailboxRowData[] = useMemo(() => {
@@ -477,7 +495,7 @@ export default function MailboxesPage() {
               Inboxes
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Provision and manage mailbox credentials
+              Create and manage inboxes after domains are delegated and DNS-ready
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -504,6 +522,17 @@ export default function MailboxesPage() {
               Export
             </button>
           </div>
+        </div>
+
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-sm font-medium text-foreground">
+            Recommended workflow
+          </p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Attach and verify domains first, then create inboxes here for the
+            delegated domains on each server. Use the filters below to stay
+            scoped to one client or server while you provision.
+          </p>
         </div>
 
         {/* Stats */}
@@ -553,13 +582,28 @@ export default function MailboxesPage() {
             <Filter className="h-4 w-4 text-muted-foreground" />
             <select
               value={clientFilter}
-              onChange={(e) => setClientFilter(e.target.value)}
+              onChange={(e) => {
+                setClientFilter(e.target.value)
+                setServerFilter('all')
+              }}
               className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="all">All Clients</option>
               {clients?.map((client) => (
                 <option key={client.id} value={client.id}>
                   {client.name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={serverFilter}
+              onChange={(e) => setServerFilter(e.target.value)}
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="all">All Servers</option>
+              {serverOptions.map((server) => (
+                <option key={server.id} value={server.id}>
+                  {server.name}
                 </option>
               ))}
             </select>
@@ -606,7 +650,8 @@ export default function MailboxesPage() {
               {searchQuery ||
               statusFilter !== 'all' ||
               warmupFilter !== 'all' ||
-              clientFilter !== 'all'
+              clientFilter !== 'all' ||
+              serverFilter !== 'all'
                 ? 'No mailboxes match your filters'
                 : 'No mailboxes yet'}
             </h3>
@@ -614,14 +659,16 @@ export default function MailboxesPage() {
               {searchQuery ||
               statusFilter !== 'all' ||
               warmupFilter !== 'all' ||
-              clientFilter !== 'all'
+              clientFilter !== 'all' ||
+              serverFilter !== 'all'
                 ? 'Try adjusting your search or filters'
                 : 'Import inboxes to start sending emails'}
             </p>
             {!searchQuery &&
               statusFilter === 'all' &&
               warmupFilter === 'all' &&
-              clientFilter === 'all' && (
+              clientFilter === 'all' &&
+              serverFilter === 'all' && (
                 <button
                   onClick={() => setIsBulkImportOpen(true)}
                   className="inline-flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
@@ -649,17 +696,19 @@ export default function MailboxesPage() {
 
         {/* Modals */}
         <AddInboxModal
-          key={`add-inbox-${selectedClientId ?? 'none'}`}
+          key={`add-inbox-${selectedClientId ?? 'none'}-${selectedServerId ?? 'none'}`}
           isOpen={isAddModalOpen}
           onClose={() => setIsAddModalOpen(false)}
           clientId={selectedClientId}
+          serverId={selectedServerId}
         />
 
         <BulkImportInboxesModal
-          key={`bulk-inboxes-${selectedClientId ?? 'none'}`}
+          key={`bulk-inboxes-${selectedClientId ?? 'none'}-${selectedServerId ?? 'none'}`}
           isOpen={isBulkImportOpen}
           onClose={() => setIsBulkImportOpen(false)}
           clientId={selectedClientId}
+          serverId={selectedServerId}
         />
 
         <BulkRegisterSmartleadModal

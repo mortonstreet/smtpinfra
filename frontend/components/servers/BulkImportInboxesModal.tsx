@@ -43,6 +43,7 @@ type InboxNameField = {
 }
 
 const MAX_INBOX_NAMES = 4
+const INBOX_IMPORT_BATCH_SIZE = 4
 const INITIAL_INBOX_NAMES: InboxNameField[] = [
   { id: 'inbox-name-1', firstName: 'firstname', lastName: 'lastname' },
 ]
@@ -363,6 +364,11 @@ export default function BulkImportInboxesModal({
     useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
   const [nextInboxNameId, setNextInboxNameId] = useState(2)
   const [result, setResult] = useState<BulkInboxImportSummary | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number
+    total: number
+  } | null>(null)
 
   const { data: servers } = useServers()
   const importInboxes = useBulkImportInboxes()
@@ -436,12 +442,14 @@ export default function BulkImportInboxesModal({
   ])
 
   const handleClose = () => {
+    if (isSubmitting) return
     setDomainList('')
     setInboxNames(INITIAL_INBOX_NAMES)
     setNextInboxNameId(2)
     setResult(null)
     setSelectedServerId(serverId ?? '')
     setPrimaryDomain('')
+    setBatchProgress(null)
     onClose()
   }
 
@@ -483,22 +491,77 @@ export default function BulkImportInboxesModal({
   }
 
   const handleImport = async () => {
-    try {
-      const response = await importInboxes.mutateAsync({
-        domains: domainList,
-        serverId: effectiveServerId,
-        clientId: clientId || undefined,
-        ...(primaryDomain.trim()
-          ? { primaryDomain: primaryDomain.trim() }
-          : {}),
-        inboxNames: completeInboxNames,
-      })
+    if (!effectiveServerId) {
+      toast.error('Please select a server')
+      return
+    }
 
-      setResult(response)
-      const totalInboxes = response.inboxes.created
-      const totalDomains = response.domains.created + response.domains.skipped
-      const totalFailed = response.domains.failed + response.inboxes.failed
-      const stagedDomains = response.results.filter(
+    const domainBatches: string[][] = []
+    for (
+      let index = 0;
+      index < uniqueDomains.length;
+      index += INBOX_IMPORT_BATCH_SIZE
+    ) {
+      domainBatches.push(
+        uniqueDomains.slice(index, index + INBOX_IMPORT_BATCH_SIZE),
+      )
+    }
+
+    const aggregate: BulkInboxImportSummary = {
+      success: true,
+      domains: {
+        created: 0,
+        skipped: 0,
+        failed: 0,
+      },
+      inboxes: {
+        created: 0,
+        skipped: 0,
+        failed: 0,
+      },
+      results: [],
+    }
+
+    setIsSubmitting(true)
+    setBatchProgress({
+      current: 0,
+      total: domainBatches.length,
+    })
+    let currentBatchNumber = 0
+
+    try {
+      for (const [index, domains] of domainBatches.entries()) {
+        currentBatchNumber = index + 1
+        setBatchProgress({
+          current: currentBatchNumber,
+          total: domainBatches.length,
+        })
+
+        const response = await importInboxes.mutateAsync({
+          domains: domains.join('\n'),
+          serverId: effectiveServerId,
+          clientId: clientId || undefined,
+          ...(primaryDomain.trim()
+            ? { primaryDomain: primaryDomain.trim() }
+            : {}),
+          inboxNames: completeInboxNames,
+        })
+
+        aggregate.success = aggregate.success && response.success
+        aggregate.domains.created += response.domains.created
+        aggregate.domains.skipped += response.domains.skipped
+        aggregate.domains.failed += response.domains.failed
+        aggregate.inboxes.created += response.inboxes.created
+        aggregate.inboxes.skipped += response.inboxes.skipped
+        aggregate.inboxes.failed += response.inboxes.failed
+        aggregate.results.push(...response.results)
+      }
+
+      setResult(aggregate)
+      const totalInboxes = aggregate.inboxes.created
+      const totalDomains = aggregate.domains.created + aggregate.domains.skipped
+      const totalFailed = aggregate.domains.failed + aggregate.inboxes.failed
+      const stagedDomains = aggregate.results.filter(
         (domain) =>
           domain.status !== 'failed' && domain.publicDnsVerified === false,
       ).length
@@ -538,9 +601,14 @@ export default function BulkImportInboxesModal({
       const message = error instanceof Error ? error.message : 'Import failed'
       toast.error(
         message === 'Failed to fetch'
-          ? 'The inbox import request did not return a response. Start with one domain as a smoke test, then rerun the full batch.'
+          ? currentBatchNumber > 0
+            ? `The inbox import timed out during batch ${currentBatchNumber} of ${domainBatches.length}. Retry the batch or reduce the domain count further.`
+            : 'The inbox import request did not return a response. Start with one domain as a smoke test, then rerun the full batch.'
           : message,
       )
+    } finally {
+      setIsSubmitting(false)
+      setBatchProgress(null)
     }
   }
 
@@ -630,6 +698,12 @@ export default function BulkImportInboxesModal({
                   </span>
                 )}
               </p>
+              {uniqueDomains.length > INBOX_IMPORT_BATCH_SIZE && (
+                <p className="text-xs text-muted-foreground">
+                  Large runs are sent in batches of{' '}
+                  {INBOX_IMPORT_BATCH_SIZE} domains to avoid API timeouts.
+                </p>
+              )}
               <p className="text-xs text-muted-foreground">
                 Start with one delegated domain first if you want to confirm the
                 full inbox flow before running the full batch.
@@ -817,19 +891,22 @@ export default function BulkImportInboxesModal({
               <button
                 type="button"
                 onClick={handleClose}
-                className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                disabled={isSubmitting}
+                className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleImport}
-                disabled={!canSubmit || importInboxes.isPending}
+                disabled={!canSubmit || isSubmitting}
                 className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Upload className="h-4 w-4" />
-                {importInboxes.isPending
-                  ? 'Provisioning...'
+                {isSubmitting
+                  ? batchProgress
+                    ? `Provisioning ${batchProgress.current}/${batchProgress.total}...`
+                    : 'Provisioning...'
                   : `Provision ${plannedInboxCount || ''} inboxes`}
               </button>
             </>

@@ -10,6 +10,49 @@
 import logger from '@/lib/logger'
 
 const SMARTLEAD_BASE = 'https://server.smartlead.ai/api/v1'
+const SMARTLEAD_REQUESTS_PER_MINUTE = 60
+const SMARTLEAD_MIN_REQUEST_INTERVAL_MS = Math.ceil(
+  60_000 / SMARTLEAD_REQUESTS_PER_MINUTE,
+)
+const SMARTLEAD_MAX_RETRIES = 3
+const smartleadRequestQueueByApiKey = new Map<string, Promise<void>>()
+const smartleadNextRequestAtByApiKey = new Map<string, number>()
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+async function waitForSmartleadRateLimitSlot(apiKey: string) {
+  const previous = smartleadRequestQueueByApiKey.get(apiKey)
+  let release!: () => void
+  const current = new Promise<void>((resolve) => {
+    release = resolve
+  })
+
+  smartleadRequestQueueByApiKey.set(
+    apiKey,
+    (previous ?? Promise.resolve()).then(() => current),
+  )
+
+  await (previous ?? Promise.resolve()).catch(() => undefined)
+
+  const now = Date.now()
+  const nextRequestAt = smartleadNextRequestAtByApiKey.get(apiKey) ?? now
+  const waitMs = Math.max(0, nextRequestAt - now)
+
+  if (waitMs > 0) {
+    await sleep(waitMs)
+  }
+
+  smartleadNextRequestAtByApiKey.set(
+    apiKey,
+    Date.now() + SMARTLEAD_MIN_REQUEST_INTERVAL_MS,
+  )
+
+  return () => {
+    release()
+  }
+}
 
 // ============================================
 // Types
@@ -182,20 +225,41 @@ async function apiRequest<T>(
 ): Promise<T> {
   const url = `${SMARTLEAD_BASE}${path}${path.includes('?') ? '&' : '?'}api_key=${apiKey}`
 
-  const response = await fetch(url, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
-  })
+  for (let attempt = 0; attempt <= SMARTLEAD_MAX_RETRIES; attempt += 1) {
+    const release = await waitForSmartleadRateLimitSlot(apiKey)
 
-  if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Error(`Smartlead API error ${response.status}: ${body}`)
+    try {
+      const response = await fetch(url, {
+        ...options,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+        },
+      })
+
+      if (response.ok) {
+        return response.json() as Promise<T>
+      }
+
+      const body = await response.text().catch(() => '')
+
+      if (response.status === 429 && attempt < SMARTLEAD_MAX_RETRIES) {
+        const retryDelayMs = Math.min(2 ** attempt * 2_000, 15_000)
+        smartleadNextRequestAtByApiKey.set(
+          apiKey,
+          Date.now() + retryDelayMs,
+        )
+        await sleep(retryDelayMs)
+        continue
+      }
+
+      throw new Error(`Smartlead API error ${response.status}: ${body}`)
+    } finally {
+      release()
+    }
   }
 
-  return response.json() as Promise<T>
+  throw new Error('Smartlead API error: request retry budget exhausted')
 }
 
 function clampWarmupOptions(opts?: {
@@ -293,8 +357,16 @@ export async function findEmailAccount(
   apiKey: string,
   email: string,
 ): Promise<SmartleadEmailAccount | null> {
-  const accounts = await listEmailAccounts(apiKey)
-  return accounts.find((a) => a.from_email === email) ?? null
+  const limit = 100
+
+  for (let offset = 0; ; offset += limit) {
+    const page = await listEmailAccounts(apiKey, { limit, offset })
+    const match = page.find((account) => account.from_email === email)
+    if (match) return match
+    if (page.length < limit) break
+  }
+
+  return null
 }
 
 /**

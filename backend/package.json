@@ -15,6 +15,7 @@
     "migrate:status:production": "node scripts/run-production-migrations.mjs status",
     "cli:script": "node_modules/.bin/tsx cli/script.ts",
     "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts",
+    "cli:bulk-register-smartlead": "node_modules/.bin/tsx cli/bulk-register-smartlead.ts",
     "cli:import-inboxes": "node_modules/.bin/tsx cli/import-inboxes.ts",
     "cli:live-hetzner-deprovision": "node_modules/.bin/tsx cli/live-hetzner-deprovision.ts",
     "cli:sync-ip-statuses": "node_modules/.bin/tsx cli/sync-ip-statuses.ts"

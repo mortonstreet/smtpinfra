@@ -11,6 +11,8 @@ interface BulkRegisterSmartleadModalProps {
   selectedIds: string[]
 }
 
+const SMARTLEAD_BATCH_SIZE = 15
+
 export function BulkRegisterSmartleadModal({
   isOpen,
   onClose,
@@ -30,44 +32,98 @@ export function BulkRegisterSmartleadModal({
       smartleadAccountId?: number
     }>
   } | null>(null)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [batchProgress, setBatchProgress] = useState<{
+    current: number
+    total: number
+  } | null>(null)
 
   const registerSmartlead = useBulkRegisterSmartlead()
 
   const handleClose = () => {
+    if (isSubmitting) return
     setResult(null)
+    setBatchProgress(null)
     onClose()
   }
 
   const handleSubmit = async () => {
+    const inboxBatches: string[][] = []
+    for (
+      let index = 0;
+      index < selectedIds.length;
+      index += SMARTLEAD_BATCH_SIZE
+    ) {
+      inboxBatches.push(
+        selectedIds.slice(index, index + SMARTLEAD_BATCH_SIZE),
+      )
+    }
+
+    const aggregate = {
+      affected: 0,
+      failed: 0,
+      results: [] as Array<{
+        inboxId: string
+        email?: string
+        status: 'registered' | 'failed'
+        detail: string
+        smartleadAccountId?: number
+      }>,
+    }
+
+    setIsSubmitting(true)
+    setBatchProgress({
+      current: 0,
+      total: inboxBatches.length,
+    })
+    let currentBatchNumber = 0
+
     try {
       setResult(null)
-      const response = await registerSmartlead.mutateAsync({
-        inboxIds: selectedIds,
-        totalWarmupPerDay,
-        dailyRampUp,
-        replyRatePercent,
-      })
+      for (const [index, inboxIds] of inboxBatches.entries()) {
+        currentBatchNumber = index + 1
+        setBatchProgress({
+          current: currentBatchNumber,
+          total: inboxBatches.length,
+        })
 
-      setResult(response)
-      if (response.failed > 0 && response.affected > 0) {
+        const response = await registerSmartlead.mutateAsync({
+          inboxIds,
+          totalWarmupPerDay,
+          dailyRampUp,
+          replyRatePercent,
+        })
+
+        aggregate.affected += response.affected
+        aggregate.failed += response.failed
+        aggregate.results.push(...response.results)
+      }
+
+      setResult(aggregate)
+      if (aggregate.failed > 0 && aggregate.affected > 0) {
         toast.warning(
-          `Registered ${response.affected} inbox${response.affected === 1 ? '' : 'es'}; ${response.failed} failed`,
+          `Registered ${aggregate.affected} inbox${aggregate.affected === 1 ? '' : 'es'}; ${aggregate.failed} failed`,
         )
-      } else if (response.failed > 0) {
+      } else if (aggregate.failed > 0) {
         toast.error(
-          `Smartlead registration failed for ${response.failed} inbox${response.failed === 1 ? '' : 'es'}`,
+          `Smartlead registration failed for ${aggregate.failed} inbox${aggregate.failed === 1 ? '' : 'es'}`,
         )
       } else {
         toast.success(
-          `Registered ${response.affected} inbox${response.affected === 1 ? '' : 'es'} in Smartlead`,
+          `Registered ${aggregate.affected} inbox${aggregate.affected === 1 ? '' : 'es'} in Smartlead`,
         )
       }
     } catch (error) {
       toast.error(
         error instanceof Error
-          ? error.message
+          ? error.message === 'Validation failed' && currentBatchNumber > 0
+            ? `Smartlead registration failed during batch ${currentBatchNumber} of ${inboxBatches.length}.`
+            : error.message
           : 'Smartlead registration failed',
       )
+    } finally {
+      setIsSubmitting(false)
+      setBatchProgress(null)
     }
   }
 
@@ -89,6 +145,12 @@ export function BulkRegisterSmartleadModal({
             Uses each inbox client Smartlead key when configured, then falls
             back to the workspace Smartlead integration.
           </p>
+          {selectedIds.length > SMARTLEAD_BATCH_SIZE && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              Large runs are sent in batches of {SMARTLEAD_BATCH_SIZE} inboxes
+              so Smartlead registration stays within the API request budget.
+            </p>
+          )}
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3">
@@ -193,17 +255,22 @@ export function BulkRegisterSmartleadModal({
           <button
             type="button"
             onClick={handleClose}
-            className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+            disabled={isSubmitting}
+            className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
           >
             Close
           </button>
           <button
             type="button"
             onClick={handleSubmit}
-            disabled={selectedIds.length === 0 || registerSmartlead.isPending}
+            disabled={selectedIds.length === 0 || isSubmitting}
             className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {registerSmartlead.isPending ? 'Pushing...' : 'Push to Smartlead'}
+            {isSubmitting
+              ? batchProgress
+                ? `Pushing ${batchProgress.current}/${batchProgress.total}...`
+                : 'Pushing...'
+              : 'Push to Smartlead'}
           </button>
         </div>
       </div>

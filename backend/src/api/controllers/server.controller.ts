@@ -33,6 +33,7 @@ import {
   TestInboxConnectionRequest,
   BulkInboxOperationRequest,
   BulkRegisterSmartleadRequest,
+  ExportSmartleadCsvRequest,
   GetMailboxesRequest,
   GetMailboxesStatsRequest,
   RefreshMailboxesSmartleadRequest,
@@ -574,6 +575,25 @@ export const bulkRegisterSmartleadController: AuthRequestHandler<
 > = async (req, res) => {
   const result = await serverService.bulkRegisterSmartlead(req.validated)
   return res.json(result)
+}
+
+export const exportSmartleadCsvController: AuthRequestHandler<
+  ExportSmartleadCsvRequest
+> = async (req, res) => {
+  try {
+    const result = await serverService.exportSmartleadCsv(req.validated)
+    res.setHeader('Content-Type', result.contentType)
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${result.filename}"`,
+    )
+    return res.send(result.data)
+  } catch (error) {
+    if (error instanceof Error) {
+      return res.status(400).json({ error: error.message })
+    }
+    throw error
+  }
 }
 
 // Mailboxes aggregated view controllers

@@ -389,6 +389,8 @@ export const ENDPOINTS = {
     IMPORT: (orgId: string) => `/infrastructure/${orgId}/inboxes/import`,
     BULK_REGISTER_SMARTLEAD: (orgId: string) =>
       `/infrastructure/${orgId}/inboxes/smartlead/register`,
+    EXPORT_SMARTLEAD_CSV: (orgId: string) =>
+      `/infrastructure/${orgId}/inboxes/smartlead/export`,
     TEST: (orgId: string, inboxId: string) =>
       `/infrastructure/${orgId}/inboxes/${inboxId}/test`,
     SEND: (orgId: string, inboxId: string) =>

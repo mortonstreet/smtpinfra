@@ -12,6 +12,7 @@ import {
   useTestMailboxConnection,
   useSendInboxEmail,
   useRefreshMailboxesSmartleadData,
+  useExportSmartleadCsv,
   type MailboxWithStats,
 } from '@/hooks/api/useMailboxes'
 import { useDomain } from '@/hooks/api/useServers'
@@ -88,6 +89,7 @@ export default function MailboxesPage() {
   const testConnection = useTestMailboxConnection()
   const sendInboxEmail = useSendInboxEmail()
   const refreshSmartleadData = useRefreshMailboxesSmartleadData()
+  const exportSmartleadCsv = useExportSmartleadCsv()
 
   const serverOptions = useMemo(() => {
     if (!mailboxes) return []
@@ -171,6 +173,13 @@ export default function MailboxesPage() {
         tableData.some((mailbox) => mailbox.id === id),
       ),
     [selectedIds, tableData],
+  )
+  const smartleadExportIds = useMemo(
+    () =>
+      visibleSelectedIds.length > 0
+        ? visibleSelectedIds
+        : filteredMailboxes.map((mailbox) => mailbox.id),
+    [filteredMailboxes, visibleSelectedIds],
   )
 
   const handleSelectAll = (selected: boolean) => {
@@ -416,57 +425,24 @@ export default function MailboxesPage() {
     toast.success('Warmup configuration saved')
   }
 
-  const handleExport = () => {
-    if (!filteredMailboxes || filteredMailboxes.length === 0) {
-      toast.error('No mailboxes to export')
+  const handleExportSmartleadCsv = async () => {
+    if (smartleadExportIds.length === 0) {
+      toast.error('No inboxes available to export')
       return
     }
 
-    const csvContent = [
-      [
-        'Email',
-        'Display Name',
-        'Client',
-        'Status',
-        'Server',
-        'Daily Sent',
-        'Daily Limit',
-        'Warmup Enabled',
-        'Warmup Reputation',
-        'Has Issue',
-      ].join(','),
-      ...filteredMailboxes.map((m) =>
-        [
-          m.email,
-          m.displayName || '',
-          m.clientName || '',
-          m.status,
-          m.serverName || '',
-          m.dailySent,
-          m.dailyLimit,
-          m.warmupEnabled ? 'Yes' : 'No',
-          m.warmupEnabled && m.warmupReputation != null
-            ? `${m.warmupReputation}%`
-            : m.warmupEnabled
-              ? 'Not warmed'
-              : 'N/A',
-          m.hasIssue ? 'Yes' : 'No',
-        ]
-          .map((cell) => `"${cell}"`)
-          .join(','),
-      ),
-    ].join('\n')
-
-    const blob = new Blob([csvContent], { type: 'text/csv' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = 'mailboxes.csv'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-    toast.success('Mailboxes exported successfully')
+    try {
+      await exportSmartleadCsv.mutateAsync({
+        inboxIds: smartleadExportIds,
+      })
+      toast.success(
+        `Exported Smartlead CSV for ${smartleadExportIds.length} inbox${smartleadExportIds.length === 1 ? '' : 'es'}`,
+      )
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : 'Failed to export Smartlead CSV',
+      )
+    }
   }
 
   if (isLoading) {
@@ -514,12 +490,23 @@ export default function MailboxesPage() {
               Add one
             </button>
             <button
-              onClick={handleExport}
-              disabled={!filteredMailboxes || filteredMailboxes.length === 0}
+              onClick={handleExportSmartleadCsv}
+              disabled={
+                smartleadExportIds.length === 0 || exportSmartleadCsv.isPending
+              }
+              title={
+                visibleSelectedIds.length > 0
+                  ? `Export ${visibleSelectedIds.length} selected inboxes in Smartlead CSV format`
+                  : `Export ${smartleadExportIds.length} filtered inboxes in Smartlead CSV format`
+              }
               className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
               <Download className="h-4 w-4" />
-              Export
+              {exportSmartleadCsv.isPending
+                ? 'Exporting...'
+                : visibleSelectedIds.length > 0
+                  ? 'Export Selected CSV'
+                  : 'Export Smartlead CSV'}
             </button>
           </div>
         </div>
@@ -637,6 +624,7 @@ export default function MailboxesPage() {
           onDisableWarmup={handleBulkDisableWarmup}
           onPause={handleBulkPause}
           onResume={handleBulkResume}
+          onExportSmartleadCsv={handleExportSmartleadCsv}
           onRegisterSmartlead={handleOpenSmartleadModal}
           onDelete={handleBulkDelete}
           onClear={() => setSelectedIds([])}

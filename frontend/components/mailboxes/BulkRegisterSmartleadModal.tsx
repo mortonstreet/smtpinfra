@@ -11,7 +11,7 @@ interface BulkRegisterSmartleadModalProps {
   selectedIds: string[]
 }
 
-const SMARTLEAD_BATCH_SIZE = 15
+const SMARTLEAD_BATCH_SIZE = 5
 
 export function BulkRegisterSmartleadModal({
   isOpen,
@@ -148,7 +148,8 @@ export function BulkRegisterSmartleadModal({
           {selectedIds.length > SMARTLEAD_BATCH_SIZE && (
             <p className="mt-2 text-xs text-muted-foreground">
               Large runs are sent in batches of {SMARTLEAD_BATCH_SIZE} inboxes
-              so Smartlead registration stays within the API request budget.
+              so Smartlead registration stays within the API request budget and
+              avoids upstream request timeouts.
             </p>
           )}
         </div>

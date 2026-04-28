@@ -172,7 +172,7 @@ const parseListType = (
 const getDelistUrl = (providerCode: string): string | undefined => {
   const delistUrls: Record<string, string> = {
     spamhaus: 'https://www.spamhaus.org/lookup/',
-    barracuda: 'https://www.barracudacentral.org/lookups/lookup-reputation',
+    barracuda: 'https://www.barracudacentral.org/rbl/removal-request',
     sorbs: 'http://www.sorbs.net/lookup.shtml',
     spamcop: 'https://www.spamcop.net/bl.shtml',
     uceprotect: 'http://www.uceprotect.net/en/rblcheck.php',

@@ -13,6 +13,7 @@ import {
   Send,
   Inbox,
   Globe,
+  Download,
 } from 'lucide-react'
 import { DailyLimitBadge } from './DailyLimitBadge'
 import { WarmupToggle } from './WarmupToggle'
@@ -419,6 +420,7 @@ interface BulkActionsBarProps {
   onDisableWarmup: () => void
   onPause: () => void
   onResume: () => void
+  onExportSmartleadCsv: () => void
   onRegisterSmartlead: () => void
   onDelete: () => void
   onClear: () => void
@@ -430,6 +432,7 @@ export function BulkActionsBar({
   onDisableWarmup,
   onPause,
   onResume,
+  onExportSmartleadCsv,
   onRegisterSmartlead,
   onDelete,
   onClear,
@@ -454,6 +457,15 @@ export function BulkActionsBar({
         </Button>
         <Button variant="outline" size="sm" onClick={onResume}>
           Resume
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onExportSmartleadCsv}
+          title="Export selected inboxes to a Smartlead-ready CSV"
+        >
+          <Download className="mr-1 h-3 w-3" />
+          Export Smartlead CSV
         </Button>
         <Button
           variant="outline"

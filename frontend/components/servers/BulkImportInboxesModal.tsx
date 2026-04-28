@@ -1,6 +1,7 @@
 'use client'
 
 import { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Upload,
   CheckCircle2,
@@ -22,11 +23,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  useBulkImportInboxes,
   useServers,
   type BulkInboxImportSummary,
   type BulkInboxImportDomainResult,
 } from '@/hooks/api/useServers'
+import { useActiveOrganization } from '@/lib/auth-client'
+import { post } from '@/lib/api'
+import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
 import { toast } from 'sonner'
 
 interface BulkImportInboxesModalProps {
@@ -36,6 +39,8 @@ interface BulkImportInboxesModalProps {
   clientId?: string
 }
 
+type BulkImportMode = 'standard' | 'csv'
+
 type InboxNameField = {
   id: string
   firstName: string
@@ -44,9 +49,30 @@ type InboxNameField = {
 
 const MAX_INBOX_NAMES = 4
 const INBOX_IMPORT_BATCH_SIZE = 4
+const INBOX_IMPORT_BATCH_RETRIES = 2
 const INITIAL_INBOX_NAMES: InboxNameField[] = [
   { id: 'inbox-name-1', firstName: 'firstname', lastName: 'lastname' },
 ]
+
+type InboxImportRequest = {
+  domains?: string
+  csvContent?: string
+  serverId?: string
+  clientId?: string
+  primaryDomain?: string
+  inboxNames?: Array<{
+    firstName: string
+    lastName: string
+  }>
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function queryKeyStartsWith(queryKey: readonly unknown[], prefix: readonly unknown[]) {
+  return prefix.every((value, index) => queryKey[index] === value)
+}
 
 function DnsRecordRow({
   label,
@@ -357,9 +383,14 @@ export default function BulkImportInboxesModal({
   serverId,
   clientId,
 }: BulkImportInboxesModalProps) {
+  const queryClient = useQueryClient()
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+  const [importMode, setImportMode] = useState<BulkImportMode>('standard')
   const [selectedServerId, setSelectedServerId] = useState(serverId ?? '')
   const [primaryDomain, setPrimaryDomain] = useState('')
   const [domainList, setDomainList] = useState('')
+  const [csvContent, setCsvContent] = useState('')
   const [inboxNames, setInboxNames] =
     useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
   const [nextInboxNameId, setNextInboxNameId] = useState(2)
@@ -368,11 +399,95 @@ export default function BulkImportInboxesModal({
   const [batchProgress, setBatchProgress] = useState<{
     current: number
     total: number
+    attempt?: number
   } | null>(null)
 
   const { data: servers } = useServers()
-  const importInboxes = useBulkImportInboxes()
   const effectiveServerId = serverId ?? selectedServerId
+
+  const runImportRequest = async (data: InboxImportRequest) => {
+    if (!orgId) {
+      throw new Error('No active organization')
+    }
+
+    return await post<BulkInboxImportSummary>(
+      ENDPOINTS.INBOXES.IMPORT(orgId),
+      data,
+    )
+  }
+
+  const invalidateImportQueries = (targetServerId?: string) => {
+    if (!orgId) return
+
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        queryKeyStartsWith(query.queryKey, ['servers', orgId]),
+    })
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        queryKeyStartsWith(query.queryKey, ['domains', orgId]),
+    })
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        queryKeyStartsWith(query.queryKey, ['inboxes', orgId]),
+    })
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        queryKeyStartsWith(query.queryKey, ['mailboxes', orgId]),
+    })
+    queryClient.invalidateQueries({
+      predicate: (query) =>
+        queryKeyStartsWith(query.queryKey, ['mailboxes', 'stats', orgId]),
+    })
+
+    if (targetServerId) {
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.server(orgId, targetServerId),
+      })
+    }
+  }
+
+  const runImportBatchWithRetry = async (
+    data: InboxImportRequest,
+    batchNumber: number,
+    totalBatches: number,
+    domains: string[],
+  ) => {
+    let lastError: unknown
+
+    for (
+      let attempt = 1;
+      attempt <= INBOX_IMPORT_BATCH_RETRIES + 1;
+      attempt += 1
+    ) {
+      setBatchProgress({
+        current: batchNumber,
+        total: totalBatches,
+        attempt,
+      })
+
+      try {
+        return await runImportRequest(data)
+      } catch (error) {
+        lastError = error
+
+        if (attempt > INBOX_IMPORT_BATCH_RETRIES) {
+          break
+        }
+
+        toast.warning(
+          `Batch ${batchNumber} of ${totalBatches} failed. Retrying ${domains.join(', ')} (${attempt}/${INBOX_IMPORT_BATCH_RETRIES + 1})`,
+        )
+        await wait(1000 * attempt)
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error(
+          `Batch ${batchNumber} of ${totalBatches} failed for ${domains.join(', ')}`,
+        )
+  }
 
   const parsedDomains = useMemo(() => {
     return domainList
@@ -428,6 +543,10 @@ export default function BulkImportInboxesModal({
   const plannedInboxCount = uniqueDomains.length * previewLocalParts.length
 
   const canSubmit = useMemo(() => {
+    if (importMode === 'csv') {
+      return Boolean(csvContent.trim())
+    }
+
     return Boolean(
       uniqueDomains.length > 0 &&
         effectiveServerId &&
@@ -435,6 +554,8 @@ export default function BulkImportInboxesModal({
         previewLocalParts.length > 0,
     )
   }, [
+    csvContent,
+    importMode,
     uniqueDomains,
     effectiveServerId,
     hasPartialInboxName,
@@ -443,7 +564,9 @@ export default function BulkImportInboxesModal({
 
   const handleClose = () => {
     if (isSubmitting) return
+    setImportMode('standard')
     setDomainList('')
+    setCsvContent('')
     setInboxNames(INITIAL_INBOX_NAMES)
     setNextInboxNameId(2)
     setResult(null)
@@ -463,6 +586,22 @@ export default function BulkImportInboxesModal({
         name.id === id ? { ...name, [field]: value } : name,
       ),
     )
+    setResult(null)
+  }
+
+  const handleFileChange = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    if (!file.name.endsWith('.csv')) {
+      toast.error('Please upload a CSV file')
+      return
+    }
+
+    const content = await file.text()
+    setCsvContent(content)
     setResult(null)
   }
 
@@ -491,6 +630,55 @@ export default function BulkImportInboxesModal({
   }
 
   const handleImport = async () => {
+    if (importMode === 'csv') {
+      try {
+        setIsSubmitting(true)
+        setBatchProgress(null)
+        const response = await runImportRequest({
+          csvContent,
+          ...(effectiveServerId ? { serverId: effectiveServerId } : {}),
+          clientId: clientId || undefined,
+          ...(primaryDomain.trim()
+            ? { primaryDomain: primaryDomain.trim() }
+            : {}),
+        })
+
+        setResult(response)
+        invalidateImportQueries(effectiveServerId)
+
+        const totalDomains =
+          response.domains.created + response.domains.skipped + response.domains.failed
+        const totalFailed = response.domains.failed + response.inboxes.failed
+
+        if (totalFailed > 0) {
+          if (response.inboxes.created > 0) {
+            toast.warning(
+              `Imported ${response.inboxes.created} inbox${response.inboxes.created === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'} with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`,
+            )
+          } else {
+            toast.error(
+              `CSV import failed with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`,
+            )
+          }
+          return
+        }
+
+        toast.success(
+          `Imported ${response.inboxes.created} inbox${response.inboxes.created === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}`,
+        )
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Import failed'
+        toast.error(
+          message === 'Failed to fetch'
+            ? 'The CSV import request did not return a response. Retry with a smaller file or start with one inbox as a smoke test.'
+            : message,
+        )
+      } finally {
+        setIsSubmitting(false)
+      }
+      return
+    }
+
     if (!effectiveServerId) {
       toast.error('Please select a server')
       return
@@ -526,26 +714,27 @@ export default function BulkImportInboxesModal({
     setBatchProgress({
       current: 0,
       total: domainBatches.length,
+      attempt: 1,
     })
     let currentBatchNumber = 0
 
     try {
       for (const [index, domains] of domainBatches.entries()) {
         currentBatchNumber = index + 1
-        setBatchProgress({
-          current: currentBatchNumber,
-          total: domainBatches.length,
-        })
-
-        const response = await importInboxes.mutateAsync({
-          domains: domains.join('\n'),
-          serverId: effectiveServerId,
-          clientId: clientId || undefined,
-          ...(primaryDomain.trim()
-            ? { primaryDomain: primaryDomain.trim() }
-            : {}),
-          inboxNames: completeInboxNames,
-        })
+        const response = await runImportBatchWithRetry(
+          {
+            domains: domains.join('\n'),
+            serverId: effectiveServerId,
+            clientId: clientId || undefined,
+            ...(primaryDomain.trim()
+              ? { primaryDomain: primaryDomain.trim() }
+              : {}),
+            inboxNames: completeInboxNames,
+          },
+          currentBatchNumber,
+          domainBatches.length,
+          domains,
+        )
 
         aggregate.success = aggregate.success && response.success
         aggregate.domains.created += response.domains.created
@@ -555,9 +744,14 @@ export default function BulkImportInboxesModal({
         aggregate.inboxes.skipped += response.inboxes.skipped
         aggregate.inboxes.failed += response.inboxes.failed
         aggregate.results.push(...response.results)
+
+        if (currentBatchNumber < domainBatches.length) {
+          await wait(250)
+        }
       }
 
       setResult(aggregate)
+      invalidateImportQueries(effectiveServerId)
       const totalInboxes = aggregate.inboxes.created
       const totalDomains = aggregate.domains.created + aggregate.domains.skipped
       const totalFailed = aggregate.domains.failed + aggregate.inboxes.failed
@@ -598,13 +792,24 @@ export default function BulkImportInboxesModal({
         `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}`,
       )
     } catch (error) {
+      if (aggregate.results.length > 0) {
+        setResult(aggregate)
+        invalidateImportQueries(effectiveServerId)
+      }
+
+      const failedDomains =
+        currentBatchNumber > 0 && currentBatchNumber <= domainBatches.length
+          ? domainBatches[currentBatchNumber - 1]
+          : []
       const message = error instanceof Error ? error.message : 'Import failed'
       toast.error(
         message === 'Failed to fetch'
           ? currentBatchNumber > 0
-            ? `The inbox import timed out during batch ${currentBatchNumber} of ${domainBatches.length}. Retry the batch or reduce the domain count further.`
+            ? `Batch ${currentBatchNumber} of ${domainBatches.length} did not return a response for ${failedDomains.join(', ')}. Retrying the import will resume safely because existing domains and inboxes are skipped.`
             : 'The inbox import request did not return a response. Start with one domain as a smoke test, then rerun the full batch.'
-          : message,
+          : currentBatchNumber > 0
+            ? `Batch ${currentBatchNumber} of ${domainBatches.length} failed for ${failedDomains.join(', ')}: ${message}`
+            : message,
       )
     } finally {
       setIsSubmitting(false)
@@ -617,16 +822,59 @@ export default function BulkImportInboxesModal({
       isOpen={isOpen}
       onClose={handleClose}
       title="Bulk Import Inboxes"
-      subtitle="Paste domains to create the standard inbox set. Start with one domain if you want a quick smoke test."
+      subtitle="Generate the standard inbox set from domains or upload a Smartlead-style mailbox CSV."
       className="max-w-2xl"
     >
       <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
         {!result ? (
           <>
+            <div className="space-y-2">
+              <label className="text-sm font-medium text-foreground">
+                Import mode
+              </label>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMode('standard')
+                    setResult(null)
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                    importMode === 'standard'
+                      ? 'border-primary bg-primary/5 text-foreground'
+                      : 'border-border text-muted-foreground hover:bg-muted/40'
+                  }`}
+                >
+                  <span className="block font-medium">Standard set</span>
+                  <span className="block text-xs">
+                    Paste domains and generate the usual four inbox patterns.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportMode('csv')
+                    setResult(null)
+                  }}
+                  className={`rounded-lg border px-3 py-2 text-left text-sm transition-colors ${
+                    importMode === 'csv'
+                      ? 'border-primary bg-primary/5 text-foreground'
+                      : 'border-border text-muted-foreground hover:bg-muted/40'
+                  }`}
+                >
+                  <span className="block font-medium">CSV upload</span>
+                  <span className="block text-xs">
+                    Accept Smartlead-style rows like `from_name`, `from_email`,
+                    `user_name`, `password`, and IMAP fields.
+                  </span>
+                </button>
+              </div>
+            </div>
+
             {!serverId && (
               <div className="space-y-1.5">
                 <label className="text-sm font-medium text-foreground">
-                  Server
+                  {importMode === 'csv' ? 'Fallback server' : 'Server'}
                 </label>
                 <Select
                   value={selectedServerId || undefined}
@@ -649,6 +897,13 @@ export default function BulkImportInboxesModal({
                     Add a server before importing inboxes.
                   </p>
                 )}
+                {importMode === 'csv' && servers && servers.length > 0 && (
+                  <p className="text-xs text-muted-foreground">
+                    Optional. Used when a CSV row references a domain the app
+                    does not know yet, or when the row does not already map to a
+                    server.
+                  </p>
+                )}
               </div>
             )}
 
@@ -666,147 +921,223 @@ export default function BulkImportInboxesModal({
                 className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
               />
               <p className="text-xs text-muted-foreground">
-                Every domain in this batch redirects visitors to this primary
-                domain. Leave blank to use the client profile.
+                {importMode === 'csv'
+                  ? 'Only used when this import needs to create a missing domain before the inbox row can be saved.'
+                  : 'Every domain in this batch redirects visitors to this primary domain. Leave blank to use the client profile.'}
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-sm font-medium text-foreground">
-                Domains
-              </label>
-              <textarea
-                value={domainList}
-                onChange={(event) => {
-                  setDomainList(event.target.value)
-                  setResult(null)
-                }}
-                rows={8}
-                placeholder={
-                  'mortonstreetpartners.xyz\nmortonstreetai.com\nmortonstreetpartners.net'
-                }
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
-              />
-              <p className="text-xs text-muted-foreground">
-                One domain per line.{' '}
-                {uniqueDomains.length > 0 && (
-                  <span className="font-medium text-foreground">
-                    {uniqueDomains.length} domain
-                    {uniqueDomains.length !== 1 ? 's' : ''} &middot;{' '}
-                    {plannedInboxCount} inbox
-                    {plannedInboxCount !== 1 ? 'es' : ''} will be created
-                  </span>
-                )}
-              </p>
-              {uniqueDomains.length > INBOX_IMPORT_BATCH_SIZE && (
-                <p className="text-xs text-muted-foreground">
-                  Large runs are sent in batches of{' '}
-                  {INBOX_IMPORT_BATCH_SIZE} domains to avoid API timeouts.
-                </p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                Start with one delegated domain first if you want to confirm the
-                full inbox flow before running the full batch.
-              </p>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-3">
-                <label className="text-sm font-medium text-foreground">
-                  Inbox names
-                </label>
-                <button
-                  type="button"
-                  onClick={handleAddInboxName}
-                  disabled={inboxNames.length >= MAX_INBOX_NAMES}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add name
-                </button>
-              </div>
+            {importMode === 'csv' ? (
               <div className="space-y-2">
-                <div className="grid gap-3 px-0.5 text-xs text-muted-foreground sm:grid-cols-[1fr_1fr_36px]">
-                  <span>First</span>
-                  <span>Last</span>
-                  <span className="sr-only">Remove</span>
+                <div className="flex items-center justify-between gap-3">
+                  <label className="text-sm font-medium text-foreground">
+                    Inbox CSV
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm hover:bg-muted/50">
+                    <Upload className="h-4 w-4" />
+                    Upload file
+                    <input
+                      type="file"
+                      accept=".csv"
+                      className="hidden"
+                      onChange={handleFileChange}
+                    />
+                  </label>
                 </div>
-                {inboxNames.map((name) => (
-                  <div
-                    key={name.id}
-                    className="grid items-center gap-3 sm:grid-cols-[1fr_1fr_36px]"
-                  >
-                    <input
-                      value={name.firstName}
-                      onChange={(event) =>
-                        handleInboxNameChange(
-                          name.id,
-                          'firstName',
-                          event.target.value,
-                        )
-                      }
-                      aria-label="Inbox first name"
-                      placeholder="firstname"
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                    />
-                    <input
-                      value={name.lastName}
-                      onChange={(event) =>
-                        handleInboxNameChange(
-                          name.id,
-                          'lastName',
-                          event.target.value,
-                        )
-                      }
-                      aria-label="Inbox last name"
-                      placeholder="lastname"
-                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
-                    />
+                <textarea
+                  value={csvContent}
+                  onChange={(event) => {
+                    setCsvContent(event.target.value)
+                    setResult(null)
+                  }}
+                  rows={10}
+                  placeholder="from_name,from_email,user_name,password,smtp_host,smtp_port,imap_host,imap_port,max_email_per_day,warmup_enabled,total_warmup_per_day,daily_rampup,reply_rate_percentage,imap_user_name,imap_password"
+                  className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
+                />
+                <div className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+                  <p>
+                    Smartlead-style headers are supported directly, including{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      from_name
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      from_email
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      user_name
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      password
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      smtp_host
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      imap_host
+                    </code>
+                    ,{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      imap_user_name
+                    </code>
+                    , and{' '}
+                    <code className="rounded bg-muted px-1 py-0.5">
+                      imap_password
+                    </code>
+                    .
+                  </p>
+                  <p className="mt-1">
+                    If a domain from the CSV does not exist yet, the fallback
+                    server above is used to create it before importing the
+                    mailbox row.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium text-foreground">
+                    Domains
+                  </label>
+                  <textarea
+                    value={domainList}
+                    onChange={(event) => {
+                      setDomainList(event.target.value)
+                      setResult(null)
+                    }}
+                    rows={8}
+                    placeholder={
+                      'mortonstreetpartners.xyz\nmortonstreetai.com\nmortonstreetpartners.net'
+                    }
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    One domain per line.{' '}
+                    {uniqueDomains.length > 0 && (
+                      <span className="font-medium text-foreground">
+                        {uniqueDomains.length} domain
+                        {uniqueDomains.length !== 1 ? 's' : ''} &middot;{' '}
+                        {plannedInboxCount} inbox
+                        {plannedInboxCount !== 1 ? 'es' : ''} will be created
+                      </span>
+                    )}
+                  </p>
+                  {uniqueDomains.length > INBOX_IMPORT_BATCH_SIZE && (
+                    <p className="text-xs text-muted-foreground">
+                      Large runs are sent in batches of{' '}
+                      {INBOX_IMPORT_BATCH_SIZE} domains to avoid API timeouts.
+                    </p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    Start with one delegated domain first if you want to confirm
+                    the full inbox flow before running the full batch.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="text-sm font-medium text-foreground">
+                      Inbox names
+                    </label>
                     <button
                       type="button"
-                      onClick={() => handleRemoveInboxName(name.id)}
-                      disabled={inboxNames.length === 1}
-                      aria-label="Remove inbox name"
-                      className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={handleAddInboxName}
+                      disabled={inboxNames.length >= MAX_INBOX_NAMES}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <X className="h-4 w-4" />
+                      <Plus className="h-3.5 w-3.5" />
+                      Add name
                     </button>
                   </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Add up to four names. The four standard inbox patterns are split
-                across the names you add.
-              </p>
-              {hasPartialInboxName && (
-                <p className="text-xs text-red-600">
-                  Complete both fields for each name before provisioning.
-                </p>
-              )}
-            </div>
-
-            {previewInboxes.length > 0 && (
-              <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
-                <p className="mb-1.5 text-xs font-medium text-foreground">
-                  Preview ({uniqueDomains[0]})
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {previewInboxes.map((email) => (
-                    <span
-                      key={email}
-                      className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
-                    >
-                      {email}
-                    </span>
-                  ))}
-                </div>
-                {uniqueDomains.length > 1 && (
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    Same pattern repeated for {uniqueDomains.length - 1} more
-                    domain{uniqueDomains.length - 1 !== 1 ? 's' : ''}
+                  <div className="space-y-2">
+                    <div className="grid gap-3 px-0.5 text-xs text-muted-foreground sm:grid-cols-[1fr_1fr_36px]">
+                      <span>First</span>
+                      <span>Last</span>
+                      <span className="sr-only">Remove</span>
+                    </div>
+                    {inboxNames.map((name) => (
+                      <div
+                        key={name.id}
+                        className="grid items-center gap-3 sm:grid-cols-[1fr_1fr_36px]"
+                      >
+                        <input
+                          value={name.firstName}
+                          onChange={(event) =>
+                            handleInboxNameChange(
+                              name.id,
+                              'firstName',
+                              event.target.value,
+                            )
+                          }
+                          aria-label="Inbox first name"
+                          placeholder="firstname"
+                          className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                        />
+                        <input
+                          value={name.lastName}
+                          onChange={(event) =>
+                            handleInboxNameChange(
+                              name.id,
+                              'lastName',
+                              event.target.value,
+                            )
+                          }
+                          aria-label="Inbox last name"
+                          placeholder="lastname"
+                          className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveInboxName(name.id)}
+                          disabled={inboxNames.length === 1}
+                          aria-label="Remove inbox name"
+                          className="flex h-9 w-9 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <X className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Add up to four names. The four standard inbox patterns are
+                    split across the names you add.
                   </p>
+                  {hasPartialInboxName && (
+                    <p className="text-xs text-red-600">
+                      Complete both fields for each name before provisioning.
+                    </p>
+                  )}
+                </div>
+
+                {previewInboxes.length > 0 && (
+                  <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+                    <p className="mb-1.5 text-xs font-medium text-foreground">
+                      Preview ({uniqueDomains[0]})
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {previewInboxes.map((email) => (
+                        <span
+                          key={email}
+                          className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-foreground"
+                        >
+                          {email}
+                        </span>
+                      ))}
+                    </div>
+                    {uniqueDomains.length > 1 && (
+                      <p className="mt-1.5 text-xs text-muted-foreground">
+                        Same pattern repeated for {uniqueDomains.length - 1}{' '}
+                        more domain
+                        {uniqueDomains.length - 1 !== 1 ? 's' : ''}
+                      </p>
+                    )}
+                  </div>
                 )}
-              </div>
+              </>
             )}
           </>
         ) : (
@@ -814,10 +1145,12 @@ export default function BulkImportInboxesModal({
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Domains
+                  Domains Touched
                 </p>
                 <p className="text-2xl font-semibold text-foreground">
-                  {result.domains.created + result.domains.skipped}
+                  {result.domains.created +
+                    result.domains.skipped +
+                    result.domains.failed}
                 </p>
                 {result.domains.skipped > 0 && (
                   <p className="text-xs text-muted-foreground">
@@ -873,6 +1206,7 @@ export default function BulkImportInboxesModal({
                 onClick={() => {
                   setResult(null)
                   setDomainList('')
+                  setCsvContent('')
                 }}
                 className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
               >
@@ -904,10 +1238,16 @@ export default function BulkImportInboxesModal({
               >
                 <Upload className="h-4 w-4" />
                 {isSubmitting
-                  ? batchProgress
-                    ? `Provisioning ${batchProgress.current}/${batchProgress.total}...`
-                    : 'Provisioning...'
-                  : `Provision ${plannedInboxCount || ''} inboxes`}
+                  ? importMode === 'standard' && batchProgress
+                    ? `Provisioning ${batchProgress.current}/${batchProgress.total}${
+                        batchProgress.attempt && batchProgress.attempt > 1
+                          ? ` (retry ${batchProgress.attempt - 1})`
+                          : ''
+                      }...`
+                    : 'Importing...'
+                  : importMode === 'csv'
+                    ? 'Import inbox CSV'
+                    : `Provision ${plannedInboxCount || ''} inboxes`}
               </button>
             </>
           )}

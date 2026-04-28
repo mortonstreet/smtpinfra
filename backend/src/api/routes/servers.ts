@@ -37,6 +37,7 @@ import {
   TestInboxConnectionRequestSchema,
   BulkInboxOperationRequestSchema,
   BulkRegisterSmartleadRequestSchema,
+  ExportSmartleadCsvRequestSchema,
   GetMailboxesRequestSchema,
   GetMailboxesStatsRequestSchema,
   RefreshMailboxesSmartleadRequestSchema,
@@ -75,6 +76,7 @@ import {
   testInboxConnectionController,
   bulkInboxOperationController,
   bulkRegisterSmartleadController,
+  exportSmartleadCsvController,
   getMailboxesController,
   getMailboxesStatsController,
   refreshMailboxesSmartleadController,
@@ -341,6 +343,14 @@ router.post(
   validateAndMerge(BulkRegisterSmartleadRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkRegisterSmartleadController),
+)
+
+router.post(
+  '/:organizationId/inboxes/smartlead/export',
+  withBetterAuth,
+  validateAndMerge(ExportSmartleadCsvRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(exportSmartleadCsvController),
 )
 
 // Mailboxes aggregated view routes

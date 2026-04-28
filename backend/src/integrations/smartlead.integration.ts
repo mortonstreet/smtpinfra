@@ -245,10 +245,7 @@ async function apiRequest<T>(
 
       if (response.status === 429 && attempt < SMARTLEAD_MAX_RETRIES) {
         const retryDelayMs = Math.min(2 ** attempt * 2_000, 15_000)
-        smartleadNextRequestAtByApiKey.set(
-          apiKey,
-          Date.now() + retryDelayMs,
-        )
+        smartleadNextRequestAtByApiKey.set(apiKey, Date.now() + retryDelayMs)
         await sleep(retryDelayMs)
         continue
       }
@@ -275,6 +272,10 @@ function clampWarmupOptions(opts?: {
       Math.max(20, opts?.replyRatePercent ?? 30),
     ),
   }
+}
+
+function normalizeEmailAddress(email: string): string {
+  return email.trim().toLowerCase()
 }
 
 function buildWarmupPayload(
@@ -351,6 +352,23 @@ export async function listAllEmailAccounts(
 }
 
 /**
+ * Build a lookup of Smartlead email accounts by normalized from_email.
+ */
+export async function listEmailAccountsByAddress(
+  apiKey: string,
+): Promise<Map<string, SmartleadEmailAccount>> {
+  const accounts = await listAllEmailAccounts(apiKey)
+  const lookup = new Map<string, SmartleadEmailAccount>()
+
+  for (const account of accounts) {
+    if (!account.from_email) continue
+    lookup.set(normalizeEmailAddress(account.from_email), account)
+  }
+
+  return lookup
+}
+
+/**
  * Find an existing Smartlead email account by email address.
  */
 export async function findEmailAccount(
@@ -358,10 +376,14 @@ export async function findEmailAccount(
   email: string,
 ): Promise<SmartleadEmailAccount | null> {
   const limit = 100
+  const normalizedEmail = normalizeEmailAddress(email)
 
   for (let offset = 0; ; offset += limit) {
     const page = await listEmailAccounts(apiKey, { limit, offset })
-    const match = page.find((account) => account.from_email === email)
+    const match = page.find(
+      (account) =>
+        normalizeEmailAddress(account.from_email ?? '') === normalizedEmail,
+    )
     if (match) return match
     if (page.length < limit) break
   }
@@ -384,6 +406,7 @@ export async function upsertEmailAccount(
     displayName: string
     smtp: SmtpDetails
     imap?: ImapDetails
+    existingAccountId?: number
     totalWarmupPerDay?: number
     dailyRampUp?: number
     replyRatePercent?: number
@@ -415,7 +438,15 @@ export async function upsertEmailAccount(
     baseAccountPayload.imap_password = imapPassword
   }
 
-  const existing = await findEmailAccount(apiKey, opts.email)
+  const existing =
+    typeof opts.existingAccountId === 'number' &&
+    Number.isFinite(opts.existingAccountId) &&
+    opts.existingAccountId > 0
+      ? ({
+          id: opts.existingAccountId,
+          from_email: opts.email,
+        } satisfies SmartleadEmailAccount)
+      : await findEmailAccount(apiKey, opts.email)
   const savePayload: Record<string, unknown> = {
     ...baseAccountPayload,
     ...(existing ? { id: existing.id } : {}),

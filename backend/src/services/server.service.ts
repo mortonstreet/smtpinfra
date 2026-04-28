@@ -39,6 +39,7 @@ import {
   BulkImportDomainsRequest,
   BulkImportInboxesRequest,
   BulkRegisterSmartleadRequest,
+  ExportSmartleadCsvRequest,
   BootstrapExistingServerRequest,
 } from '@shared/types/src/requests/servers'
 import { isDedicatedMailServerNameserverHost } from '@shared/types'
@@ -258,6 +259,31 @@ export interface BulkSmartleadRegistrationResult {
 }
 
 const PROVISIONING_PLACEHOLDER_PASSWORD = '__provisioning__'
+const SMARTLEAD_CSV_HEADERS = [
+  'from_name',
+  'from_email',
+  'user_name',
+  'password',
+  'smtp_host',
+  'smtp_port',
+  'imap_host',
+  'imap_port',
+  'max_email_per_day',
+  'custom_tracking_url',
+  'warmup_enabled',
+  'total_warmup_per_day',
+  'daily_rampup',
+  'reply_rate_percentage',
+  'bcc',
+  'signature',
+  'different_reply_to_address',
+  'imap_user_name',
+  'imap_password',
+] as const
+const SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY = 50
+const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 5
+const SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP = 5
+const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 20
 
 function parseObject<T>(value: unknown): T | null {
   if (!value) return null
@@ -985,6 +1011,38 @@ function resolveSmartleadAccountConnection(
   }
 }
 
+function escapeCsvCell(value: string | number | boolean) {
+  return `"${String(value).replace(/"/g, '""')}"`
+}
+
+function buildSmartleadCsvRow(inbox: InboxRecord, server: ServerRecord) {
+  const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
+  const usesDifferentImap =
+    imap.username !== smtp.username || imap.password !== smtp.password
+
+  return [
+    inbox.displayName,
+    inbox.email,
+    smtp.username,
+    smtp.password,
+    smtp.host,
+    smtp.port,
+    imap.host,
+    imap.port,
+    SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY,
+    '',
+    'TRUE',
+    SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY,
+    SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP,
+    SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE,
+    '',
+    '',
+    '',
+    usesDifferentImap ? imap.username : '',
+    usesDifferentImap ? imap.password : '',
+  ] as const
+}
+
 async function testImapConnection(
   inbox: InboxRecord,
   server: ServerRecord,
@@ -1273,10 +1331,12 @@ const DOMAIN_IMPORT_COLUMNS = [
 const INBOX_IMPORT_COLUMNS = [
   'email',
   'emailAddress',
+  'fromEmail',
   'firstName',
   'first',
   'lastName',
   'last',
+  'fromName',
   'localPart',
   'mailbox',
   'alias',
@@ -1294,9 +1354,26 @@ const INBOX_IMPORT_COLUMNS = [
   'name',
   'fullName',
   'smtpUsername',
+  'userName',
   'username',
+  'smtpHost',
+  'smtpPort',
   'smtpPassword',
   'password',
+  'imapHost',
+  'imapPort',
+  'imapUserName',
+  'imapUsername',
+  'imapPassword',
+  'maxEmailPerDay',
+  'customTrackingUrl',
+  'warmupEnabled',
+  'totalWarmupPerDay',
+  'dailyRampup',
+  'replyRatePercentage',
+  'bcc',
+  'signature',
+  'differentReplyToAddress',
   'dailyLimit',
   'hourlyLimit',
   'minDelay',
@@ -1487,7 +1564,12 @@ function buildLocalPartFromSchema(
 }
 
 function buildDisplayName(row: CsvRow, localPart: string): string {
-  const explicit = pickField(row, ['displayName', 'name', 'fullName'])
+  const explicit = pickField(row, [
+    'displayName',
+    'name',
+    'fullName',
+    'fromName',
+  ])
   if (explicit) return explicit
 
   const derived = [
@@ -1499,6 +1581,79 @@ function buildDisplayName(row: CsvRow, localPart: string): string {
     .trim()
 
   return derived || localPart
+}
+
+function getInboxImportEmailCandidate(row: CsvRow) {
+  const explicitEmail = pickField(row, ['email', 'emailAddress', 'fromEmail'])
+  if (explicitEmail) return explicitEmail.toLowerCase()
+
+  const username = pickField(row, ['userName', 'username'])
+  return username?.includes('@') ? username.toLowerCase() : undefined
+}
+
+function getInboxImportDomainName(row: CsvRow, email?: string) {
+  return (
+    pickField(row, ['domainId', 'domain', 'domainName']) ??
+    email?.split('@')[1]?.toLowerCase()
+  )
+}
+
+function getInboxImportSmtpUsername(
+  row: CsvRow,
+  fallbackEmail: string,
+  server?: ServerRecord,
+) {
+  const explicit = pickField(row, ['smtpUsername', 'userName', 'username'])
+  if (explicit) return explicit
+
+  const smtpConfig = server
+    ? parseObject<Record<string, unknown>>(server.smtpConfig)
+    : null
+  const fallback =
+    typeof smtpConfig?.username === 'string'
+      ? smtpConfig.username
+      : typeof smtpConfig?.user === 'string'
+        ? smtpConfig.user
+        : ''
+
+  return fallback.trim() || fallbackEmail
+}
+
+function getInboxImportSmtpPassword(row: CsvRow, server?: ServerRecord) {
+  const explicit = pickField(row, ['smtpPassword', 'password'])
+  if (explicit) return explicit
+
+  const smtpConfig = server
+    ? parseObject<Record<string, unknown>>(server.smtpConfig)
+    : null
+  const fallback =
+    typeof smtpConfig?.password === 'string'
+      ? smtpConfig.password
+      : typeof smtpConfig?.pass === 'string'
+        ? smtpConfig.pass
+        : ''
+
+  return fallback.trim()
+}
+
+function getInboxImportImapUsername(
+  row: CsvRow,
+  smtpUsername: string,
+  fallbackEmail: string,
+) {
+  return (
+    pickField(row, [
+      'imapUserName',
+      'imapUsername',
+      'differentReplyToAddress',
+    ]) ??
+    smtpUsername ??
+    fallbackEmail
+  )
+}
+
+function getInboxImportImapPassword(row: CsvRow, smtpPassword: string) {
+  return pickField(row, ['imapPassword']) ?? smtpPassword
 }
 
 type BulkDomainInboxNameInput = {
@@ -4692,8 +4847,584 @@ export const createInboxWithProvisioning = async (data: CreateInboxRequest) => {
   }
 }
 
+async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
+  const csvContent = data.csvContent?.trim()
+  if (!csvContent) {
+    throw new Error('CSV has no data rows')
+  }
+
+  const [servers, existingDomains, clients] = await Promise.all([
+    serverRepository.findAll(data.organizationId),
+    domainRepository.findAll(data.organizationId),
+    clientRepository.findAll(data.organizationId),
+  ])
+
+  const serverById = new Map(servers.map((item) => [item.id, item]))
+  const clientById = new Map(clients.map((item) => [item.id, item]))
+  const existingDomainByName = new Map(
+    existingDomains.map((item) => [item.name.toLowerCase(), item]),
+  )
+
+  const resolveClient = (ref?: string) => {
+    if (!ref) return undefined
+    const normalized = ref.trim().toLowerCase()
+    const matches = clients.filter(
+      (client) =>
+        client.id === ref ||
+        client.slug === normalized ||
+        client.name.toLowerCase() === normalized,
+    )
+
+    if (matches.length > 1) {
+      throw new Error(`Client reference is ambiguous: ${ref}`)
+    }
+
+    return matches[0]
+  }
+
+  const getServerMatchTargets = (server: ServerRecord) => {
+    const smtpConfig = parseObject<Record<string, unknown>>(server.smtpConfig)
+    const imapConfig = parseObject<Record<string, unknown>>(server.imapConfig)
+
+    return [
+      server.id,
+      server.name,
+      server.hostname,
+      server.ipAddress,
+      typeof smtpConfig?.host === 'string' ? smtpConfig.host : undefined,
+      typeof imapConfig?.host === 'string' ? imapConfig.host : undefined,
+    ]
+      .filter(Boolean)
+      .map((value) => String(value).trim().toLowerCase())
+  }
+
+  const resolveServer = (ref?: string) => {
+    if (!ref) return undefined
+    const normalized = ref.trim().toLowerCase()
+    const matches = servers.filter((server) =>
+      getServerMatchTargets(server).includes(normalized),
+    )
+
+    if (matches.length > 1) {
+      throw new Error(`Server reference is ambiguous: ${ref}`)
+    }
+
+    return matches[0]
+  }
+
+  const defaultServer = data.serverId ? resolveServer(data.serverId) : undefined
+  const defaultClient = data.clientId
+    ? clientById.get(data.clientId) ?? resolveClient(data.clientId)
+    : undefined
+
+  if (data.serverId && !defaultServer) {
+    throw new Error(`Server not found for serverId ${data.serverId}`)
+  }
+
+  if (data.clientId && !defaultClient) {
+    throw new Error(`Client not found for clientId ${data.clientId}`)
+  }
+
+  const parsedRows = parseImportRows(
+    csvContent,
+    INBOX_IMPORT_COLUMNS,
+    mapHeaderlessInboxRow,
+  )
+
+  type DomainResult = {
+    domain: string
+    status: 'created' | 'skipped' | 'failed'
+    detail: string
+    publicDnsVerified?: boolean
+    dnsRecords?: DomainProvisionResult['dnsRecords']
+    dnsSteps?: DomainProvisionResult['steps']
+    inboxes: {
+      created: number
+      skipped: number
+      failed: number
+      emails: string[]
+      results: BulkInboxImportResult[]
+    }
+  }
+
+  type CsvDomainState = {
+    baseDetail: string
+    ready: boolean
+    domain?: DomainRecord
+    server?: ServerRecord
+    client?: ClientRecord
+    result: DomainResult
+  }
+
+  const domainStates = new Map<string, CsvDomainState>()
+  let domainsCreated = 0
+  let domainsSkipped = 0
+  let domainsFailed = 0
+  let totalInboxesCreated = 0
+  let totalInboxesSkipped = 0
+  let totalInboxesFailed = 0
+
+  const updateDomainDetail = (state: CsvDomainState) => {
+    state.result.detail = appendInboxSummary(state.baseDetail, {
+      created: state.result.inboxes.created,
+      skipped: state.result.inboxes.skipped,
+      failed: state.result.inboxes.failed,
+      results: state.result.inboxes.results,
+    })
+  }
+
+  const createDomainState = (
+    key: string,
+    config: Omit<CsvDomainState, 'result'> & {
+      label: string
+      status: DomainResult['status']
+      publicDnsVerified?: boolean
+      dnsRecords?: DomainProvisionResult['dnsRecords']
+      dnsSteps?: DomainProvisionResult['steps']
+    },
+  ) => {
+    const state: CsvDomainState = {
+      baseDetail: config.baseDetail,
+      ready: config.ready,
+      ...(config.domain ? { domain: config.domain } : {}),
+      ...(config.server ? { server: config.server } : {}),
+      ...(config.client ? { client: config.client } : {}),
+      result: {
+        domain: config.label,
+        status: config.status,
+        detail: config.baseDetail,
+        ...(config.publicDnsVerified !== undefined
+          ? { publicDnsVerified: config.publicDnsVerified }
+          : {}),
+        ...(config.dnsRecords ? { dnsRecords: config.dnsRecords } : {}),
+        ...(config.dnsSteps ? { dnsSteps: config.dnsSteps } : {}),
+        inboxes: {
+          created: 0,
+          skipped: 0,
+          failed: 0,
+          emails: [],
+          results: [],
+        },
+      },
+    }
+
+    domainStates.set(key, state)
+
+    if (config.status === 'created') {
+      domainsCreated += 1
+    } else if (config.status === 'skipped') {
+      domainsSkipped += 1
+    } else {
+      domainsFailed += 1
+    }
+
+    return state
+  }
+
+  const addInboxOutcome = (
+    state: CsvDomainState,
+    outcome: BulkInboxImportResult,
+  ) => {
+    state.result.inboxes.results.push(outcome)
+
+    if (outcome.status === 'created') {
+      state.result.inboxes.created += 1
+      totalInboxesCreated += 1
+      if (outcome.email) {
+        state.result.inboxes.emails.push(outcome.email)
+      }
+    } else if (outcome.status === 'skipped') {
+      state.result.inboxes.skipped += 1
+      totalInboxesSkipped += 1
+    } else {
+      state.result.inboxes.failed += 1
+      totalInboxesFailed += 1
+    }
+
+    updateDomainDetail(state)
+  }
+
+  const getOrCreateDomainState = async (
+    rowNumber: number,
+    row: CsvRow,
+    rowEmail?: string,
+  ) => {
+    const domainName = getInboxImportDomainName(row, rowEmail)
+    const key = domainName || rowEmail || `CSV row ${rowNumber}`
+    const cached = domainStates.get(key)
+    if (cached) return cached
+
+    if (!domainName) {
+      return createDomainState(key, {
+        label: rowEmail || `CSV row ${rowNumber}`,
+        status: 'failed',
+        baseDetail: 'Row must include from_email/email or an explicit domain',
+        ready: false,
+      })
+    }
+
+    const clientRef =
+      pickField(row, ['clientId', 'client', 'clientSlug']) ?? defaultClient?.id
+    const client = clientRef ? resolveClient(clientRef) : undefined
+    if (clientRef && !client) {
+      return createDomainState(key, {
+        label: domainName,
+        status: 'failed',
+        baseDetail: `Client not found for reference ${clientRef}`,
+        ready: false,
+      })
+    }
+
+    const explicitServerRef = pickField(row, [
+      'serverId',
+      'server',
+      'serverHostname',
+      'hostname',
+    ])
+    const mailboxHostRef = pickField(row, ['smtpHost', 'imapHost'])
+
+    let explicitServer: ServerRecord | undefined
+    try {
+      explicitServer =
+        resolveServer(explicitServerRef) ?? resolveServer(mailboxHostRef)
+    } catch (error) {
+      return createDomainState(key, {
+        label: domainName,
+        status: 'failed',
+        baseDetail:
+          error instanceof Error ? error.message : 'Server lookup failed',
+        ready: false,
+      })
+    }
+
+    let domain = existingDomainByName.get(domainName)
+    let effectiveServer =
+      explicitServer ??
+      (domain ? serverById.get(domain.serverId) : undefined) ??
+      defaultServer
+    let resolvedClient = client
+    let provisioning: DomainProvisionResult | undefined
+    let status: DomainResult['status'] = domain ? 'skipped' : 'created'
+
+    if (domain) {
+      if (!effectiveServer) {
+        return createDomainState(key, {
+          label: domainName,
+          status: 'failed',
+          baseDetail: `Server not found for existing domain ${domainName}`,
+          ready: false,
+        })
+      }
+
+      if (explicitServer && domain.serverId !== explicitServer.id) {
+        return createDomainState(key, {
+          label: domainName,
+          status: 'failed',
+          baseDetail: `Domain ${domainName} belongs to a different server than ${explicitServer.name}`,
+          ready: false,
+        })
+      }
+
+      if (
+        resolvedClient &&
+        (domain as { clientId?: string | null }).clientId !== resolvedClient.id
+      ) {
+        domain =
+          (await domainRepository.update(data.organizationId, domain.id, {
+            clientId: resolvedClient.id,
+          })) ?? domain
+      }
+
+      if (!resolvedClient) {
+        const inheritedClientId =
+          (domain as { clientId?: string | null }).clientId ??
+          (effectiveServer as { clientId?: string | null }).clientId ??
+          undefined
+        resolvedClient = inheritedClientId
+          ? clientById.get(inheritedClientId) ?? resolveClient(inheritedClientId)
+          : undefined
+      }
+
+      if (shouldRefreshDomainProvisioning(domain, effectiveServer)) {
+        const reprovisioned = await reprovisionDomain(
+          data.organizationId,
+          domain.id,
+        )
+        domain = (reprovisioned.domain as DomainRecord | undefined) ?? domain
+        provisioning = reprovisioned.provisioning
+      }
+    } else {
+      if (!effectiveServer) {
+        return createDomainState(key, {
+          label: domainName,
+          status: 'failed',
+          baseDetail: `Domain ${domainName} is not in the workspace and no fallback server could be resolved`,
+          ready: false,
+        })
+      }
+
+      if (!resolvedClient) {
+        const inheritedClientId = (effectiveServer as { clientId?: string | null })
+          .clientId
+        resolvedClient = inheritedClientId
+          ? clientById.get(inheritedClientId) ?? resolveClient(inheritedClientId)
+          : undefined
+      }
+
+      const created = await createDomainWithProvisioning({
+        organizationId: data.organizationId,
+        serverId: effectiveServer.id,
+        ...(resolvedClient ? { clientId: resolvedClient.id } : {}),
+        ...(data.primaryDomain ? { primaryDomain: data.primaryDomain } : {}),
+        name: domainName,
+      })
+
+      domain = created.domain
+      provisioning = created.provisioning
+      existingDomainByName.set(domainName, domain)
+    }
+
+    if (!domain || !effectiveServer) {
+      return createDomainState(key, {
+        label: domainName,
+        status: 'failed',
+        baseDetail: `Could not resolve domain context for ${domainName}`,
+        ready: false,
+      })
+    }
+
+    const initialActivation = getDomainInboxActivationStatus(
+      domain,
+      effectiveServer,
+      provisioning,
+    )
+    if (initialActivation.state === 'failed') {
+      return createDomainState(key, {
+        label: domainName,
+        status: 'failed',
+        baseDetail: `Domain DNS provisioning is not ready: ${initialActivation.detail}. Inbox creation skipped.`,
+        ready: false,
+        domain,
+        server: effectiveServer,
+        ...(resolvedClient ? { client: resolvedClient } : {}),
+        ...(provisioning?.dnsRecords ? { dnsRecords: provisioning.dnsRecords } : {}),
+        ...(provisioning?.steps ? { dnsSteps: provisioning.steps } : {}),
+      })
+    }
+
+    domain = (await verifyDomainDns(data.organizationId, domain.id)) ?? domain
+    const verifiedActivation = getDomainInboxActivationStatus(
+      domain,
+      effectiveServer,
+      provisioning,
+    )
+
+    let dnsRecords = provisioning?.dnsRecords
+    if (!dnsRecords) {
+      const storedRecords = parseRecordObject(
+        (domain as { dnsRecords?: unknown }).dnsRecords,
+      )
+      if (storedRecords) {
+        dnsRecords = storedRecords as DomainProvisionResult['dnsRecords']
+      }
+    }
+
+    const storedDnsStatus = parseRecordObject(
+      (domain as { dnsStatus?: unknown }).dnsStatus,
+    )
+    const storedDnsSteps = Array.isArray(storedDnsStatus.provisionSteps)
+      ? (storedDnsStatus.provisionSteps as DomainProvisionResult['steps'])
+      : undefined
+    const dnsSteps = provisioning?.steps ?? storedDnsSteps
+
+    if (verifiedActivation.state !== 'ready') {
+      return createDomainState(key, {
+        label: domainName,
+        status,
+        baseDetail: `${
+          status === 'created'
+            ? 'Domain created and DNS staged.'
+            : 'Domain already exists.'
+        } ${verifiedActivation.detail} Inbox creation skipped for now.`,
+        ready: false,
+        publicDnsVerified: false,
+        domain,
+        server: effectiveServer,
+        ...(resolvedClient ? { client: resolvedClient } : {}),
+        ...(dnsRecords ? { dnsRecords } : {}),
+        ...(dnsSteps ? { dnsSteps } : {}),
+      })
+    }
+
+    const baseDetail =
+      status === 'created'
+        ? provisioning?.success
+          ? 'Domain created and DNS provisioned'
+          : 'Domain created; DNS provisioning had warnings'
+        : 'Domain already exists'
+
+    return createDomainState(key, {
+      label: domainName,
+      status,
+      baseDetail,
+      ready: true,
+      publicDnsVerified: true,
+      domain,
+      server: effectiveServer,
+      ...(resolvedClient ? { client: resolvedClient } : {}),
+      ...(dnsRecords ? { dnsRecords } : {}),
+      ...(dnsSteps ? { dnsSteps } : {}),
+    })
+  }
+
+  for (const { rowNumber, row: rawRow } of parsedRows) {
+    const row = normalizeRow(rawRow)
+    const rowEmail = getInboxImportEmailCandidate(row)
+    const domainState = await getOrCreateDomainState(rowNumber, row, rowEmail)
+
+    const rowLocalPart =
+      pickField(row, ['localPart', 'mailbox', 'alias']) ??
+      rowEmail?.split('@')[0]
+    const fallbackEmail =
+      rowEmail ??
+      buildEmail(rowLocalPart, getInboxImportDomainName(row, rowEmail))
+
+    if (!domainState.ready || !domainState.domain || !domainState.server) {
+      addInboxOutcome(domainState, {
+        rowNumber,
+        ...(fallbackEmail ? { email: fallbackEmail } : {}),
+        status: domainState.result.status === 'failed' ? 'failed' : 'skipped',
+        detail: domainState.baseDetail,
+      })
+      continue
+    }
+
+    try {
+      const email = rowEmail ?? buildEmail(rowLocalPart, domainState.domain.name)
+      if (!email) {
+        throw new Error(
+          `Row must include from_email/email or localPart for ${domainState.domain.name}`,
+        )
+      }
+
+      const [localPart, emailDomain] = email.split('@')
+      if (!localPart || !emailDomain) {
+        throw new Error(`Invalid email: ${email}`)
+      }
+
+      if (emailDomain.toLowerCase() !== domainState.domain.name.toLowerCase()) {
+        throw new Error(
+          `Email domain ${emailDomain} does not match resolved domain ${domainState.domain.name}`,
+        )
+      }
+
+      const existingInbox = await inboxRepository.findByEmail(
+        data.organizationId,
+        email,
+      )
+      if (existingInbox) {
+        if (data.skipExisting) {
+          addInboxOutcome(domainState, {
+            rowNumber,
+            email,
+            status: 'skipped',
+            detail: `Inbox already exists (${existingInbox.id})`,
+          })
+          continue
+        }
+
+        throw new Error(`Inbox already exists (${existingInbox.id})`)
+      }
+
+      const displayName = buildDisplayName(row, localPart)
+      const smtpUsername = getInboxImportSmtpUsername(
+        row,
+        email,
+        domainState.server,
+      )
+      const smtpPassword = getInboxImportSmtpPassword(row, domainState.server)
+
+      if (!smtpPassword) {
+        throw new Error(
+          `Missing SMTP password for ${email}. Supply password in the CSV or on the server record.`,
+        )
+      }
+
+      const imapUsername = getInboxImportImapUsername(
+        row,
+        smtpUsername,
+        email,
+      )
+      const imapPassword = getInboxImportImapPassword(row, smtpPassword)
+
+      const { inbox, provisioning } = await createInboxWithProvisioning({
+        organizationId: data.organizationId,
+        serverId: domainState.server.id,
+        domainId: domainState.domain.id,
+        ...(domainState.client ? { clientId: domainState.client.id } : {}),
+        email,
+        displayName,
+        smtpCredentials: {
+          username: smtpUsername,
+          password: smtpPassword,
+        },
+        imapCredentials: {
+          username: imapUsername,
+          password: imapPassword,
+        },
+        sendingLimits: {
+          dailyLimit: parsePositiveInt(
+            pickField(row, ['maxEmailPerDay', 'dailyLimit']),
+            100,
+          ),
+          hourlyLimit: parsePositiveInt(pickField(row, ['hourlyLimit']), 20),
+          minDelay: parsePositiveInt(pickField(row, ['minDelay']), 60),
+          maxDelay: parsePositiveInt(pickField(row, ['maxDelay']), 180),
+        },
+      })
+
+      addInboxOutcome(domainState, {
+        rowNumber,
+        email: inbox.email,
+        status: 'created',
+        detail: provisioning.success
+          ? 'Inbox created and credentials saved'
+          : 'Inbox created; credential provisioning reported warnings',
+        provisioning,
+      })
+    } catch (error) {
+      addInboxOutcome(domainState, {
+        rowNumber,
+        ...(fallbackEmail ? { email: fallbackEmail } : {}),
+        status: 'failed',
+        detail:
+          error instanceof Error ? error.message : 'Inbox import failed',
+      })
+    }
+  }
+
+  return {
+    success: domainsFailed === 0 && totalInboxesFailed === 0,
+    domains: {
+      created: domainsCreated,
+      skipped: domainsSkipped,
+      failed: domainsFailed,
+    },
+    inboxes: {
+      created: totalInboxesCreated,
+      skipped: totalInboxesSkipped,
+      failed: totalInboxesFailed,
+    },
+    results: Array.from(domainStates.values()).map((state) => state.result),
+  }
+}
+
 export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
-  const domainNames = data.domains
+  if (data.csvContent?.trim()) {
+    return await bulkImportInboxesFromCsv(data)
+  }
+
+  const domainNames = (data.domains ?? '')
     .split(/\r?\n/)
     .map((line) => line.trim().toLowerCase())
     .filter(Boolean)
@@ -4711,7 +5442,9 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
   ])
   const serverById = new Map(servers.map((item) => [item.id, item]))
 
-  const server = servers.find((s) => s.id === data.serverId)
+  const server = data.serverId
+    ? servers.find((s) => s.id === data.serverId)
+    : undefined
   if (!server) {
     throw new Error(`Server not found for serverId ${data.serverId}`)
   }
@@ -5049,6 +5782,9 @@ export const toggleWarmup = async (
   organizationId: string,
   inboxId: string,
   enabled: boolean,
+  options: {
+    smartleadExistingAccountId?: number
+  } = {},
 ) => {
   const inbox = await inboxRepository.findById(organizationId, inboxId)
   if (!inbox) {
@@ -5099,6 +5835,7 @@ export const toggleWarmup = async (
       displayName: inbox.displayName,
       smtp,
       imap,
+      existingAccountId: options.smartleadExistingAccountId,
       totalWarmupPerDay: (currentConfig.totalWarmupPerDay as number) ?? 15,
       dailyRampUp: (currentConfig.dailyRampUp as number) ?? 5,
       replyRatePercent: (currentConfig.replyRatePercent as number) ?? 30,
@@ -5304,14 +6041,97 @@ async function mapWithConcurrency<T, R>(
 export const bulkRegisterSmartlead = async (
   data: BulkRegisterSmartleadRequest,
 ) => {
+  type BulkSmartleadInbox = NonNullable<
+    Awaited<ReturnType<typeof inboxRepository.findById>>
+  >
+
+  const inboxById = new Map<string, BulkSmartleadInbox | null>(
+    await Promise.all(
+      data.inboxIds.map(
+        async (inboxId): Promise<[string, BulkSmartleadInbox | null]> => [
+          inboxId,
+          (await inboxRepository.findById(data.organizationId, inboxId)) ??
+            null,
+        ],
+      ),
+    ),
+  )
+  const smartleadApiKeyByScope = new Map<string, string | null>()
+  const smartleadApiKeyByInboxId = new Map<string, string | null>()
+
+  for (const inboxId of data.inboxIds) {
+    const inbox = inboxById.get(inboxId)
+    if (!inbox) continue
+
+    const clientId = (inbox as { clientId?: string | null }).clientId ?? null
+    const scopeKey = clientId ?? '__workspace__'
+
+    if (!smartleadApiKeyByScope.has(scopeKey)) {
+      smartleadApiKeyByScope.set(
+        scopeKey,
+        await settingsService.getSmartleadApiKeyForClient(
+          data.organizationId,
+          clientId,
+        ),
+      )
+    }
+
+    smartleadApiKeyByInboxId.set(
+      inboxId,
+      smartleadApiKeyByScope.get(scopeKey) ?? null,
+    )
+  }
+
+  const inboxIdsBySmartleadApiKey = new Map<string, string[]>()
+  for (const inboxId of data.inboxIds) {
+    const apiKey = smartleadApiKeyByInboxId.get(inboxId)
+    if (!apiKey) continue
+
+    const current = inboxIdsBySmartleadApiKey.get(apiKey) ?? []
+    current.push(inboxId)
+    inboxIdsBySmartleadApiKey.set(apiKey, current)
+  }
+
+  const existingSmartleadAccountIdByInboxId = new Map<string, number>()
+  await Promise.all(
+    Array.from(inboxIdsBySmartleadApiKey.entries()).map(
+      async ([apiKey, inboxIds]) => {
+        let accountsByAddress = new Map<
+          string,
+          smartleadIntegration.SmartleadEmailAccount
+        >()
+
+        try {
+          accountsByAddress =
+            await smartleadIntegration.listEmailAccountsByAddress(apiKey)
+        } catch (error) {
+          logger.warn(
+            { error, inboxCount: inboxIds.length },
+            'Failed to preload Smartlead accounts for bulk registration',
+          )
+        }
+
+        for (const inboxId of inboxIds) {
+          const inbox = inboxById.get(inboxId)
+          const account = inbox?.email
+            ? accountsByAddress.get(inbox.email.trim().toLowerCase())
+            : undefined
+
+          if (account?.id) {
+            existingSmartleadAccountIdByInboxId.set(inboxId, account.id)
+          }
+        }
+      },
+    ),
+  )
+
   const results = await mapWithConcurrency(
     data.inboxIds,
     5,
     async (inboxId): Promise<BulkSmartleadRegistrationResult> => {
-      let inbox: Awaited<ReturnType<typeof inboxRepository.findById>>
+      let inbox = inboxById.get(inboxId) ?? null
 
       try {
-        inbox = await inboxRepository.findById(data.organizationId, inboxId)
         if (!inbox) {
           throw new Error('Inbox not found')
         }
@@ -5328,7 +6148,15 @@ export const bulkRegisterSmartlead = async (
 
         let warmupConfig: Awaited<ReturnType<typeof toggleWarmup>>
         try {
-          warmupConfig = await toggleWarmup(data.organizationId, inboxId, true)
+          warmupConfig = await toggleWarmup(
+            data.organizationId,
+            inboxId,
+            true,
+            {
+              smartleadExistingAccountId:
+                existingSmartleadAccountIdByInboxId.get(inboxId),
+            },
+          )
         } catch (error) {
           await inboxRepository
             .update(data.organizationId, inboxId, {
@@ -5379,6 +6207,45 @@ export const bulkRegisterSmartlead = async (
     affected,
     failed: results.length - affected,
     results,
+  }
+}
+
+export const exportSmartleadCsv = async (
+  data: ExportSmartleadCsvRequest,
+): Promise<{
+  filename: string
+  contentType: string
+  data: string
+}> => {
+  const inboxIds = [...new Set(data.inboxIds)]
+  const rows: Array<ReadonlyArray<string | number | boolean>> = []
+
+  for (const inboxId of inboxIds) {
+    const inbox = await inboxRepository.findById(data.organizationId, inboxId)
+    if (!inbox) {
+      throw new Error(`Inbox not found for export: ${inboxId}`)
+    }
+
+    const server = await serverRepository.findById(
+      data.organizationId,
+      inbox.serverId,
+    )
+    if (!server) {
+      throw new Error(`Server not found for inbox ${inbox.email}`)
+    }
+
+    rows.push(buildSmartleadCsvRow(inbox, server))
+  }
+
+  const csv = [SMARTLEAD_CSV_HEADERS, ...rows]
+    .map((row) => row.map(escapeCsvCell).join(','))
+    .join('\n')
+  const dateStamp = new Date().toISOString().slice(0, 10)
+
+  return {
+    filename: `smartlead-inboxes-${rows.length}-${dateStamp}.csv`,
+    contentType: 'text/csv; charset=utf-8',
+    data: `${csv}\n`,
   }
 }
 

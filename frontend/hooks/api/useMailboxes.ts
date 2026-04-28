@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useActiveOrganization } from '@/lib/auth-client'
-import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
+import { ENDPOINTS, QUERY_KEYS, env } from '@/lib/config'
 import { get, post, patch, del } from '@/lib/api'
 import type { InboxIssueSeverity } from '@shared/types/src'
 
@@ -413,6 +413,50 @@ export function useRefreshMailboxesSmartleadData() {
         queryKey: QUERY_KEYS.mailboxesStats(orgId, variables?.clientId),
       })
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+    },
+  })
+}
+
+export function useExportSmartleadCsv() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async ({ inboxIds }: { inboxIds: string[] }) => {
+      if (!orgId) {
+        throw new Error('No active organization')
+      }
+
+      const response = await fetch(
+        `${env.API_URL}${ENDPOINTS.INBOXES.EXPORT_SMARTLEAD_CSV(orgId)}`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ inboxIds }),
+        },
+      )
+
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.error || body?.message || 'Export failed')
+      }
+
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const download = document.createElement('a')
+      const disposition = response.headers.get('content-disposition') ?? ''
+      const filenameMatch = disposition.match(/filename="([^"]+)"/i)
+
+      download.href = url
+      download.download =
+        filenameMatch?.[1] ?? 'smartlead-inboxes.csv'
+      document.body.appendChild(download)
+      download.click()
+      document.body.removeChild(download)
+      URL.revokeObjectURL(url)
     },
   })
 }

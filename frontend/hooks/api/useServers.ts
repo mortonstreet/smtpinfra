@@ -395,8 +395,9 @@ interface BulkImportDomainsData {
 }
 
 interface BulkImportInboxesData {
-  domains: string
-  serverId: string
+  domains?: string
+  csvContent?: string
+  serverId?: string
   clientId?: string
   primaryDomain?: string
   inboxNames?: Array<{

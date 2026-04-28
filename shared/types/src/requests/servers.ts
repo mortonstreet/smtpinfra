@@ -351,14 +351,42 @@ export const DeleteInboxRequestSchema = z.object({
 
 export const BulkImportInboxesRequestSchema = z.object({
   organizationId: z.string(),
-  domains: z.string().min(1, 'At least one domain is required'),
-  serverId: z.string().min(1, 'Server is required'),
+  domains: z.string().trim().optional(),
+  csvContent: z.string().trim().optional(),
+  serverId: z.string().trim().optional(),
   clientId: z.string().optional(),
   primaryDomain: ForwardingPrimaryDomainSchema.optional(),
   inboxNames: z.array(BulkDomainInboxNameSchema).max(4).optional(),
   firstName: z.string().trim().min(1).default('firstname'),
   lastName: z.string().trim().min(1).default('lastname'),
   skipExisting: z.boolean().default(true),
+}).superRefine((data, ctx) => {
+  const hasDomains = Boolean(data.domains?.trim())
+  const hasCsv = Boolean(data.csvContent?.trim())
+
+  if (!hasDomains && !hasCsv) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['domains'],
+      message: 'Provide either domains or csvContent.',
+    })
+  }
+
+  if (hasDomains && hasCsv) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['csvContent'],
+      message: 'Choose either domains or csvContent, not both.',
+    })
+  }
+
+  if (hasDomains && !data.serverId?.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['serverId'],
+      message: 'Server is required when importing domains.',
+    })
+  }
 })
 
 // Warmup management schemas
@@ -374,6 +402,26 @@ export const ConfigureWarmupRequestSchema = z.object({
   replyRatePercent: z.number().int().min(0).max(100).optional(),
   // Smartlead options (populated by backend after registering the account)
   smartleadAccountId: z.number().int().optional(),
+}).superRefine((data, ctx) => {
+  if (data.provider === 'smartlead' && data.dailyRampUp !== undefined && data.dailyRampUp < 5) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['dailyRampUp'],
+      message: 'Smartlead requires daily ramp up to be at least 5.',
+    })
+  }
+
+  if (
+    data.provider === 'smartlead' &&
+    data.replyRatePercent !== undefined &&
+    data.replyRatePercent < 20
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['replyRatePercent'],
+      message: 'Smartlead requires reply rate to be at least 20%.',
+    })
+  }
 })
 
 export const ToggleWarmupRequestSchema = z.object({
@@ -421,6 +469,11 @@ export const BulkRegisterSmartleadRequestSchema = z.object({
   totalWarmupPerDay: z.number().int().min(1).max(50).default(15),
   dailyRampUp: z.number().int().min(5).max(20).default(5),
   replyRatePercent: z.number().int().min(20).max(100).default(30),
+})
+
+export const ExportSmartleadCsvRequestSchema = z.object({
+  organizationId: z.string(),
+  inboxIds: z.array(z.string()).min(1).max(1000),
 })
 
 export const SendInboxEmailRequestSchema = z.object({
@@ -510,6 +563,9 @@ export type BulkInboxOperationRequest = z.infer<
 >
 export type BulkRegisterSmartleadRequest = z.infer<
   typeof BulkRegisterSmartleadRequestSchema
+>
+export type ExportSmartleadCsvRequest = z.infer<
+  typeof ExportSmartleadCsvRequestSchema
 >
 export type GetMailboxesRequest = z.infer<typeof GetMailboxesRequestSchema>
 export type GetMailboxesStatsRequest = z.infer<

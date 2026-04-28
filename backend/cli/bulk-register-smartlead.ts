@@ -31,6 +31,14 @@ function parsePositiveInt(value: string, name: string) {
   return parsed
 }
 
+function parseMinimumInt(value: string, name: string, minimum: number) {
+  const parsed = parsePositiveInt(value, name)
+  if (parsed < minimum) {
+    throw new Error(`${name} must be at least ${minimum}`)
+  }
+  return parsed
+}
+
 function parseArgs(argv: string[]): CliOptions {
   const options: CliOptions = {
     organizationId: '',
@@ -68,9 +76,10 @@ function parseArgs(argv: string[]): CliOptions {
         )
         break
       case '--daily-ramp-up':
-        options.dailyRampUp = parsePositiveInt(
+        options.dailyRampUp = parseMinimumInt(
           argv[++i] ?? '',
           'dailyRampUp',
+          5,
         )
         break
       case '--reply-rate-percent':

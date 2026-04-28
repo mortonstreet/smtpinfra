@@ -10,6 +10,7 @@ import {
   Globe,
   Mail,
   Copy,
+  Download,
   Settings,
   Plus,
   Upload,
@@ -38,6 +39,7 @@ import {
   type ServerConnectionTestResult,
   type ServerProvisioningResult,
 } from '@/hooks/api/useServers'
+import { useExportSmartleadCsv } from '@/hooks/api/useMailboxes'
 import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
 import { useServerConnectionLogs } from '@/hooks/api/useLogs'
 import { useClients } from '@/hooks/api/useSettings'
@@ -380,6 +382,7 @@ export default function ServerDetailPage() {
   const verifyDns = useVerifyDomainDns()
   const deleteInbox = useDeleteInbox()
   const updateServer = useUpdateServer()
+  const exportSmartleadCsv = useExportSmartleadCsv()
 
   const sshConfig = parseServerSshConfig(server?.sshConfig)
   const configuredNameservers = sshConfig?.nameservers ?? []
@@ -543,6 +546,25 @@ export default function ServerDetailPage() {
       toast.success('Inbox deleted')
     } catch {
       toast.error('Failed to delete inbox')
+    }
+  }
+
+  const handleExportSmartleadCsv = async () => {
+    const inboxIds = inboxes?.map((inbox) => inbox.id) ?? []
+    if (inboxIds.length === 0) {
+      toast.error('No inboxes available to export')
+      return
+    }
+
+    try {
+      await exportSmartleadCsv.mutateAsync({ inboxIds })
+      toast.success(
+        `Exported Smartlead CSV for ${inboxIds.length} inbox${inboxIds.length === 1 ? '' : 'es'}`,
+      )
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to export Smartlead CSV',
+      )
     }
   }
 
@@ -1124,6 +1146,21 @@ export default function ServerDetailPage() {
                 >
                   <Plus className="h-4 w-4" />
                   Add one
+                </button>
+                <button
+                  onClick={handleExportSmartleadCsv}
+                  disabled={
+                    exportSmartleadCsv.isPending ||
+                    !inboxes ||
+                    inboxes.length === 0
+                  }
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                  title="Export every inbox on this server in Smartlead CSV format"
+                >
+                  <Download className="h-4 w-4" />
+                  {exportSmartleadCsv.isPending
+                    ? 'Exporting...'
+                    : 'Export Smartlead CSV'}
                 </button>
               </div>
             </div>

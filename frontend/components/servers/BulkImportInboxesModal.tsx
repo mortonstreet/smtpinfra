@@ -74,6 +74,17 @@ function queryKeyStartsWith(queryKey: readonly unknown[], prefix: readonly unkno
   return prefix.every((value, index) => queryKey[index] === value)
 }
 
+function toCount(value: unknown): number {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string'
+        ? Number(value)
+        : 0
+
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
 function DnsRecordRow({
   label,
   type,
@@ -191,10 +202,12 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
           <span className="font-medium text-foreground">{result.domain}</span>
           {result.inboxes && (
             <span className="ml-2 text-xs text-muted-foreground">
-              {result.inboxes.created} inbox
-              {result.inboxes.created !== 1 ? 'es' : ''} created
+              {result.inboxes.created} new
+              {result.inboxes.created !== 1 ? ' inboxes' : ' inbox'}
               {result.inboxes.skipped > 0 &&
-                `, ${result.inboxes.skipped} skipped`}
+                `, ${result.inboxes.skipped} already existed`}
+              {result.inboxes.failed > 0 &&
+                `, ${result.inboxes.failed} failed`}
             </span>
           )}
         </span>
@@ -404,6 +417,11 @@ export default function BulkImportInboxesModal({
 
   const { data: servers } = useServers()
   const effectiveServerId = serverId ?? selectedServerId
+  const currentServer = effectiveServerId
+    ? servers?.find((server) => server.id === effectiveServerId)
+    : undefined
+  const currentServerDomainCount = toCount(currentServer?.domainCount)
+  const currentServerInboxCount = toCount(currentServer?.inboxCount)
 
   const runImportRequest = async (data: InboxImportRequest) => {
     if (!orgId) {
@@ -1142,38 +1160,54 @@ export default function BulkImportInboxesModal({
           </>
         ) : (
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Domains Touched
+                  Domains In This Run
                 </p>
                 <p className="text-2xl font-semibold text-foreground">
                   {result.domains.created +
                     result.domains.skipped +
                     result.domains.failed}
                 </p>
-                {result.domains.skipped > 0 && (
+                {(result.domains.created > 0 || result.domains.skipped > 0) && (
                   <p className="text-xs text-muted-foreground">
-                    {result.domains.skipped} existing
+                    {result.domains.created} new, {result.domains.skipped}{' '}
+                    already existed
                   </p>
                 )}
               </div>
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Inboxes Created
+                  New Inboxes This Run
                 </p>
                 <p className="text-2xl font-semibold text-foreground">
                   {result.inboxes.created}
                 </p>
-                {result.inboxes.skipped > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  Newly provisioned only
+                </p>
+              </div>
+              <div className="rounded-lg bg-muted/40 p-3">
+                <p className="text-xs uppercase text-muted-foreground">
+                  Existing Inboxes Skipped
+                </p>
+                <p className="text-2xl font-semibold text-foreground">
+                  {result.inboxes.skipped}
+                </p>
+                {result.inboxes.skipped > 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    {result.inboxes.skipped} skipped
+                    Already provisioned earlier
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No existing inboxes were reused
                   </p>
                 )}
               </div>
               <div className="rounded-lg bg-muted/40 p-3">
                 <p className="text-xs uppercase text-muted-foreground">
-                  Failed
+                  Failed This Run
                 </p>
                 <p
                   className={`text-2xl font-semibold ${
@@ -1184,8 +1218,25 @@ export default function BulkImportInboxesModal({
                 >
                   {result.domains.failed + result.inboxes.failed}
                 </p>
+                <p className="text-xs text-muted-foreground">
+                  Domain and inbox failures combined
+                </p>
               </div>
             </div>
+
+            {currentServer && (
+              <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
+                Current server total on <span className="font-medium text-foreground">{currentServer.name}</span>:{' '}
+                <span className="font-medium text-foreground">
+                  {currentServerDomainCount} domains
+                </span>{' '}
+                and{' '}
+                <span className="font-medium text-foreground">
+                  {currentServerInboxCount} inboxes
+                </span>
+                .
+              </div>
+            )}
 
             <div className="max-h-80 space-y-2 overflow-y-auto">
               {result.results.map((domainResult) => (

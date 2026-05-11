@@ -76,11 +76,7 @@ function parseArgs(argv: string[]): CliOptions {
         )
         break
       case '--daily-ramp-up':
-        options.dailyRampUp = parseMinimumInt(
-          argv[++i] ?? '',
-          'dailyRampUp',
-          5,
-        )
+        options.dailyRampUp = parseMinimumInt(argv[++i] ?? '', 'dailyRampUp', 5)
         break
       case '--reply-rate-percent':
         options.replyRatePercent = parsePositiveInt(

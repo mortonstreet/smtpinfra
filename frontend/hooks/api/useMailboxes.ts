@@ -368,15 +368,15 @@ export function useBulkRegisterSmartlead() {
   return useMutation({
     mutationFn: async (data: BulkSmartleadRegistrationData) => {
       return await post<{
-        success: boolean
-        affected: number
-        failed: number
+        status: 'queued'
+        runId: string
+        queuedCount: number
+        failedCount: number
         results: Array<{
           inboxId: string
           email?: string
-          status: 'registered' | 'failed'
+          status: 'queued' | 'failed'
           detail: string
-          smartleadAccountId?: number
         }>
       }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId!), data)
     },
@@ -440,8 +440,18 @@ export function useExportSmartleadCsv() {
       )
 
       if (!response.ok) {
+        const clonedResponse = response.clone()
         const body = await response.json().catch(() => null)
-        throw new Error(body?.error || body?.message || 'Export failed')
+        const fallbackText = await clonedResponse.text().catch(() => '')
+        throw new Error(
+          body?.error ||
+            body?.message ||
+            `Export failed (${response.status} ${response.statusText})${
+              fallbackText && !fallbackText.startsWith('<!DOCTYPE')
+                ? `: ${fallbackText}`
+                : ''
+            }`,
+        )
       }
 
       const blob = await response.blob()

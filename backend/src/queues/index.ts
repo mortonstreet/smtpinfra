@@ -5,6 +5,7 @@ export {
   addDomainDnsCheck,
   addWarmupStatsSync,
   addSmartleadMailboxSync,
+  addSmartleadInboxRegistration,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringScoreCalculation,
   scheduleRecurringWarmupStatsSync,

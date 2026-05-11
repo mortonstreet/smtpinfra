@@ -1,385 +1,229 @@
 "use client";
 
-import Link from "next/link";
-import React from "react";
-import {
-  Server,
-  Shield,
-  Flame,
-  Send,
-  Globe,
-  BarChart3,
-  ArrowRight,
-  Check,
-  Mail,
-  Zap,
-} from "lucide-react";
-import { Logo } from "@/components/brand";
-import { BentoGrid, BentoCard } from "@/components/landing/bento-grid";
-import { Button } from "@/components/ui/button";
-import { env } from "@/lib/config";
+import { useEffect, useRef, useState } from "react";
 
-const stats = [
-  { value: "99.9", suffix: "%", label: "Uptime SLA" },
-  { value: "10", suffix: "x", label: "Better Deliverability" },
-  { value: "50", suffix: "k+", label: "Emails per Day" },
-  { value: "24", suffix: "/7", label: "Monitoring" },
-];
+const RAMP = " .:-=+*#%@";
+const MONO =
+  "var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
-const features = [
-  {
-    icon: Server,
-    title: "Server Management",
-    description:
-      "Real-time monitoring of CPU, memory, disk, and mail queue. SSH access included with every server.",
-    span: "2x1" as const,
-  },
-  {
-    icon: Shield,
-    title: "IP Reputation",
-    description:
-      "Continuous blacklist monitoring across 100+ RBLs. Automated alerts and reputation scoring.",
-    span: "1x1" as const,
-  },
-  {
-    icon: Flame,
-    title: "Warm-up Sequences",
-    description:
-      "Hybrid seed network with smart volume ramping. Build sender reputation automatically.",
-    span: "1x1" as const,
-  },
-  {
-    icon: Send,
-    title: "Campaign Sending",
-    description:
-      "Spintax support, smart IP rotation, and intelligent throttling. Send at scale with confidence.",
-    span: "1x2" as const,
-  },
-  {
-    icon: Globe,
-    title: "Domain & DNS",
-    description:
-      "SPF, DKIM, DMARC verification. One-click DNS setup with automated record management.",
-    span: "1x1" as const,
-  },
-  {
-    icon: BarChart3,
-    title: "Analytics Dashboard",
-    description:
-      "Track delivery rates, bounces, opens, and clicks. Real-time insights into your email performance.",
-    span: "2x1" as const,
-  },
-];
+function mulberry32(seed: number) {
+  return () => {
+    seed |= 0;
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = seed;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
-const steps = [
-  {
-    number: "01",
-    title: "Connect Your Infrastructure",
-    description:
-      "Provision new servers through our platform or bring your existing SMTP infrastructure. Configure IPs and domains in minutes.",
-  },
-  {
-    number: "02",
-    title: "Warm Up Your IPs",
-    description:
-      "Our automated warm-up sequences gradually build sender reputation using our hybrid seed network. No manual work required.",
-  },
-  {
-    number: "03",
-    title: "Send With Confidence",
-    description:
-      "Launch campaigns with smart distribution across your IPs. Monitor everything in real-time from a single dashboard.",
-  },
-];
-
-const benefits = [
-  "Dedicated IP addresses",
-  "99.9% uptime guarantee",
-  "Real-time monitoring",
-  "Automated warm-up",
-  "Blacklist protection",
-  "24/7 support",
-];
+function shuffleInPlace<T>(arr: T[], rng: () => number) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 
 export default function Home() {
+  const [gridState, setGridState] = useState<{
+    cols: number;
+    rows: number;
+    full: string[];
+    order: number[];
+  }>({
+    cols: 0,
+    rows: 0,
+    full: [],
+    order: [],
+  });
+  const [progress, setProgress] = useState(0);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+
+  useEffect(() => {
+    const img = new Image();
+    let cancelled = false;
+
+    const build = () => {
+      if (cancelled) return;
+      if (!img.complete || !img.naturalWidth) return;
+      const measure = measureRef.current;
+      if (!measure) return;
+      const rect = measure.getBoundingClientRect();
+      const charW = rect.width / 20;
+      const charH = rect.height;
+      if (!charW || !charH) return;
+
+      const padX = 32;
+      const padY = 96;
+      const availW = Math.max(0, window.innerWidth - padX * 2);
+      const availH = Math.max(0, window.innerHeight - padY * 2);
+      const c = Math.max(40, Math.floor(availW / charW));
+      const r = Math.max(20, Math.floor(availH / charH));
+
+      const logoAspect = img.naturalWidth / img.naturalHeight;
+      let logoCols = c;
+      let logoRows = Math.round((logoCols * charW) / (charH * logoAspect));
+      if (logoRows > r) {
+        logoRows = r;
+        logoCols = Math.round((logoRows * charH * logoAspect) / charW);
+      }
+      if (logoCols < 4 || logoRows < 4) return;
+      const offX = Math.floor((c - logoCols) / 2);
+      const offY = Math.floor((r - logoRows) / 2);
+
+      const canvas = document.createElement("canvas");
+      canvas.width = logoCols;
+      canvas.height = logoRows;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, logoCols, logoRows);
+      ctx.drawImage(img, 0, 0, logoCols, logoRows);
+      const data = ctx.getImageData(0, 0, logoCols, logoRows).data;
+
+      const grid: string[] = new Array(c * r).fill(" ");
+      const active: number[] = [];
+      for (let y = 0; y < logoRows; y++) {
+        for (let x = 0; x < logoCols; x++) {
+          const i = (y * logoCols + x) * 4;
+          const brightness = (data[i] + data[i + 1] + data[i + 2]) / 3;
+          const inv = 255 - brightness;
+          if (inv < 30) continue;
+          const ridx = Math.min(
+            RAMP.length - 1,
+            Math.floor((inv / 255) * RAMP.length),
+          );
+          const ch = RAMP[ridx];
+          if (ch === " ") continue;
+          const gi = (y + offY) * c + (x + offX);
+          grid[gi] = ch;
+          active.push(gi);
+        }
+      }
+      shuffleInPlace(active, mulberry32(0xc0ffee));
+      setGridState({
+        cols: c,
+        rows: r,
+        full: grid,
+        order: active,
+      });
+    };
+
+    img.onload = build;
+    img.src = "/smtpinfra-wordmark.svg";
+    if (img.complete) build();
+
+    let resizeTimer: ReturnType<typeof setTimeout> | null = null;
+    const onResize = () => {
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(build, 150);
+    };
+    window.addEventListener("resize", onResize);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("resize", onResize);
+      if (resizeTimer) clearTimeout(resizeTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    let raf = 0;
+    const start = performance.now();
+    const CYCLE_MS = 3500;
+    const HOLD_MS = 1000;
+    const TOTAL = CYCLE_MS + HOLD_MS;
+    const tick = (now: number) => {
+      const e = (now - start) % TOTAL;
+      setProgress(e < CYCLE_MS ? e / CYCLE_MS : 1);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
+  const { cols, rows, full, order } = gridState;
+  const revealCount = Math.floor(progress * order.length);
+
+  let out = "";
+  if (cols && rows && full.length === cols * rows) {
+    const visible = new Array(cols * rows).fill(" ");
+    for (let i = 0; i < revealCount; i++) {
+      const idx = order[i];
+      visible[idx] = full[idx];
+    }
+    for (let y = 0; y < rows; y++) {
+      out += visible.slice(y * cols, (y + 1) * cols).join("") + "\n";
+    }
+  }
+
+  const pct = Math.floor(progress * 100);
+  const BAR_LEN = 32;
+  const filled = Math.floor((pct / 100) * BAR_LEN);
+  const bar = "█".repeat(filled) + "░".repeat(BAR_LEN - filled);
+
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Navigation */}
-      <nav className="sticky top-0 z-50 bg-background/95 backdrop-blur-sm border-b border-border">
-        <div className="max-w-6xl mx-auto px-6">
-          <div className="flex justify-between items-center h-16">
-            <Logo />
-            <div className="flex items-center gap-3">
-              <a
-                href={`${env.APP_URL}/login`}
-                className="px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                Sign in
-              </a>
-              <Link href="/waitlist">
-                <Button size="default">Get Started</Button>
-              </Link>
-            </div>
-          </div>
-        </div>
-      </nav>
-
-      <main>
-        {/* Hero Section */}
-        <section className="py-20 md:py-28">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="max-w-3xl">
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-primary/10 text-primary mb-6">
-                <Mail className="w-3.5 h-3.5" />
-                Enterprise SMTP Infrastructure
-              </div>
-
-              <h1 className="text-4xl md:text-5xl lg:text-6xl font-semibold tracking-tight text-foreground mb-6 leading-[1.1]">
-                SMTP infrastructure
-                <br />
-                <span className="text-primary">built for deliverability</span>
-              </h1>
-
-              <p className="text-lg text-muted-foreground max-w-xl mb-8 leading-relaxed">
-                Managed servers, IP reputation monitoring, automated warm-up,
-                and intelligent campaign distribution. Everything you need to
-                send email at scale.
-              </p>
-
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Link href="/waitlist">
-                  <Button size="lg" className="w-full sm:w-auto">
-                    Join the Waitlist
-                    <ArrowRight className="w-4 h-4 ml-1" />
-                  </Button>
-                </Link>
-                <Link href="#features">
-                  <Button
-                    variant="outline"
-                    size="lg"
-                    className="w-full sm:w-auto"
-                  >
-                    See Features
-                  </Button>
-                </Link>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* Stats Section */}
-        <section className="py-16 border-y border-border bg-muted/50">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
-              {stats.map((stat, i) => (
-                <div key={i} className="text-center">
-                  <div className="text-3xl md:text-4xl font-semibold text-foreground mb-1">
-                    {stat.value}
-                    <span className="text-primary">{stat.suffix}</span>
-                  </div>
-                  <div className="text-sm text-muted-foreground">
-                    {stat.label}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Features Section */}
-        <section id="features" className="py-20 md:py-24">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="text-center mb-14">
-              <h2 className="text-2xl md:text-3xl font-semibold tracking-tight mb-3">
-                Everything you need to send email
-              </h2>
-              <p className="text-muted-foreground max-w-lg mx-auto">
-                Complete SMTP infrastructure with reputation management, warm-up
-                sequences, and comprehensive analytics.
-              </p>
-            </div>
-
-            <BentoGrid>
-              {features.map((feature, i) => (
-                <BentoCard
-                  key={i}
-                  icon={<feature.icon className="w-5 h-5" />}
-                  title={feature.title}
-                  description={feature.description}
-                  span={feature.span}
-                />
-              ))}
-            </BentoGrid>
-          </div>
-        </section>
-
-        {/* How It Works Section */}
-        <section className="py-20 md:py-24 bg-muted/30 border-y border-border">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="text-center mb-14">
-              <h2 className="text-2xl md:text-3xl font-semibold tracking-tight mb-3">
-                Get started in three steps
-              </h2>
-              <p className="text-muted-foreground max-w-lg mx-auto">
-                From zero to sending in minutes. Our platform handles the
-                complexity so you can focus on results.
-              </p>
-            </div>
-
-            <div className="grid md:grid-cols-3 gap-6">
-              {steps.map((step, i) => (
-                <div
-                  key={i}
-                  className="relative p-6 rounded-xl border border-border bg-background"
-                >
-                  <div className="text-5xl font-semibold text-border mb-4">
-                    {step.number}
-                  </div>
-                  <h3 className="text-lg font-medium mb-2">{step.title}</h3>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    {step.description}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* Benefits Section */}
-        <section className="py-20 md:py-24">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="grid md:grid-cols-2 gap-12 items-center">
-              <div>
-                <h2 className="text-2xl md:text-3xl font-semibold tracking-tight mb-4">
-                  Built for teams that take
-                  <br />
-                  deliverability seriously
-                </h2>
-                <p className="text-muted-foreground mb-8 leading-relaxed">
-                  Whether you&apos;re sending transactional emails or running
-                  outreach campaigns, our infrastructure ensures your messages
-                  reach the inbox.
-                </p>
-
-                <div className="grid grid-cols-2 gap-3">
-                  {benefits.map((benefit, i) => (
-                    <div key={i} className="flex items-center gap-2 text-sm">
-                      <div className="w-5 h-5 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                        <Check className="w-3 h-3 text-primary" />
-                      </div>
-                      <span className="text-muted-foreground">{benefit}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="relative">
-                <div className="p-6 rounded-xl border border-border bg-background">
-                  <div className="flex items-center gap-3 mb-4">
-                    <div className="w-10 h-10 rounded-lg bg-primary/10 flex items-center justify-center">
-                      <Zap className="w-5 h-5 text-primary" />
-                    </div>
-                    <div>
-                      <div className="font-medium text-sm">Server Status</div>
-                      <div className="text-xs text-muted-foreground">
-                        All systems operational
-                      </div>
-                    </div>
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <div className="w-2 h-2 rounded-full bg-green-500"></div>
-                      <span className="text-xs text-green-600 font-medium">
-                        Healthy
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-3">
-                    {[
-                      { label: "CPU", value: 23 },
-                      { label: "Memory", value: 45 },
-                      { label: "Queue", value: 12 },
-                    ].map((metric) => (
-                      <div key={metric.label}>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-muted-foreground">
-                            {metric.label}
-                          </span>
-                          <span className="font-medium">{metric.value}%</span>
-                        </div>
-                        <div className="h-1.5 bg-muted rounded-full overflow-hidden">
-                          <div
-                            className="h-full bg-primary rounded-full transition-all duration-500"
-                            style={{ width: `${metric.value}%` }}
-                          />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* CTA Section */}
-        <section className="py-20 md:py-24 bg-muted/30 border-t border-border">
-          <div className="max-w-3xl mx-auto px-6 text-center">
-            <h2 className="text-2xl md:text-3xl font-semibold tracking-tight mb-4">
-              Ready to improve your deliverability?
-            </h2>
-            <p className="text-muted-foreground mb-8 max-w-lg mx-auto">
-              Join the waitlist for early access to enterprise SMTP
-              infrastructure that actually delivers.
-            </p>
-            <Link href="/waitlist">
-              <Button size="lg">
-                Join the Waitlist
-                <ArrowRight className="w-4 h-4 ml-1" />
-              </Button>
-            </Link>
-          </div>
-        </section>
-
-        {/* Footer */}
-        <footer className="py-10 border-t border-border">
-          <div className="max-w-6xl mx-auto px-6">
-            <div className="flex flex-col md:flex-row justify-between items-center gap-6">
-              <div className="flex flex-col items-center md:items-start gap-3">
-                <Logo height={28} />
-                <div className="text-sm text-muted-foreground">
-                  © {new Date().getFullYear()} SMTP INFRA. All rights reserved.
-                </div>
-              </div>
-              <div className="flex gap-6 text-sm text-muted-foreground">
-                <a
-                  href={`${env.APP_URL}/login`}
-                  className="hover:text-foreground transition-colors"
-                >
-                  Sign In
-                </a>
-                <Link
-                  href="/waitlist"
-                  className="hover:text-foreground transition-colors"
-                >
-                  Waitlist
-                </Link>
-                <Link
-                  href="/privacy"
-                  className="hover:text-foreground transition-colors"
-                >
-                  Privacy
-                </Link>
-                <Link
-                  href="/terms"
-                  className="hover:text-foreground transition-colors"
-                >
-                  Terms
-                </Link>
-              </div>
-            </div>
-          </div>
-        </footer>
-      </main>
+    <div
+      className="fixed inset-0 flex flex-col items-center justify-center overflow-hidden"
+      style={{ background: "#ffffff", color: "#000000", fontFamily: MONO }}
+    >
+      <style>{`
+        @keyframes smtp-blink { 0%,49%{opacity:1} 50%,100%{opacity:0} }
+        .smtp-blink { animation: smtp-blink 1s steps(1,end) infinite; }
+      `}</style>
+      <span
+        ref={measureRef}
+        aria-hidden
+        style={{
+          position: "absolute",
+          left: -9999,
+          top: 0,
+          fontFamily: MONO,
+          fontSize: 12,
+          lineHeight: "12px",
+          whiteSpace: "pre",
+        }}
+      >
+        XXXXXXXXXXXXXXXXXXXX
+      </span>
+      <pre
+        className="select-none"
+        style={{
+          fontFamily: MONO,
+          fontSize: 12,
+          lineHeight: "12px",
+          letterSpacing: 0,
+          margin: 0,
+          color: "#000000",
+        }}
+      >
+        {out}
+      </pre>
+      <div
+        className="select-none"
+        style={{
+          marginTop: 24,
+          fontFamily: MONO,
+          fontSize: 12,
+          lineHeight: "16px",
+          color: "#000000",
+        }}
+      >
+        [{bar}] {pct.toString().padStart(3, " ")}%
+      </div>
+      <div
+        className="select-none"
+        style={{
+          marginTop: 4,
+          fontFamily: MONO,
+          fontSize: 11,
+          lineHeight: "14px",
+          letterSpacing: "0.18em",
+          color: "#000000",
+        }}
+      >
+        INITIALIZING SMTPINFRA<span className="smtp-blink">_</span>
+      </div>
     </div>
   );
 }

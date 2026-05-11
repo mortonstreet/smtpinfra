@@ -12,6 +12,7 @@ import * as reputationService from '@/services/reputation.service'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as smartleadSyncService from '@/services/smartlead-sync.service'
+import * as serverService from '@/services/server.service'
 import * as settingsService from '@/services/settings.service'
 import { sql } from 'kysely'
 
@@ -339,6 +340,10 @@ export class ReputationWorker {
                   source: job.data.source,
                   runId: job.data.runId,
                 })
+                break
+
+              case ReputationEventType.REGISTER_SMARTLEAD_INBOXES:
+                await serverService.processQueuedSmartleadRegistration(job.data)
                 break
 
               case ReputationEventType.CALCULATE_REPUTATION_SCORES:

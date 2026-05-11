@@ -9,6 +9,7 @@ import {
   SyncAllWarmupStatsEvent,
   SyncSmartleadMailboxesEvent,
   SyncAllSmartleadMailboxesEvent,
+  RegisterSmartleadInboxesEvent,
 } from '@/types/queues'
 import { config } from '@/config'
 
@@ -133,6 +134,38 @@ export const addSmartleadMailboxSync = async (event: {
     organizationId: event.organizationId,
     clientId: event.clientId ?? null,
     source: event.source,
+    runId: event.runId,
+  }
+
+  await reputationQueue.add(queueEvent.type, queueEvent, {
+    attempts: 2,
+    backoff: {
+      type: 'exponential',
+      delay: 15000,
+    },
+    removeOnComplete: 100,
+    removeOnFail: 50,
+  })
+}
+
+/**
+ * Queue Smartlead registration for a selected set of inboxes.
+ */
+export const addSmartleadInboxRegistration = async (event: {
+  organizationId: string
+  inboxIds: string[]
+  totalWarmupPerDay: number
+  dailyRampUp: number
+  replyRatePercent: number
+  runId: string
+}) => {
+  const queueEvent: RegisterSmartleadInboxesEvent = {
+    type: ReputationEventType.REGISTER_SMARTLEAD_INBOXES,
+    organizationId: event.organizationId,
+    inboxIds: event.inboxIds,
+    totalWarmupPerDay: event.totalWarmupPerDay,
+    dailyRampUp: event.dailyRampUp,
+    replyRatePercent: event.replyRatePercent,
     runId: event.runId,
   }
 

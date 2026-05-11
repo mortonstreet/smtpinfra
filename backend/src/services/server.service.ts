@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
@@ -24,7 +25,11 @@ import {
 import { resolveMailServerNameservers } from '@/services/nameserver-topology'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
-import { addIpBlacklistCheck, addSmartleadMailboxSync } from '@/queues'
+import {
+  addIpBlacklistCheck,
+  addSmartleadInboxRegistration,
+  addSmartleadMailboxSync,
+} from '@/queues'
 import { execSsh } from '@/integrations/ssh.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
 import { config } from '@/config'
@@ -55,6 +60,7 @@ import { ImapFlow } from 'imapflow'
 import { createSocket } from 'dgram'
 import dns from 'dns/promises'
 import { parse } from 'csv-parse/sync'
+import type { RegisterSmartleadInboxesEvent } from '@/types/queues'
 import type { ProvisionResult as DomainProvisionResult } from '@/services/dns-provision.service'
 import type { InsertDBLog } from '@shared/types/src'
 
@@ -258,6 +264,19 @@ export interface BulkSmartleadRegistrationResult {
   smartleadAccountId?: number
 }
 
+export interface QueuedBulkSmartleadRegistrationResult {
+  inboxId: string
+  email?: string
+  status: 'queued' | 'failed'
+  detail: string
+}
+
+type SmartleadRegistrationSyncStatus =
+  | 'queued'
+  | 'syncing'
+  | 'synced'
+  | 'failed'
+
 const PROVISIONING_PLACEHOLDER_PASSWORD = '__provisioning__'
 const SMARTLEAD_CSV_HEADERS = [
   'from_name',
@@ -281,9 +300,9 @@ const SMARTLEAD_CSV_HEADERS = [
   'imap_password',
 ] as const
 const SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY = 50
-const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 5
+const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 15
 const SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP = 5
-const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 20
+const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 30
 
 function parseObject<T>(value: unknown): T | null {
   if (!value) return null
@@ -311,6 +330,63 @@ function parseRecordObject(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
+}
+
+function buildSmartleadRegistrationSyncState(
+  previousSync: Record<string, unknown>,
+  runId: string,
+  status: SmartleadRegistrationSyncStatus,
+  overrides: Record<string, unknown> = {},
+) {
+  return {
+    ...previousSync,
+    source: 'manual',
+    runId,
+    status,
+    updatedAt: new Date().toISOString(),
+    ...overrides,
+  }
+}
+
+async function patchInboxSmartleadStats(
+  inbox: Pick<InboxRecord, 'id' | 'organizationId' | 'stats'>,
+  patch: Record<string, unknown>,
+) {
+  const currentStats = parseRecordObject(inbox.stats)
+  const currentSmartlead = parseRecordObject(currentStats.smartlead)
+  const nextStats = {
+    ...currentStats,
+    smartlead: {
+      ...currentSmartlead,
+      ...patch,
+    },
+  }
+
+  await inboxRepository.update(inbox.organizationId, inbox.id, {
+    stats: nextStats,
+  })
+
+  inbox.stats = nextStats
+}
+
+async function setInboxSmartleadRegistrationState(
+  inbox: Pick<InboxRecord, 'id' | 'organizationId' | 'stats'>,
+  runId: string,
+  status: SmartleadRegistrationSyncStatus,
+  overrides: Record<string, unknown> = {},
+) {
+  const currentStats = parseRecordObject(inbox.stats)
+  const currentSmartlead = parseRecordObject(currentStats.smartlead)
+  const previousSync = parseRecordObject(currentSmartlead.sync)
+
+  await patchInboxSmartleadStats(inbox, {
+    sync: buildSmartleadRegistrationSyncState(
+      previousSync,
+      runId,
+      status,
+      overrides,
+    ),
+  })
 }
 
 function getStoredRequestForwardingPrimaryDomain(
@@ -1017,8 +1093,32 @@ function escapeCsvCell(value: string | number | boolean) {
 
 function buildSmartleadCsvRow(inbox: InboxRecord, server: ServerRecord) {
   const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
+  const warmupConfig = parseObject<Record<string, unknown>>(inbox.warmupConfig)
+  const smartleadWarmupEnabled =
+    getBooleanValue(warmupConfig?.enabled, false) &&
+    (((warmupConfig?.provider as string | undefined) ?? 'seed_pool') ===
+      'smartlead' ||
+      typeof warmupConfig?.smartleadAccountId === 'number')
   const usesDifferentImap =
     imap.username !== smtp.username || imap.password !== smtp.password
+  const totalWarmupPerDay = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.totalWarmupPerDay,
+        SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY,
+      )
+    : ''
+  const dailyRampUp = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.dailyRampUp,
+        SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP,
+      )
+    : ''
+  const replyRatePercent = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.replyRatePercent,
+        SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE,
+      )
+    : ''
 
   return [
     inbox.displayName,
@@ -1031,10 +1131,10 @@ function buildSmartleadCsvRow(inbox: InboxRecord, server: ServerRecord) {
     imap.port,
     SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY,
     '',
-    'TRUE',
-    SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY,
-    SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP,
-    SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE,
+    smartleadWarmupEnabled ? 'TRUE' : 'FALSE',
+    totalWarmupPerDay,
+    dailyRampUp,
+    replyRatePercent,
     '',
     '',
     '',
@@ -4914,7 +5014,7 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
 
   const defaultServer = data.serverId ? resolveServer(data.serverId) : undefined
   const defaultClient = data.clientId
-    ? clientById.get(data.clientId) ?? resolveClient(data.clientId)
+    ? (clientById.get(data.clientId) ?? resolveClient(data.clientId))
     : undefined
 
   if (data.serverId && !defaultServer) {
@@ -5141,7 +5241,8 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
           (effectiveServer as { clientId?: string | null }).clientId ??
           undefined
         resolvedClient = inheritedClientId
-          ? clientById.get(inheritedClientId) ?? resolveClient(inheritedClientId)
+          ? (clientById.get(inheritedClientId) ??
+            resolveClient(inheritedClientId))
           : undefined
       }
 
@@ -5164,10 +5265,12 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
       }
 
       if (!resolvedClient) {
-        const inheritedClientId = (effectiveServer as { clientId?: string | null })
-          .clientId
+        const inheritedClientId = (
+          effectiveServer as { clientId?: string | null }
+        ).clientId
         resolvedClient = inheritedClientId
-          ? clientById.get(inheritedClientId) ?? resolveClient(inheritedClientId)
+          ? (clientById.get(inheritedClientId) ??
+            resolveClient(inheritedClientId))
           : undefined
       }
 
@@ -5207,7 +5310,9 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
         domain,
         server: effectiveServer,
         ...(resolvedClient ? { client: resolvedClient } : {}),
-        ...(provisioning?.dnsRecords ? { dnsRecords: provisioning.dnsRecords } : {}),
+        ...(provisioning?.dnsRecords
+          ? { dnsRecords: provisioning.dnsRecords }
+          : {}),
         ...(provisioning?.steps ? { dnsSteps: provisioning.steps } : {}),
       })
     }
@@ -5300,7 +5405,8 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
     }
 
     try {
-      const email = rowEmail ?? buildEmail(rowLocalPart, domainState.domain.name)
+      const email =
+        rowEmail ?? buildEmail(rowLocalPart, domainState.domain.name)
       if (!email) {
         throw new Error(
           `Row must include from_email/email or localPart for ${domainState.domain.name}`,
@@ -5350,11 +5456,7 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
         )
       }
 
-      const imapUsername = getInboxImportImapUsername(
-        row,
-        smtpUsername,
-        email,
-      )
+      const imapUsername = getInboxImportImapUsername(row, smtpUsername, email)
       const imapPassword = getInboxImportImapPassword(row, smtpPassword)
 
       const { inbox, provisioning } = await createInboxWithProvisioning({
@@ -5397,8 +5499,7 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
         rowNumber,
         ...(fallbackEmail ? { email: fallbackEmail } : {}),
         status: 'failed',
-        detail:
-          error instanceof Error ? error.message : 'Inbox import failed',
+        detail: error instanceof Error ? error.message : 'Inbox import failed',
       })
     }
   }
@@ -5784,6 +5885,7 @@ export const toggleWarmup = async (
   enabled: boolean,
   options: {
     smartleadExistingAccountId?: number
+    skipDomainDnsVerification?: boolean
   } = {},
 ) => {
   const inbox = await inboxRepository.findById(organizationId, inboxId)
@@ -5825,7 +5927,9 @@ export const toggleWarmup = async (
     )
     if (!server) throw new Error('Server not found for inbox')
 
-    await ensureDomainDnsReadyForSmartlead(organizationId, inbox.domainId)
+    if (!options.skipDomainDnsVerification) {
+      await ensureDomainDnsReadyForSmartlead(organizationId, inbox.domainId)
+    }
 
     const { smtp, imap } = resolveSmartleadAccountConnection(inbox, server)
 
@@ -6038,16 +6142,22 @@ async function mapWithConcurrency<T, R>(
   return results
 }
 
-export const bulkRegisterSmartlead = async (
+type BulkSmartleadInbox = NonNullable<
+  Awaited<ReturnType<typeof inboxRepository.findById>>
+>
+
+async function registerSmartleadInboxesNow(
   data: BulkRegisterSmartleadRequest,
-) => {
-  type BulkSmartleadInbox = NonNullable<
-    Awaited<ReturnType<typeof inboxRepository.findById>>
-  >
+  options: {
+    runId?: string
+    trackSyncState?: boolean
+  } = {},
+) {
+  const uniqueInboxIds = [...new Set(data.inboxIds)]
 
   const inboxById = new Map<string, BulkSmartleadInbox | null>(
     await Promise.all(
-      data.inboxIds.map(
+      uniqueInboxIds.map(
         async (inboxId): Promise<[string, BulkSmartleadInbox | null]> => [
           inboxId,
           (await inboxRepository.findById(data.organizationId, inboxId)) ??
@@ -6059,7 +6169,7 @@ export const bulkRegisterSmartlead = async (
   const smartleadApiKeyByScope = new Map<string, string | null>()
   const smartleadApiKeyByInboxId = new Map<string, string | null>()
 
-  for (const inboxId of data.inboxIds) {
+  for (const inboxId of uniqueInboxIds) {
     const inbox = inboxById.get(inboxId)
     if (!inbox) continue
 
@@ -6083,7 +6193,25 @@ export const bulkRegisterSmartlead = async (
   }
 
   const inboxIdsBySmartleadApiKey = new Map<string, string[]>()
-  for (const inboxId of data.inboxIds) {
+  const existingSmartleadAccountIdByInboxId = new Map<string, number>()
+
+  for (const inboxId of uniqueInboxIds) {
+    const inbox = inboxById.get(inboxId)
+    if (inbox) {
+      const warmupConfig = parseRecordObject(inbox.warmupConfig)
+      const smartleadStats = parseRecordObject(
+        parseRecordObject(inbox.stats).smartlead,
+      )
+      const existingAccountId = getNumberValue(
+        smartleadStats.accountId ?? warmupConfig.smartleadAccountId,
+        0,
+      )
+
+      if (existingAccountId) {
+        existingSmartleadAccountIdByInboxId.set(inboxId, existingAccountId)
+      }
+    }
+
     const apiKey = smartleadApiKeyByInboxId.get(inboxId)
     if (!apiKey) continue
 
@@ -6092,7 +6220,6 @@ export const bulkRegisterSmartlead = async (
     inboxIdsBySmartleadApiKey.set(apiKey, current)
   }
 
-  const existingSmartleadAccountIdByInboxId = new Map<string, number>()
   await Promise.all(
     Array.from(inboxIdsBySmartleadApiKey.entries()).map(
       async ([apiKey, inboxIds]) => {
@@ -6112,6 +6239,8 @@ export const bulkRegisterSmartlead = async (
         }
 
         for (const inboxId of inboxIds) {
+          if (existingSmartleadAccountIdByInboxId.has(inboxId)) continue
+
           const inbox = inboxById.get(inboxId)
           const account = inbox?.email
             ? accountsByAddress.get(inbox.email.trim().toLowerCase())
@@ -6125,15 +6254,32 @@ export const bulkRegisterSmartlead = async (
     ),
   )
 
+  const domainReadyByDomainId = new Map<string, Promise<void>>()
   const results = await mapWithConcurrency(
-    data.inboxIds,
+    uniqueInboxIds,
     5,
     async (inboxId): Promise<BulkSmartleadRegistrationResult> => {
       let inbox = inboxById.get(inboxId) ?? null
+      const startedAt =
+        options.trackSyncState && options.runId
+          ? new Date().toISOString()
+          : undefined
 
       try {
         if (!inbox) {
           throw new Error('Inbox not found')
+        }
+
+        if (options.trackSyncState && options.runId) {
+          await setInboxSmartleadRegistrationState(
+            inbox,
+            options.runId,
+            'syncing',
+            {
+              startedAt,
+              error: null,
+            },
+          )
         }
 
         const previousWarmupConfig = inbox.warmupConfig ?? null
@@ -6146,6 +6292,16 @@ export const bulkRegisterSmartlead = async (
           replyRatePercent: data.replyRatePercent,
         })
 
+        let domainReady = domainReadyByDomainId.get(inbox.domainId)
+        if (!domainReady) {
+          domainReady = ensureDomainDnsReadyForSmartlead(
+            data.organizationId,
+            inbox.domainId,
+          )
+          domainReadyByDomainId.set(inbox.domainId, domainReady)
+        }
+        await domainReady
+
         let warmupConfig: Awaited<ReturnType<typeof toggleWarmup>>
         try {
           warmupConfig = await toggleWarmup(
@@ -6155,6 +6311,7 @@ export const bulkRegisterSmartlead = async (
             {
               smartleadExistingAccountId:
                 existingSmartleadAccountIdByInboxId.get(inboxId),
+              skipDomainDnsVerification: true,
             },
           )
         } catch (error) {
@@ -6175,6 +6332,30 @@ export const bulkRegisterSmartlead = async (
           | number
           | undefined
 
+        if (options.trackSyncState && options.runId && inbox) {
+          const completedAt = new Date().toISOString()
+          const currentStats = parseRecordObject(inbox.stats)
+          const currentSmartlead = parseRecordObject(currentStats.smartlead)
+          const previousSync = parseRecordObject(currentSmartlead.sync)
+
+          await patchInboxSmartleadStats(inbox, {
+            ...(smartleadAccountId ? { accountId: smartleadAccountId } : {}),
+            email: inbox.email,
+            lastSyncedAt: completedAt,
+            sync: buildSmartleadRegistrationSyncState(
+              previousSync,
+              options.runId,
+              'synced',
+              {
+                startedAt,
+                completedAt,
+                lastSyncedAt: completedAt,
+                error: null,
+              },
+            ),
+          })
+        }
+
         return {
           inboxId,
           email: inbox.email,
@@ -6185,6 +6366,27 @@ export const bulkRegisterSmartlead = async (
           smartleadAccountId,
         }
       } catch (error) {
+        if (options.trackSyncState && options.runId && inbox) {
+          await setInboxSmartleadRegistrationState(
+            inbox,
+            options.runId,
+            'failed',
+            {
+              startedAt,
+              completedAt: new Date().toISOString(),
+              error:
+                error instanceof Error
+                  ? error.message
+                  : 'Smartlead registration failed',
+            },
+          ).catch((syncError) => {
+            logger.warn(
+              { error: syncError, inboxId },
+              'Failed to persist Smartlead registration failure state',
+            )
+          })
+        }
+
         return {
           inboxId,
           email: inbox?.email,
@@ -6208,6 +6410,137 @@ export const bulkRegisterSmartlead = async (
     failed: results.length - affected,
     results,
   }
+}
+
+export const bulkRegisterSmartlead = async (
+  data: BulkRegisterSmartleadRequest,
+) => {
+  return registerSmartleadInboxesNow(data)
+}
+
+export const queueBulkRegisterSmartlead = async (
+  data: BulkRegisterSmartleadRequest,
+): Promise<{
+  status: 'queued'
+  runId: string
+  queuedCount: number
+  failedCount: number
+  results: QueuedBulkSmartleadRegistrationResult[]
+}> => {
+  const uniqueInboxIds = [...new Set(data.inboxIds)]
+  const runId = randomUUID()
+  const requestedAt = new Date().toISOString()
+  const queuedInboxes: BulkSmartleadInbox[] = []
+
+  const results = await Promise.all(
+    uniqueInboxIds.map(
+      async (inboxId): Promise<QueuedBulkSmartleadRegistrationResult> => {
+        const inbox = await inboxRepository.findById(
+          data.organizationId,
+          inboxId,
+        )
+
+        if (!inbox) {
+          return {
+            inboxId,
+            status: 'failed',
+            detail: 'Inbox not found',
+          }
+        }
+
+        try {
+          await setInboxSmartleadRegistrationState(inbox, runId, 'queued', {
+            requestedAt,
+            error: null,
+          })
+          queuedInboxes.push(inbox)
+
+          return {
+            inboxId,
+            email: inbox.email,
+            status: 'queued',
+            detail: 'Queued for Smartlead registration',
+          }
+        } catch (error) {
+          return {
+            inboxId,
+            email: inbox.email,
+            status: 'failed',
+            detail:
+              error instanceof Error
+                ? error.message
+                : 'Failed to queue Smartlead registration',
+          }
+        }
+      },
+    ),
+  )
+
+  if (queuedInboxes.length === 0) {
+    throw new Error('No valid inboxes were available to queue')
+  }
+
+  try {
+    await addSmartleadInboxRegistration({
+      organizationId: data.organizationId,
+      inboxIds: queuedInboxes.map((inbox) => inbox.id),
+      totalWarmupPerDay: data.totalWarmupPerDay,
+      dailyRampUp: data.dailyRampUp,
+      replyRatePercent: data.replyRatePercent,
+      runId,
+    })
+  } catch (error) {
+    const message =
+      error instanceof Error
+        ? error.message
+        : 'Failed to enqueue Smartlead registration'
+
+    await Promise.all(
+      queuedInboxes.map((inbox) =>
+        setInboxSmartleadRegistrationState(inbox, runId, 'failed', {
+          completedAt: new Date().toISOString(),
+          error: message,
+        }).catch((syncError) => {
+          logger.warn(
+            { error: syncError, inboxId: inbox.id },
+            'Failed to persist Smartlead queue failure state',
+          )
+        }),
+      ),
+    )
+
+    throw new Error(message)
+  }
+
+  const failedCount = results.filter(
+    (result) => result.status === 'failed',
+  ).length
+
+  return {
+    status: 'queued',
+    runId,
+    queuedCount: queuedInboxes.length,
+    failedCount,
+    results,
+  }
+}
+
+export const processQueuedSmartleadRegistration = async (
+  event: RegisterSmartleadInboxesEvent,
+) => {
+  return registerSmartleadInboxesNow(
+    {
+      organizationId: event.organizationId,
+      inboxIds: event.inboxIds,
+      totalWarmupPerDay: event.totalWarmupPerDay,
+      dailyRampUp: event.dailyRampUp,
+      replyRatePercent: event.replyRatePercent,
+    },
+    {
+      runId: event.runId,
+      trackSyncState: true,
+    },
+  )
 }
 
 export const exportSmartleadCsv = async (
@@ -6239,13 +6572,13 @@ export const exportSmartleadCsv = async (
 
   const csv = [SMARTLEAD_CSV_HEADERS, ...rows]
     .map((row) => row.map(escapeCsvCell).join(','))
-    .join('\n')
+    .join('\r\n')
   const dateStamp = new Date().toISOString().slice(0, 10)
 
   return {
     filename: `smartlead-inboxes-${rows.length}-${dateStamp}.csv`,
     contentType: 'text/csv; charset=utf-8',
-    data: `${csv}\n`,
+    data: `\uFEFF${csv}\r\n`,
   }
 }
 

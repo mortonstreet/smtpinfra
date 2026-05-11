@@ -41,6 +41,7 @@ export enum ReputationEventType {
   SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
   SYNC_SMARTLEAD_MAILBOXES = 'syncSmartleadMailboxes',
   SYNC_ALL_SMARTLEAD_MAILBOXES = 'syncAllSmartleadMailboxes',
+  REGISTER_SMARTLEAD_INBOXES = 'registerSmartleadInboxes',
   CALCULATE_REPUTATION_SCORES = 'calculateReputationScores',
 }
 
@@ -87,6 +88,16 @@ export interface SyncAllSmartleadMailboxesEvent {
   runId?: string
 }
 
+export interface RegisterSmartleadInboxesEvent {
+  type: ReputationEventType.REGISTER_SMARTLEAD_INBOXES
+  organizationId: string
+  inboxIds: string[]
+  totalWarmupPerDay: number
+  dailyRampUp: number
+  replyRatePercent: number
+  runId: string
+}
+
 export interface CalculateReputationScoresEvent {
   type: ReputationEventType.CALCULATE_REPUTATION_SCORES
   organizationId?: string
@@ -100,6 +111,7 @@ export type ReputationEvent =
   | SyncAllWarmupStatsEvent
   | SyncSmartleadMailboxesEvent
   | SyncAllSmartleadMailboxesEvent
+  | RegisterSmartleadInboxesEvent
   | CalculateReputationScoresEvent
 
 // IMAP Sync Events

@@ -573,8 +573,8 @@ export const bulkInboxOperationController: AuthRequestHandler<
 export const bulkRegisterSmartleadController: AuthRequestHandler<
   BulkRegisterSmartleadRequest
 > = async (req, res) => {
-  const result = await serverService.bulkRegisterSmartlead(req.validated)
-  return res.json(result)
+  const result = await serverService.queueBulkRegisterSmartlead(req.validated)
+  return res.status(202).json(result)
 }
 
 export const exportSmartleadCsvController: AuthRequestHandler<

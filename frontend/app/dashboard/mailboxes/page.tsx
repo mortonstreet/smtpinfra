@@ -432,12 +432,18 @@ export default function MailboxesPage() {
     }
 
     try {
-      await exportSmartleadCsv.mutateAsync({
+      const result = await exportSmartleadCsv.mutateAsync({
         inboxIds: smartleadExportIds,
       })
-      toast.success(
-        `Exported Smartlead CSV for ${smartleadExportIds.length} inbox${smartleadExportIds.length === 1 ? '' : 'es'}`,
-      )
+      if (result.skipped.length > 0) {
+        toast.warning(
+          `Exported ${result.exportedCount} inbox${result.exportedCount === 1 ? '' : 'es'}; skipped ${result.skipped.length}`,
+        )
+      } else {
+        toast.success(
+          `Exported Smartlead CSV for ${result.exportedCount} inbox${result.exportedCount === 1 ? '' : 'es'}`,
+        )
+      }
     } catch (err) {
       toast.error(
         err instanceof Error ? err.message : 'Failed to export Smartlead CSV',

@@ -557,10 +557,16 @@ export default function ServerDetailPage() {
     }
 
     try {
-      await exportSmartleadCsv.mutateAsync({ inboxIds })
-      toast.success(
-        `Exported Smartlead CSV for ${inboxIds.length} inbox${inboxIds.length === 1 ? '' : 'es'}`,
-      )
+      const result = await exportSmartleadCsv.mutateAsync({ inboxIds })
+      if (result.skipped.length > 0) {
+        toast.warning(
+          `Exported ${result.exportedCount} inbox${result.exportedCount === 1 ? '' : 'es'}; skipped ${result.skipped.length}`,
+        )
+      } else {
+        toast.success(
+          `Exported Smartlead CSV for ${result.exportedCount} inbox${result.exportedCount === 1 ? '' : 'es'}`,
+        )
+      }
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to export Smartlead CSV',

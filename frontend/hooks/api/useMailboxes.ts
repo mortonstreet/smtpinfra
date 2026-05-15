@@ -130,6 +130,17 @@ interface TestConnectionResult {
   }
 }
 
+export interface SmartleadCsvExportSkippedInbox {
+  inboxId: string
+  email?: string
+  reason: string
+}
+
+export interface SmartleadCsvExportResult {
+  exportedCount: number
+  skipped: SmartleadCsvExportSkippedInbox[]
+}
+
 const SMARTLEAD_REGISTRATION_BATCH_SIZE = 100
 const SMARTLEAD_CSV_HEADERS = [
   'from_name',
@@ -375,32 +386,120 @@ function buildSmartleadCsvRow(inbox: Inbox, server: Server) {
 
 async function buildSmartleadCsvFallback(orgId: string, inboxIds: string[]) {
   const uniqueInboxIds = [...new Set(inboxIds)]
-  const [inboxesResponse, serversResponse] = await Promise.all([
-    get<{ inboxes: Inbox[] }>(ENDPOINTS.INBOXES.LIST(orgId)),
-    get<{ servers: Server[] }>(ENDPOINTS.SERVERS.LIST(orgId)),
-  ])
-  const inboxById = new Map(
-    (inboxesResponse.inboxes ?? []).map((inbox) => [inbox.id, inbox] as const),
+  const inboxResults = await Promise.all(
+    uniqueInboxIds.map(async (inboxId) => {
+      try {
+        const result = await get<{ inbox: Inbox }>(
+          ENDPOINTS.INBOXES.GET(orgId, inboxId),
+        )
+        return {
+          inboxId,
+          inbox: result.inbox,
+          error: null,
+        }
+      } catch (error) {
+        return {
+          inboxId,
+          inbox: null,
+          error:
+            error instanceof Error ? error.message : 'Inbox could not be loaded',
+        }
+      }
+    }),
   )
-  const serverById = new Map(
-    (serversResponse.servers ?? []).map(
-      (server) => [server.id, server] as const,
-    ),
-  )
+  const skipped: SmartleadCsvExportSkippedInbox[] = []
+  const inboxes = inboxResults
+    .map((result) => {
+      if (!result.inbox) {
+        skipped.push({
+          inboxId: result.inboxId,
+          reason: result.error ?? 'Inbox could not be loaded',
+        })
+        return null
+      }
 
-  const rows = uniqueInboxIds.map((inboxId) => {
+      return result.inbox
+    })
+    .filter((inbox): inbox is Inbox => Boolean(inbox))
+
+  const uniqueServerIds = [...new Set(inboxes.map((inbox) => inbox.serverId))]
+  const serverResults = await Promise.all(
+    uniqueServerIds.map(async (serverId) => {
+      try {
+        const result = await get<{ server: Server }>(
+          ENDPOINTS.SERVERS.GET(orgId, serverId),
+        )
+        return {
+          serverId,
+          server: result.server,
+          error: null,
+        }
+      } catch (error) {
+        return {
+          serverId,
+          server: null,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Server could not be loaded',
+        }
+      }
+    }),
+  )
+  const inboxById = new Map(
+    inboxes.map((inbox) => [inbox.id, inbox] as const),
+  )
+  const serverById = new Map<string, Server>()
+  const serverErrorById = new Map<string, string>()
+
+  for (const result of serverResults) {
+    if (result.server) {
+      serverById.set(result.server.id, result.server)
+    } else {
+      serverErrorById.set(
+        result.serverId,
+        result.error ?? 'Server could not be loaded',
+      )
+    }
+  }
+
+  const rows: Array<ReadonlyArray<string | number | boolean>> = []
+
+  for (const inboxId of uniqueInboxIds) {
     const inbox = inboxById.get(inboxId)
     if (!inbox) {
-      throw new Error(`Inbox not found for export: ${inboxId}`)
+      continue
     }
 
     const server = serverById.get(inbox.serverId)
     if (!server) {
-      throw new Error(`Server not found for inbox ${inbox.email}`)
+      skipped.push({
+        inboxId,
+        email: inbox.email,
+        reason:
+          serverErrorById.get(inbox.serverId) ??
+          `Server not found for inbox ${inbox.email}`,
+      })
+      continue
     }
 
-    return buildSmartleadCsvRow(inbox, server)
-  })
+    try {
+      rows.push(buildSmartleadCsvRow(inbox, server))
+    } catch (error) {
+      skipped.push({
+        inboxId,
+        email: inbox.email,
+        reason:
+          error instanceof Error
+            ? error.message
+            : 'Inbox could not be exported',
+      })
+    }
+  }
+
+  if (rows.length === 0) {
+    throw new Error(skipped[0]?.reason ?? 'No exportable inboxes found')
+  }
 
   const csv = [SMARTLEAD_CSV_HEADERS, ...rows]
     .map((row) => row.map(escapeCsvCell).join(','))
@@ -412,6 +511,8 @@ async function buildSmartleadCsvFallback(orgId: string, inboxIds: string[]) {
     blob: new Blob([`\uFEFF${csv}\r\n`], {
       type: 'text/csv; charset=utf-8',
     }),
+    exportedCount: rows.length,
+    skipped,
   }
 }
 
@@ -776,7 +877,11 @@ export function useExportSmartleadCsv() {
   const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async ({ inboxIds }: { inboxIds: string[] }) => {
+    mutationFn: async ({
+      inboxIds,
+    }: {
+      inboxIds: string[]
+    }): Promise<SmartleadCsvExportResult> => {
       if (!orgId) {
         throw new Error('No active organization')
       }
@@ -797,7 +902,10 @@ export function useExportSmartleadCsv() {
         if (response.status === 404) {
           const fallback = await buildSmartleadCsvFallback(orgId, inboxIds)
           downloadBlob(fallback.blob, fallback.filename)
-          return
+          return {
+            exportedCount: fallback.exportedCount,
+            skipped: fallback.skipped,
+          }
         }
 
         const clonedResponse = response.clone()
@@ -819,6 +927,10 @@ export function useExportSmartleadCsv() {
       const filenameMatch = disposition.match(/filename="([^"]+)"/i)
 
       downloadBlob(blob, filenameMatch?.[1] ?? 'smartlead-inboxes.csv')
+      return {
+        exportedCount: [...new Set(inboxIds)].length,
+        skipped: [],
+      }
     },
   })
 }

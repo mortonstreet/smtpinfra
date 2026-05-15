@@ -465,7 +465,7 @@ export const BulkInboxOperationRequestSchema = z.object({
 
 export const BulkRegisterSmartleadRequestSchema = z.object({
   organizationId: z.string(),
-  inboxIds: z.array(z.string()).min(1).max(100),
+  inboxIds: z.array(z.string()).min(1).max(1000),
   totalWarmupPerDay: z.number().int().min(1).max(50).default(15),
   dailyRampUp: z.number().int().min(5).max(20).default(5),
   replyRatePercent: z.number().int().min(20).max(100).default(30),

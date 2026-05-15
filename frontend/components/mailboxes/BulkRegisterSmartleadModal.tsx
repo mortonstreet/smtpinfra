@@ -103,6 +103,10 @@ export function BulkRegisterSmartleadModal({
             Registration now runs in the background. Mailbox rows will update
             automatically as each inbox moves from queued to synced or failed.
           </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Large selections are split into Smartlead-safe batches
+            automatically.
+          </p>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-3">

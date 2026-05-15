@@ -5,6 +5,7 @@ import { useActiveOrganization } from '@/lib/auth-client'
 import { ENDPOINTS, QUERY_KEYS, env } from '@/lib/config'
 import { get, post, patch, del } from '@/lib/api'
 import type { InboxIssueSeverity } from '@shared/types/src'
+import type { Inbox, Server } from './useServers'
 
 // Types
 export interface WarmupConfig {
@@ -127,6 +128,303 @@ interface TestConnectionResult {
     error?: string
     latencyMs?: number
   }
+}
+
+const SMARTLEAD_REGISTRATION_BATCH_SIZE = 100
+const SMARTLEAD_CSV_HEADERS = [
+  'from_name',
+  'from_email',
+  'user_name',
+  'password',
+  'smtp_host',
+  'smtp_port',
+  'imap_host',
+  'imap_port',
+  'max_email_per_day',
+  'custom_tracking_url',
+  'warmup_enabled',
+  'total_warmup_per_day',
+  'daily_rampup',
+  'reply_rate_percentage',
+  'bcc',
+  'signature',
+  'different_reply_to_address',
+  'imap_user_name',
+  'imap_password',
+] as const
+const SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY = 50
+const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 15
+const SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP = 5
+const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 30
+
+function splitIntoBatches<T>(items: T[], batchSize: number) {
+  const batches: T[][] = []
+
+  for (let index = 0; index < items.length; index += batchSize) {
+    batches.push(items.slice(index, index + batchSize))
+  }
+
+  return batches
+}
+
+function parseObject<T>(value: unknown): T | null {
+  if (!value) return null
+
+  if (typeof value === 'string') {
+    try {
+      return JSON.parse(value) as T
+    } catch {
+      return null
+    }
+  }
+
+  if (typeof value === 'object') {
+    return value as T
+  }
+
+  return null
+}
+
+function parseRecordObject(value: unknown): Record<string, unknown> {
+  if (!value) return {}
+
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value)
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+        ? (parsed as Record<string, unknown>)
+        : {}
+    } catch {
+      return {}
+    }
+  }
+
+  return typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
+function getStringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+function getNumberValue(value: unknown, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
+function getBooleanValue(value: unknown, fallback: boolean): boolean {
+  return typeof value === 'boolean' ? value : fallback
+}
+
+function normalizeHostList(hosts: unknown[]): string[] {
+  return hosts
+    .flatMap((host) => (Array.isArray(host) ? host : [host]))
+    .map(getStringValue)
+    .filter((host): host is string => Boolean(host))
+    .filter((host, index, values) => values.indexOf(host) === index)
+}
+
+function resolveImapCredentials(inbox: Inbox, server: Server) {
+  const inboxImap = parseObject<Record<string, unknown>>(inbox.imapCredentials)
+  const serverImap = parseObject<Record<string, unknown>>(server.imapConfig)
+  const serverSmtp = parseObject<Record<string, unknown>>(server.smtpConfig)
+
+  const host =
+    getStringValue(inboxImap?.host) ??
+    getStringValue(serverImap?.host) ??
+    getStringValue(serverSmtp?.host) ??
+    server.hostname
+  const port = getNumberValue(inboxImap?.port ?? serverImap?.port, 993)
+  const secure = getBooleanValue(
+    inboxImap?.tls ??
+      inboxImap?.secure ??
+      serverImap?.tls ??
+      serverImap?.secure,
+    true,
+  )
+
+  const inboxUser =
+    getStringValue(inboxImap?.username) ?? getStringValue(inboxImap?.user)
+  const inboxPassword =
+    getStringValue(inboxImap?.password) ?? getStringValue(inboxImap?.pass)
+
+  if (inboxUser && inboxPassword) {
+    return {
+      host,
+      port,
+      user: inboxUser,
+      password: inboxPassword,
+      secure,
+    }
+  }
+
+  const masterUser = getStringValue(serverImap?.username)
+  const masterPassword = getStringValue(serverImap?.password)
+  if (masterUser && masterPassword) {
+    return {
+      host,
+      port,
+      user: `${inbox.email}*${masterUser}`,
+      password: masterPassword,
+      secure,
+    }
+  }
+
+  throw new Error('IMAP credentials are not configured for this inbox')
+}
+
+function resolveSmartleadSmtpCredentials(inbox: Inbox, server: Server) {
+  const smtpConfig = parseRecordObject(server.smtpConfig)
+  const smtpCredentials = parseRecordObject(inbox.smtpCredentials)
+  const port = getNumberValue(smtpConfig.port, 587)
+  const secure =
+    smtpConfig.secure !== undefined
+      ? getBooleanValue(smtpConfig.secure, port === 465)
+      : port === 465
+  const fallbackHosts = normalizeHostList([
+    smtpConfig.host,
+    server.hostname,
+    server.ipAddress,
+  ])
+  const host = fallbackHosts[0]
+  const username =
+    getStringValue(smtpCredentials.username) ??
+    getStringValue(smtpCredentials.user)
+  const password =
+    getStringValue(smtpCredentials.password) ??
+    getStringValue(smtpCredentials.pass)
+
+  if (!host) {
+    throw new Error('SMTP host is missing for this inbox server')
+  }
+
+  if (!username || !password) {
+    throw new Error('SMTP credentials are missing for this inbox')
+  }
+
+  return {
+    host,
+    port,
+    secure,
+    username,
+    password,
+  }
+}
+
+function escapeCsvCell(value: string | number | boolean) {
+  return `"${String(value).replace(/"/g, '""')}"`
+}
+
+function buildSmartleadCsvRow(inbox: Inbox, server: Server) {
+  const smtp = resolveSmartleadSmtpCredentials(inbox, server)
+  const imap = resolveImapCredentials(inbox, server)
+  const warmupConfig = parseObject<Record<string, unknown>>(inbox.warmupConfig)
+  const smartleadWarmupEnabled =
+    getBooleanValue(warmupConfig?.enabled, false) &&
+    (((warmupConfig?.provider as string | undefined) ?? 'seed_pool') ===
+      'smartlead' ||
+      typeof warmupConfig?.smartleadAccountId === 'number')
+  const usesDifferentImap =
+    imap.user !== smtp.username || imap.password !== smtp.password
+  const totalWarmupPerDay = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.totalWarmupPerDay,
+        SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY,
+      )
+    : ''
+  const dailyRampUp = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.dailyRampUp,
+        SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP,
+      )
+    : ''
+  const replyRatePercent = smartleadWarmupEnabled
+    ? getNumberValue(
+        warmupConfig?.replyRatePercent,
+        SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE,
+      )
+    : ''
+
+  return [
+    inbox.displayName,
+    inbox.email,
+    smtp.username,
+    smtp.password,
+    smtp.host,
+    smtp.port,
+    imap.host,
+    imap.port,
+    SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY,
+    '',
+    smartleadWarmupEnabled ? 'TRUE' : 'FALSE',
+    totalWarmupPerDay,
+    dailyRampUp,
+    replyRatePercent,
+    '',
+    '',
+    '',
+    usesDifferentImap ? imap.user : '',
+    usesDifferentImap ? imap.password : '',
+  ] as const
+}
+
+async function buildSmartleadCsvFallback(orgId: string, inboxIds: string[]) {
+  const uniqueInboxIds = [...new Set(inboxIds)]
+  const [inboxesResponse, serversResponse] = await Promise.all([
+    get<{ inboxes: Inbox[] }>(ENDPOINTS.INBOXES.LIST(orgId)),
+    get<{ servers: Server[] }>(ENDPOINTS.SERVERS.LIST(orgId)),
+  ])
+  const inboxById = new Map(
+    (inboxesResponse.inboxes ?? []).map((inbox) => [inbox.id, inbox] as const),
+  )
+  const serverById = new Map(
+    (serversResponse.servers ?? []).map(
+      (server) => [server.id, server] as const,
+    ),
+  )
+
+  const rows = uniqueInboxIds.map((inboxId) => {
+    const inbox = inboxById.get(inboxId)
+    if (!inbox) {
+      throw new Error(`Inbox not found for export: ${inboxId}`)
+    }
+
+    const server = serverById.get(inbox.serverId)
+    if (!server) {
+      throw new Error(`Server not found for inbox ${inbox.email}`)
+    }
+
+    return buildSmartleadCsvRow(inbox, server)
+  })
+
+  const csv = [SMARTLEAD_CSV_HEADERS, ...rows]
+    .map((row) => row.map(escapeCsvCell).join(','))
+    .join('\r\n')
+  const dateStamp = new Date().toISOString().slice(0, 10)
+
+  return {
+    filename: `smartlead-inboxes-${rows.length}-${dateStamp}.csv`,
+    blob: new Blob([`\uFEFF${csv}\r\n`], {
+      type: 'text/csv; charset=utf-8',
+    }),
+  }
+}
+
+function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const download = document.createElement('a')
+
+  download.href = url
+  download.download = filename
+  document.body.appendChild(download)
+  download.click()
+  document.body.removeChild(download)
+  URL.revokeObjectURL(url)
 }
 
 // Mailboxes list with enhanced stats
@@ -367,18 +665,74 @@ export function useBulkRegisterSmartlead() {
 
   return useMutation({
     mutationFn: async (data: BulkSmartleadRegistrationData) => {
-      return await post<{
-        status: 'queued'
-        runId: string
-        queuedCount: number
-        failedCount: number
-        results: Array<{
-          inboxId: string
-          email?: string
-          status: 'queued' | 'failed'
-          detail: string
-        }>
-      }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId!), data)
+      if (!orgId) {
+        throw new Error('No active organization')
+      }
+
+      const batches = splitIntoBatches(
+        [...new Set(data.inboxIds)],
+        SMARTLEAD_REGISTRATION_BATCH_SIZE,
+      )
+      const aggregatedResults: Array<{
+        inboxId: string
+        email?: string
+        status: 'queued' | 'failed'
+        detail: string
+      }> = []
+      let queuedCount = 0
+      let failedCount = 0
+      let firstRunId: string | null = null
+      let lastBatchError: string | null = null
+
+      for (const batch of batches) {
+        try {
+          const response = await post<{
+            status: 'queued'
+            runId: string
+            queuedCount: number
+            failedCount: number
+            results: Array<{
+              inboxId: string
+              email?: string
+              status: 'queued' | 'failed'
+              detail: string
+            }>
+          }>(ENDPOINTS.INBOXES.BULK_REGISTER_SMARTLEAD(orgId), {
+            ...data,
+            inboxIds: batch,
+          })
+
+          firstRunId ??= response.runId
+          queuedCount += response.queuedCount
+          failedCount += response.failedCount
+          aggregatedResults.push(...response.results)
+        } catch (error) {
+          lastBatchError =
+            error instanceof Error
+              ? error.message
+              : 'Smartlead registration failed'
+          failedCount += batch.length
+          aggregatedResults.push(
+            ...batch.map((inboxId) => ({
+              inboxId,
+              status: 'failed' as const,
+              detail: lastBatchError ?? 'Smartlead registration failed',
+            })),
+          )
+        }
+      }
+
+      if (!firstRunId) {
+        throw new Error(lastBatchError ?? 'Smartlead registration failed')
+      }
+
+      return {
+        status: 'queued' as const,
+        runId: firstRunId,
+        queuedCount,
+        failedCount,
+        results: aggregatedResults,
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
@@ -440,6 +794,12 @@ export function useExportSmartleadCsv() {
       )
 
       if (!response.ok) {
+        if (response.status === 404) {
+          const fallback = await buildSmartleadCsvFallback(orgId, inboxIds)
+          downloadBlob(fallback.blob, fallback.filename)
+          return
+        }
+
         const clonedResponse = response.clone()
         const body = await response.json().catch(() => null)
         const fallbackText = await clonedResponse.text().catch(() => '')
@@ -455,18 +815,10 @@ export function useExportSmartleadCsv() {
       }
 
       const blob = await response.blob()
-      const url = URL.createObjectURL(blob)
-      const download = document.createElement('a')
       const disposition = response.headers.get('content-disposition') ?? ''
       const filenameMatch = disposition.match(/filename="([^"]+)"/i)
 
-      download.href = url
-      download.download =
-        filenameMatch?.[1] ?? 'smartlead-inboxes.csv'
-      document.body.appendChild(download)
-      download.click()
-      document.body.removeChild(download)
-      URL.revokeObjectURL(url)
+      downloadBlob(blob, filenameMatch?.[1] ?? 'smartlead-inboxes.csv')
     },
   })
 }

@@ -83,18 +83,6 @@ function LoginPageContent() {
 
       setIsLoading(true);
       try {
-        // This session probe is only an optimization. If it fails, continue
-        // with OTP sign-in instead of blocking the login flow.
-        try {
-          const { data: liveSession } = await authClient.getSession();
-          if (liveSession?.session) {
-            router.replace(redirectUrl || "/dashboard");
-            return;
-          }
-        } catch {
-          // Continue to OTP send even if session introspection is unavailable.
-        }
-
         const result = await authClient.emailOtp.sendVerificationOtp({
           email,
           type: "sign-in",

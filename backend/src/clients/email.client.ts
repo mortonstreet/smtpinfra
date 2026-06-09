@@ -18,13 +18,23 @@ type TransactionalEmail = {
     }
 )
 
+export class TransactionalEmailError extends Error {
+  constructor(
+    message: string,
+    public readonly cause?: unknown,
+  ) {
+    super(message)
+    this.name = 'TransactionalEmailError'
+  }
+}
+
 const sendTransactionalEmail = async ({
   from = resendFromAddress,
   subject,
   ...payload
 }: TransactionalEmail) => {
   if (!config.resend.apiKey) {
-    throw new Error('RESEND_API_KEY is not configured')
+    throw new TransactionalEmailError('Transactional email is not configured')
   }
 
   const { data, error } = await resend.emails.send({
@@ -43,7 +53,10 @@ const sendTransactionalEmail = async ({
       },
       'Failed to send transactional email via Resend',
     )
-    throw new Error(error.message)
+    throw new TransactionalEmailError(
+      'Transactional email provider rejected the message',
+      error,
+    )
   }
 
   return data

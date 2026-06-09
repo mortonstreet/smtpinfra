@@ -128,6 +128,18 @@ const resolveBetterAuthSecret = () => {
   return DEVELOPMENT_BETTER_AUTH_SECRET
 }
 
+const resolveResendApiKey = () => {
+  const apiKey = env.RESEND_API_KEY.trim()
+
+  if (!apiKey && env.NODE_ENV === 'production') {
+    throw new Error(
+      'RESEND_API_KEY must be set in production because login OTP emails are sent through Resend.',
+    )
+  }
+
+  return apiKey
+}
+
 const powerDnsTargetSchema = z.object({
   name: z.string().optional(),
   host: z.string().min(1),
@@ -243,7 +255,7 @@ export const config = {
     publishableKey: env.STRIPE_PUBLISHABLE_KEY,
   },
   resend: {
-    apiKey: env.RESEND_API_KEY,
+    apiKey: resolveResendApiKey(),
     fromEmail: env.RESEND_FROM_EMAIL,
     fromName: env.RESEND_FROM_NAME,
   },

@@ -1,5 +1,6 @@
 import { betterAuth, Session } from 'better-auth'
 import { prismaAdapter } from 'better-auth/adapters/prisma'
+import { APIError } from 'better-auth/api'
 import { prisma_OnlyForBetterAuth } from '@/lib/db'
 import { organization, emailOTP } from 'better-auth/plugins'
 import {
@@ -7,6 +8,7 @@ import {
   sendVerificationEmail,
   sendOrganizationInvitation,
   sendMagicLinkOTP,
+  TransactionalEmailError,
 } from '@/clients/email.client'
 import logger from '@/lib/logger'
 import {
@@ -69,7 +71,22 @@ export const auth = betterAuth({
   plugins: [
     emailOTP({
       async sendVerificationOTP({ email, otp }) {
-        await sendMagicLinkOTP(email, otp)
+        try {
+          await sendMagicLinkOTP(email, otp)
+        } catch (error) {
+          if (error instanceof TransactionalEmailError) {
+            logger.error(
+              { email, error: error.cause ?? error.message },
+              'Unable to send login OTP email',
+            )
+            throw new APIError('SERVICE_UNAVAILABLE', {
+              message:
+                'Email delivery is temporarily unavailable. Please try again shortly.',
+            })
+          }
+
+          throw error
+        }
       },
     }),
     organization({

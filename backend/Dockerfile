@@ -32,9 +32,15 @@ RUN pnpm --filter backend build
 # Create a pruned production deployment
 RUN pnpm --filter backend deploy --prod --legacy /app/prod
 
-# Copy the generated Prisma client to prod (pnpm stores it inside the virtual store)
-RUN mkdir -p /app/prod/node_modules/.prisma && \
-    cp -r $(find /app/node_modules/.pnpm -path "*/node_modules/.prisma/client" -type d | head -1) /app/prod/node_modules/.prisma/
+# Regenerate the Prisma client directly inside the deployed node_modules.
+# `pnpm deploy --legacy` produces a hoisted node_modules layout that is
+# different from the isolated pnpm virtual store the client was originally
+# generated into above, so copying the generated files by guessing a store
+# path (the previous approach) is unreliable and has broken deploys before.
+# Regenerating in place guarantees the client matches the actual deployed
+# layout. Only the prisma-client-js generator is needed at runtime.
+RUN mkdir -p /app/prod/prisma && cp shared/db/prisma/schema.prisma /app/prod/prisma/schema.prisma
+RUN cd /app/prod && /app/backend/node_modules/.bin/prisma generate --generator prisma --schema=./prisma/schema.prisma
 
 # Production stage
 FROM node:20-alpine AS runner

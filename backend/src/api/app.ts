@@ -28,9 +28,12 @@ app.use(
   }),
 )
 
-app.use(express.json())
-
+// better-auth's toNodeHandler reads the raw request stream, so it must be
+// mounted BEFORE any body-parsing middleware. If express.json() runs first it
+// consumes the body and auth POSTs (e.g. send-verification-otp) hang then 500.
 app.use('/api/auth', authRoutes)
+
+app.use(express.json())
 app.use(requestLogger)
 app.use(bodyParser.json())
 

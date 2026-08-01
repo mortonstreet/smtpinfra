@@ -4,7 +4,7 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Settings, LogOut, ChevronDown, Plus, Shield, Palette, ScrollText, Inbox, Server, Send, List, Activity, Globe, Mail } from "lucide-react";
+import { LayoutDashboard, Settings, LogOut, ChevronDown, Plus, Shield, Palette, ScrollText, Server, Activity, Globe, Mail } from "lucide-react";
 import { LogoIcon, LogoFull } from "@/components/brand";
 import { useOrganizations, useSetActiveOrganizationMutation } from "@/hooks/api/useOrganization";
 import { toast } from "sonner";
@@ -12,11 +12,8 @@ import { useActiveOrganization } from "@/lib/auth-client";
 import { useSession } from "@/lib/auth-client";
 
 // Navigation organized by sections
-const salesCenterNav = [
+const overviewNav = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/dashboard/campaigns", label: "Campaigns", icon: Send },
-  { href: "/dashboard/lists", label: "Lists", icon: List },
-  { href: "/dashboard/unibox", label: "Unified Inbox", icon: Inbox },
 ];
 
 const infrastructureNav = [
@@ -125,13 +122,7 @@ export default function Sidebar({
 
         {/* Primary nav */}
         <nav className="space-y-1">
-          {/* Sales Center Section */}
-          {!collapsed && (
-            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Sales Center
-            </div>
-          )}
-          {salesCenterNav.map((n) => (
+          {overviewNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}
@@ -243,11 +234,7 @@ export default function Sidebar({
           ].join(" ")}
         >
           <nav className="px-4 py-4 space-y-1 border-t border-border rounded-b-2xl">
-            {/* Sales Center Section */}
-            <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              Sales Center
-            </div>
-            {salesCenterNav.map((n) => (
+            {overviewNav.map((n) => (
               <Item
                 key={n.href}
                 href={n.href}
@@ -392,11 +379,7 @@ export default function Sidebar({
 
         {/* Primary nav */}
         <nav className="space-y-1">
-          {/* Sales Center Section */}
-          <div className="px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-            Sales Center
-          </div>
-          {salesCenterNav.map((n) => (
+          {overviewNav.map((n) => (
             <Item
               key={n.href}
               href={n.href}

@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { Page } from '@/components/dashboard/Page'
 import { MetricCardsGrid } from '@/components/dashboard/metrics'
 import { SendingActivityChart } from '@/components/dashboard/charts'
-import { CampaignPerformanceTable } from '@/components/dashboard/tables'
 import {
   InfrastructureHealthCard,
   WarmupStatusCard,
@@ -14,7 +13,6 @@ import { DateRangeSelector, useDateRange } from '@/components/dashboard/filters'
 import {
   useDashboardOverview,
   useDashboardTimeline,
-  useDashboardCampaigns,
   useDashboardInfrastructure,
 } from '@/hooks/api/useDashboard'
 import { useDomains } from '@/hooks/api/useServers'
@@ -33,7 +31,6 @@ export default function DashboardPage() {
     setComparePrevious,
   } = useDateRange('7d')
 
-  const [campaignPage, setCampaignPage] = useState(1)
   const [infrastructureSearch, setInfrastructureSearch] = useState('')
   const [clientFilter, setClientFilter] = useState('all')
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
@@ -50,14 +47,6 @@ export default function DashboardPage() {
       start,
       end,
       granularity: preset === 'today' ? 'hour' : 'day',
-    })
-
-  const { data: campaignsData, isLoading: isCampaignsLoading } =
-    useDashboardCampaigns({
-      start,
-      end,
-      page: campaignPage,
-      limit: 5,
     })
 
   const { data: infrastructureData, isLoading: isInfrastructureLoading } =
@@ -92,10 +81,7 @@ export default function DashboardPage() {
   ).length
 
   const isLoading =
-    isOverviewLoading ||
-    isTimelineLoading ||
-    isCampaignsLoading ||
-    isInfrastructureLoading
+    isOverviewLoading || isTimelineLoading || isInfrastructureLoading
 
   return (
     <Page
@@ -127,14 +113,6 @@ export default function DashboardPage() {
               <SendingActivityChart
                 data={timelineData.data}
                 granularity={timelineData.granularity}
-              />
-            )}
-
-            {campaignsData?.campaigns && (
-              <CampaignPerformanceTable
-                campaigns={campaignsData.campaigns}
-                pagination={campaignsData.pagination}
-                onPageChange={setCampaignPage}
               />
             )}
 

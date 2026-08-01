@@ -7,7 +7,6 @@ import { get } from '@/lib/api';
 import type {
   DashboardOverviewResponse,
   DashboardTimelineResponse,
-  DashboardCampaignsResponse,
   DashboardInfrastructureResponse,
 } from '@shared/types/src';
 
@@ -57,34 +56,6 @@ export function useDashboardTimeline(params: UseDashboardTimelineParams) {
       });
       return get<DashboardTimelineResponse>(
         `${ENDPOINTS.DASHBOARD.TIMELINE(orgId!)}?${queryParams}`
-      );
-    },
-    enabled: !!orgId && !!params.start && !!params.end,
-  });
-}
-
-interface UseDashboardCampaignsParams {
-  start: string;
-  end: string;
-  page?: number;
-  limit?: number;
-}
-
-export function useDashboardCampaigns(params: UseDashboardCampaignsParams) {
-  const activeOrganization = useActiveOrganization();
-  const orgId = activeOrganization?.data?.id;
-
-  return useQuery({
-    queryKey: QUERY_KEYS.dashboardCampaigns(orgId, params.start, params.end, params.page),
-    queryFn: async () => {
-      const queryParams = new URLSearchParams({
-        start: params.start,
-        end: params.end,
-        page: String(params.page ?? 1),
-        limit: String(params.limit ?? 10),
-      });
-      return get<DashboardCampaignsResponse>(
-        `${ENDPOINTS.DASHBOARD.CAMPAIGNS(orgId!)}?${queryParams}`
       );
     },
     enabled: !!orgId && !!params.start && !!params.end,

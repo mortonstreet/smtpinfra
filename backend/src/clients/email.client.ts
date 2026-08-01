@@ -208,13 +208,7 @@ export const sendMagicLinkOTP = async (to: string, otp: string) => {
               <table role="presentation" style="max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);">
                 <tr>
                   <td style="padding: 48px 40px; text-align: center;">
-                    <table role="presentation" style="margin: 0 auto 32px;">
-                      <tr>
-                        <td style="background-color: #000000; border-radius: 16px; width: 64px; height: 64px; text-align: center; vertical-align: middle;">
-                          <span style="color: #ffffff; font-size: 22px; font-weight: 800; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; letter-spacing: -0.5px;">SI</span>
-                        </td>
-                      </tr>
-                    </table>
+                    <img src="${config.frontendUrl}/email-logo.png" alt="SMTP INFRA" height="56" style="height: 56px; width: auto; display: block; margin: 0 auto 32px;" />
                     <h1 style="margin: 0 0 16px 0; font-size: 28px; font-weight: 700; color: #171717; letter-spacing: -0.5px;">
                       Verification code
                     </h1>

@@ -20,9 +20,6 @@ const getPageName = (pathname: string | null): string => {
 
   const routes: Record<string, string> = {
     "/dashboard": "Dashboard",
-    "/dashboard/campaigns": "Campaigns",
-    "/dashboard/lists": "Lists",
-    "/dashboard/unibox": "Unified Inbox",
     "/dashboard/domains": "Domains",
     "/dashboard/mailboxes": "Mailboxes",
     "/dashboard/servers": "Servers",

@@ -4,7 +4,7 @@
 import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, Settings, LogOut, ChevronDown, Plus, Shield, Palette, ScrollText, Server, Activity, Globe, Mail } from "lucide-react";
+import { LayoutDashboard, Settings, LogOut, ChevronDown, Plus, Shield, Palette, ScrollText, Server, Activity, Globe, Mail, Inbox } from "lucide-react";
 import { LogoIcon, LogoFull } from "@/components/brand";
 import { useOrganizations, useSetActiveOrganizationMutation } from "@/hooks/api/useOrganization";
 import { toast } from "sonner";
@@ -14,6 +14,7 @@ import { useSession } from "@/lib/auth-client";
 // Navigation organized by sections
 const overviewNav = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+  { href: "/dashboard/unibox", label: "Unibox", icon: Inbox },
 ];
 
 const infrastructureNav = [

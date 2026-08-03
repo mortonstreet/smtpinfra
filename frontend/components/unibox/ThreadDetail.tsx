@@ -225,7 +225,7 @@ export function ThreadDetail({
         <div className="border-t p-4 bg-muted/50">
           <Button
             onClick={() => setShowReplyComposer(true)}
-            className="w-full bg-violet-600 hover:bg-violet-700"
+            className="w-full"
           >
             <Reply className="mr-2 h-4 w-4" />
             Reply

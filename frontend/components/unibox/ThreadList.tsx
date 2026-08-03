@@ -179,13 +179,13 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
     }
     if (thread.latestEmailDirection === 'inbound') return 'Reply received';
     if (thread.latestEmailDirection === 'outbound') return 'Email sent';
-    if (hasUnread) return 'Got reply from the lead';
+    if (hasUnread) return 'New reply received';
     if (thread.emailCount > 1) return 'Conversation ongoing';
     return 'Email sent';
   };
 
-  // Get campaign name from thread metadata if available
-  const campaignName = (thread as DBEmailThread & { campaignName?: string }).campaignName || 'Campaign';
+  // Campaign tag only applies to sequencer-originated threads
+  const campaignName = (thread as DBEmailThread & { campaignName?: string }).campaignName;
 
   return (
     <button
@@ -221,6 +221,7 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
       </p>
 
       {/* Campaign Tag */}
+      {campaignName && (
       <div className="mt-2 flex items-center gap-2">
         <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
           <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -229,6 +230,7 @@ function ThreadListItem({ thread, isSelected, onClick }: ThreadListItemProps) {
           {campaignName}
         </span>
       </div>
+      )}
     </button>
   );
 }

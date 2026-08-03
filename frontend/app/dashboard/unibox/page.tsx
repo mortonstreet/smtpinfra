@@ -13,7 +13,7 @@ const VIEW_TITLES: Record<UniboxView, string> = {
   all: 'All',
   inbox: 'Inbox',
   replies: 'Unread Replies',
-  drafts: 'Drafts by Agent',
+  drafts: 'Drafts',
   sent: 'Sent',
   starred: 'Starred',
   archived: 'Archived',

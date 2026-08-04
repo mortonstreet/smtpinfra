@@ -3,7 +3,10 @@ import { config } from '@/config'
 import * as clientRepository from '@/repositories/client.repository'
 import * as infrastructureService from '@/services/infrastructure.service'
 import { shutdownCli } from './shutdown'
-import { ProvisionContaboMailServerRequestSchema } from '@shared/types/src/requests/infrastructure'
+import {
+  AdoptContaboInstanceRequestSchema,
+  ProvisionContaboMailServerRequestSchema,
+} from '@shared/types/src/requests/infrastructure'
 import type {
   ContaboContractPeriod,
   ContaboMailServerProduct,
@@ -20,17 +23,18 @@ import type {
  *
  *   preflight  read-only; reserves nothing, queues nothing, buys nothing
  *   launch     BUYS AN INSTANCE. Requires --yes-purchase.
+ *   adopt      free; takes over an instance that already exists on the account
  *   reinstall  free retry of a failed job, by reinstalling its paid instance
  *   job        print a provisioning job's status and result
  *
- * `launch` and `reinstall` only ENQUEUE work — the purchase is performed by the
+ * `launch`, `adopt` and `reinstall` only ENQUEUE work — the purchase is performed by the
  * ProvisioningWorker running inside the backend process, so `pnpm dev` (or a
  * deployed backend) must be up or the job will sit queued. This script must
  * never call the worker body itself: with the queue also running the job would
  * execute twice and buy two instances.
  */
 
-type Command = 'preflight' | 'launch' | 'reinstall' | 'job'
+type Command = 'preflight' | 'launch' | 'adopt' | 'reinstall' | 'job'
 
 function getArg(name: string) {
   const index = process.argv.findIndex((arg) => arg === `--${name}`)
@@ -157,6 +161,58 @@ async function runLaunch() {
   })
 }
 
+/**
+ * Takes over an instance that already exists on the account. Buys nothing, so
+ * it has no --yes-purchase gate — but it does wipe the instance, which is what
+ * --yes-data-loss covers.
+ */
+async function runAdopt() {
+  const organizationId = requireArg('organization-id')
+  const clientId = requireArg('client-id')
+  const contaboInstanceId = Number(requireArg('contabo-instance-id'))
+  const target = describeTarget()
+
+  if (!Number.isInteger(contaboInstanceId) || contaboInstanceId <= 0) {
+    throw new Error('--contabo-instance-id must be a positive integer')
+  }
+
+  if (!hasFlag('yes-data-loss')) {
+    throw new Error(
+      `Refusing to adopt without --yes-data-loss. This REINSTALLS Contabo instance ${contaboInstanceId}, erasing everything on it. It costs nothing — the instance is already paid for.`,
+    )
+  }
+
+  const client = await clientRepository.findById(organizationId, clientId)
+  if (!client) {
+    throw new Error('Client not found for adopt')
+  }
+
+  const settings = readSettingsArgs()
+  const request = AdoptContaboInstanceRequestSchema.parse({
+    organizationId,
+    clientId,
+    contaboInstanceId,
+    providerId: getArg('provider-id'),
+    name: getArg('name'),
+    hostname: getArg('hostname'),
+    nameserverLabel: getArg('label'),
+    imageId: settings.imageId,
+    sshKeyIds: settings.sshKeyIds,
+    provisionNameservers: settings.provisionNameservers,
+    acknowledgeDataLoss: true,
+  })
+
+  const result = await infrastructureService.adoptContaboInstance(request)
+
+  print({
+    command: 'adopt',
+    target,
+    client: { id: client.id, name: client.name, slug: client.slug },
+    result,
+    next: `Nothing was purchased. The reinstall is performed by the ProvisioningWorker, not by this script — the backend must be running. Watch it with: pnpm --filter backend exec tsx cli/live-contabo-provision.ts job --organization-id ${organizationId} --job-id ${result.job.id}`,
+  })
+}
+
 async function runReinstall() {
   const organizationId = requireArg('organization-id')
   const jobId = requireArg('job-id')
@@ -199,13 +255,15 @@ async function main() {
       return runPreflight()
     case 'launch':
       return runLaunch()
+    case 'adopt':
+      return runAdopt()
     case 'reinstall':
       return runReinstall()
     case 'job':
       return runJob()
     default:
       throw new Error(
-        `Unsupported command: ${command}. Expected preflight | launch | reinstall | job`,
+        `Unsupported command: ${command}. Expected preflight | launch | adopt | reinstall | job`,
       )
   }
 }

@@ -22,6 +22,7 @@ import {
 } from '@/services/mail-server-bootstrap'
 import type { SshTarget } from '@/integrations/ssh.integration'
 import type {
+  AdoptContaboInstanceRequest,
   CreateDeliverabilitySignalRequest,
   DeprovisionHetznerMailServerRequest,
   DeprovisionContaboMailServerRequest,
@@ -1230,30 +1231,16 @@ function buildMailServerNameservers(
   ]
 }
 
-async function getRequiredActiveProvider(
-  organizationId: string,
-  providerName: InfrastructureProviderName,
-) {
-  const provider = await resolveActiveProvider(organizationId, providerName)
-
-  if (!provider) {
-    throw new Error(`Active ${providerName} provider not found`)
-  }
-
-  return provider
-}
-
+/**
+ * Porkbun is deliberately not checked here. It only supplies registrar glue
+ * records, which provisionNameserverAutomation now skips with a reason when
+ * absent — so `provisionNameservers` no longer implies a Porkbun requirement.
+ */
 async function assertHetznerMailServerPreflight({
   organizationId,
-  provisionNameservers,
 }: {
   organizationId: string
-  provisionNameservers: boolean
 }) {
-  if (provisionNameservers) {
-    await getRequiredActiveProvider(organizationId, 'porkbun')
-  }
-
   const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (dnsTargets.length === 0) {
     throw new Error(
@@ -1275,10 +1262,12 @@ async function provisionNameserverAutomation({
   publicIpv6?: string | null
   nameservers: ClientNameserver[]
 }) {
-  const porkbunProvider = await getRequiredActiveProvider(
-    organizationId,
-    'porkbun',
-  )
+  // Optional. Porkbun only writes registrar GLUE records, which are meaningful
+  // solely when the platform zone is registered at Porkbun and the server runs
+  // dedicated nameservers. The publicly authoritative A/AAAA come from
+  // Cloudflare below, so requiring Porkbun here would block public DNS for a
+  // platform zone registered anywhere else.
+  const porkbunProvider = await resolveActiveProvider(organizationId, 'porkbun')
   const dnsHostnames = [
     normalizeHost(hostname),
     ...nameservers.map((nameserver) => normalizeHost(nameserver.host)),
@@ -1346,33 +1335,47 @@ async function provisionNameserverAutomation({
     }
   }
 
-  const porkbunConfig = parseRecord(porkbunProvider.config)
-  const porkbunDomain =
-    parseString(porkbunConfig.domain, config.platformDns.zone) ??
-    config.platformDns.zone
-  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
-  const glueRecords = []
-  const glueIps = [publicIp, publicIpv6].filter((ip): ip is string =>
-    Boolean(ip),
-  )
+  let porkbunResult:
+    | { skipped: true; reason: string }
+    | {
+        domain: string
+        glueRecords: Array<Awaited<ReturnType<typeof porkbun.ensureGlueRecord>>>
+      }
 
-  for (const nameserver of nameservers) {
-    glueRecords.push(
-      await porkbun.ensureGlueRecord(
-        porkbunCredentials,
-        porkbunDomain,
-        nameserver.host,
-        glueIps,
-      ),
+  if (porkbunProvider) {
+    const porkbunConfig = parseRecord(porkbunProvider.config)
+    const porkbunDomain =
+      parseString(porkbunConfig.domain, config.platformDns.zone) ??
+      config.platformDns.zone
+    const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+    const glueRecords = []
+    const glueIps = [publicIp, publicIpv6].filter((ip): ip is string =>
+      Boolean(ip),
     )
+
+    for (const nameserver of nameservers) {
+      glueRecords.push(
+        await porkbun.ensureGlueRecord(
+          porkbunCredentials,
+          porkbunDomain,
+          nameserver.host,
+          glueIps,
+        ),
+      )
+    }
+
+    porkbunResult = { domain: porkbunDomain, glueRecords }
+  } else {
+    porkbunResult = {
+      skipped: true,
+      reason:
+        'No active Porkbun provider configured; registrar glue records were not created. Set them at the registrar by hand if these nameservers are to be delegated to.',
+    }
   }
 
   return {
     cloudflare: cloudflareResult,
-    porkbun: {
-      domain: porkbunDomain,
-      glueRecords,
-    },
+    porkbun: porkbunResult,
   }
 }
 
@@ -1453,35 +1456,50 @@ async function deprovisionNameserverAutomation({
     }
   }
 
-  if (!porkbunProvider) {
-    throw new Error(
-      'Active porkbun provider not found for nameserver glue cleanup',
-    )
-  }
+  // Absent Porkbun is skipped rather than fatal, mirroring the provision side.
+  // Throwing here was strictly worse than on provision: by this point the
+  // instance has already been cancelled, so a failure left the server row and
+  // its DNS records behind, half torn down, over glue records that were never
+  // created when Porkbun was absent at provision time.
+  let porkbunResult:
+    | { skipped: true; reason: string }
+    | {
+        domain: string
+        glueRecords: Array<
+          Awaited<ReturnType<typeof porkbun.deleteGlueRecordIfPresent>>
+        >
+      }
 
-  const porkbunConfig = parseRecord(porkbunProvider.config)
-  const porkbunDomain =
-    parseString(porkbunConfig.domain, config.platformDns.zone) ??
-    config.platformDns.zone
-  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
-  const glueRecords = []
+  if (porkbunProvider) {
+    const porkbunConfig = parseRecord(porkbunProvider.config)
+    const porkbunDomain =
+      parseString(porkbunConfig.domain, config.platformDns.zone) ??
+      config.platformDns.zone
+    const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+    const glueRecords = []
 
-  for (const nameserver of nameservers) {
-    glueRecords.push(
-      await porkbun.deleteGlueRecordIfPresent(
-        porkbunCredentials,
-        porkbunDomain,
-        nameserver.host,
-      ),
-    )
+    for (const nameserver of nameservers) {
+      glueRecords.push(
+        await porkbun.deleteGlueRecordIfPresent(
+          porkbunCredentials,
+          porkbunDomain,
+          nameserver.host,
+        ),
+      )
+    }
+
+    porkbunResult = { domain: porkbunDomain, glueRecords }
+  } else {
+    porkbunResult = {
+      skipped: true,
+      reason:
+        'No active Porkbun provider configured; no registrar glue records were removed. Remove them at the registrar by hand if any were created there.',
+    }
   }
 
   return {
     cloudflare: cloudflareResult,
-    porkbun: {
-      domain: porkbunDomain,
-      glueRecords,
-    },
+    porkbun: porkbunResult,
   }
 }
 
@@ -1921,7 +1939,6 @@ export const provisionHetznerMailServer = async (
     }
     await assertHetznerMailServerPreflight({
       organizationId: data.organizationId,
-      provisionNameservers: data.provisionNameservers,
     })
 
     const namespace = await ensureClientDnsNamespace(
@@ -2477,16 +2494,16 @@ const resolveContaboProvisionSettings = (
  * Every check that can be made before spending money. A Contabo instance is
  * prepaid and non-refundable, so anything that could fail the provision must be
  * caught here rather than after the purchase call.
+ *
+ * Porkbun is not among those checks — see assertHetznerMailServerPreflight.
  */
 async function assertContaboMailServerPreflight({
   organizationId,
-  provisionNameservers,
   credentials,
   settings,
   hostname,
 }: {
   organizationId: string
-  provisionNameservers: boolean
   credentials: contabo.ContaboCredentials
   settings: ContaboProvisionSettings
   /**
@@ -2496,10 +2513,6 @@ async function assertContaboMailServerPreflight({
    */
   hostname: string | null
 }) {
-  if (provisionNameservers) {
-    await getRequiredActiveProvider(organizationId, 'porkbun')
-  }
-
   const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (dnsTargets.length === 0) {
     throw new Error(
@@ -2598,7 +2611,6 @@ export const checkContaboMailServerPreflight = async (data: {
 
   const resolved = await assertContaboMailServerPreflight({
     organizationId: data.organizationId,
-    provisionNameservers: data.provisionNameservers ?? false,
     credentials,
     settings,
     hostname,
@@ -2675,7 +2687,6 @@ export const provisionContaboMailServer = async (
   // Fail fast before creating a job row the user would have to clean up.
   await assertContaboMailServerPreflight({
     organizationId: data.organizationId,
-    provisionNameservers: data.provisionNameservers,
     credentials,
     settings,
     hostname,
@@ -2792,7 +2803,6 @@ export const runContaboMailServerProvisioningJob = async (
     const { publicKeys, imageId, imageName } =
       await assertContaboMailServerPreflight({
         organizationId,
-        provisionNameservers,
         credentials,
         settings,
         hostname,
@@ -3112,6 +3122,160 @@ export const runContaboMailServerProvisioningJob = async (
       job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
       error: message,
     }
+  }
+}
+
+/**
+ * Brings an instance that already exists on the Contabo account under
+ * management, without buying anything. Queues the ordinary provisioning job
+ * with `reinstallInstanceId` set, so the worker reinstalls the mail-stack
+ * cloud-init onto it and runs every downstream step unchanged.
+ *
+ * `reinstallContaboMailServer` recovers a failed job and can only reach an
+ * instance that job recorded. This reaches one the platform has never seen — an
+ * instance bought through the web panel, or left over from an earlier
+ * experiment — which is also the cheapest way to exercise the full pipeline,
+ * since a reinstall is free while a launch is not.
+ */
+export const adoptContaboInstance = async (
+  data: AdoptContaboInstanceRequest,
+) => {
+  const provider = data.providerId
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'contabo')
+
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+  if (provider.provider !== 'contabo') {
+    throw new Error('Selected provider is not Contabo')
+  }
+
+  const client = await clientRepository.findById(
+    data.organizationId,
+    data.clientId,
+  )
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  const providerConfig = parseRecord(provider.config)
+  const settings = resolveContaboProvisionSettings(data, providerConfig)
+  const credentials = decryptContaboCredentials(provider)
+
+  // Confirm the instance exists on this account before anything is reserved.
+  // Adopting wipes it, so a typo'd ID must fail here rather than after a
+  // hostname has been allocated. getInstance throws on a 404 rather than
+  // returning null, so both shapes are translated into one clear message.
+  let instance: contabo.ContaboInstance | null
+  try {
+    instance = await contabo.getInstance(credentials, data.contaboInstanceId)
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) {
+      instance = null
+    } else {
+      throw error
+    }
+  }
+  if (!instance) {
+    throw new Error(
+      `Contabo instance ${data.contaboInstanceId} was not found on this account. Check the ID in the Contabo control panel — adopting reinstalls the instance, so this refuses rather than guessing.`,
+    )
+  }
+
+  // Refuse to reinstall a box already serving mail for this platform.
+  const existingIpv4 = contabo.getPrimaryIpv4(instance)
+  if (existingIpv4) {
+    const existingServer =
+      await serverRepository.findByIpAddressGlobal(existingIpv4)
+    if (existingServer) {
+      throw new Error(
+        `Contabo instance ${data.contaboInstanceId} (${existingIpv4}) is already in server inventory as "${existingServer.hostname}". Deprovision it instead of adopting it.`,
+      )
+    }
+  }
+
+  let hostname: string
+  try {
+    hostname = await allocateHostname(
+      data.organizationId,
+      data.clientId,
+      data.hostname,
+      data.nameserverLabel,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  await assertContaboMailServerPreflight({
+    organizationId: data.organizationId,
+    credentials,
+    settings,
+    hostname,
+  })
+
+  const serverName = data.name || hostname
+
+  let job: DBProvisioningJob
+  try {
+    job = await infrastructureRepository.createProvisioningJob({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      infrastructureProviderId:
+        provider.source === 'settings' ? provider.id : null,
+      serverId: null,
+      type: 'contabo_mail_server',
+      status: 'running',
+      currentStep: 'queued',
+      input: {
+        name: serverName,
+        hostname,
+        nameserverLabel: data.nameserverLabel,
+        providerId: provider.id,
+        imageId: settings.imageId,
+        sshKeyIds: settings.sshKeyIds,
+        provisionNameservers: data.provisionNameservers,
+        clientId: data.clientId,
+        // Presence of this switches the worker from purchase to reinstall, so
+        // no instance is ever bought by an adopt.
+        reinstallInstanceId: data.contaboInstanceId,
+        adopted: true,
+      },
+      result: {},
+      errorMessage: null,
+      startedAt: new Date(),
+      completedAt: null,
+    })
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  await addContaboMailServerProvision(data.organizationId, job.id)
+
+  await createLog({
+    organizationId: data.organizationId,
+    level: 'info',
+    category: 'server',
+    message: `Adopting existing Contabo instance ${data.contaboInstanceId} as ${hostname}`,
+    metadata: {
+      contaboInstanceId: data.contaboInstanceId,
+      clientId: data.clientId,
+      hostname,
+      jobId: job.id,
+    },
+  })
+
+  return {
+    job: mapProvisioningJob(job),
+    queued: true,
+    instanceId: data.contaboInstanceId,
+    hostname,
   }
 }
 

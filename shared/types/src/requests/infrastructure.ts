@@ -187,6 +187,43 @@ export const ProvisionContaboMailServerRequestSchema = z.object({
 })
 
 /**
+ * Brings an instance that already exists on the Contabo account — bought
+ * through the web panel, or left behind by an earlier experiment — under
+ * management, by reinstalling it with the mail-stack cloud-init and running the
+ * normal provisioning pipeline over it.
+ *
+ * Distinct from ReinstallContaboMailServerRequest, which recovers a *failed
+ * job* and reads the instance ID from that job's result. This one takes the
+ * instance ID directly, so it works for an instance the platform has never
+ * seen. Nothing is purchased either way; both wipe the instance, hence the
+ * shared acknowledgement.
+ */
+export const AdoptContaboInstanceRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
+  contaboInstanceId: z.number().int().positive(),
+  providerId: z.string().optional(),
+  name: z.string().trim().min(1).optional(),
+  hostname: z.string().trim().min(1).optional(),
+  nameserverLabel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(48)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*$/, {
+      message: 'Use letters, numbers, and hyphens only',
+    })
+    .optional(),
+  imageId: z.string().trim().min(1).optional(),
+  sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
+  acknowledgeDataLoss: z.literal(true, {
+    message:
+      'You must acknowledge that reinstalling erases everything on the instance',
+  }),
+  provisionNameservers: z.boolean().default(false),
+})
+
+/**
  * Retries a provision that failed AFTER the instance was purchased, by
  * reinstalling the existing (already paid for) instance rather than buying a
  * replacement. Free, but it wipes the instance, hence the acknowledgement.
@@ -270,6 +307,9 @@ export type ProvisionContaboMailServerRequest = z.infer<
 >
 export type DeprovisionContaboMailServerRequest = z.infer<
   typeof DeprovisionContaboMailServerRequestSchema
+>
+export type AdoptContaboInstanceRequest = z.infer<
+  typeof AdoptContaboInstanceRequestSchema
 >
 export type ReinstallContaboMailServerRequest = z.infer<
   typeof ReinstallContaboMailServerRequestSchema

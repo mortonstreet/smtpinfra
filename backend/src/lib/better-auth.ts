@@ -75,6 +75,19 @@ export const auth = betterAuth({
           await sendMagicLinkOTP(email, otp)
         } catch (error) {
           if (error instanceof TransactionalEmailError) {
+            // Local development usually has no working email provider, which
+            // would otherwise make login impossible: the OTP is already stored,
+            // but a thrown error stops the UI advancing to the code entry step.
+            // Log the code and continue instead. Never do this outside
+            // development — it would put a valid credential in the logs.
+            if (config.nodeEnv === 'development') {
+              logger.warn(
+                { email, otp },
+                'Email delivery failed; logging login OTP because NODE_ENV=development',
+              )
+              return
+            }
+
             logger.error(
               { email, error: error.cause ?? error.message },
               'Unable to send login OTP email',

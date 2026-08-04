@@ -611,7 +611,7 @@ export default function LaunchContaboModal({
 
                 <Field
                   label="Product"
-                  description="Product IDs are validated against the live Contabo catalogue during preflight."
+                  description="Contabo exposes no product catalogue, so an invalid product is only rejected by the purchase call itself (which costs nothing)."
                 >
                   <div className="grid gap-3 md:grid-cols-2">
                     {CONTABO_MAIL_SERVER_PRODUCTS.map((productId) => {

@@ -51,11 +51,13 @@
       cap but **unverified against Contabo** — only a real launch settles it.
 
 ### Confirmed API gaps
-- [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,
-      so a product ID cannot be validated before purchase — only the purchase
-      call itself rejects a bad one. A rejected create costs nothing, so this is
-      acceptable, but it is a real difference from the image check, which is
-      validated up front.
+- [x] **There is no product catalogue endpoint.** `/v1/compute/products` was
+      never a real path — I invented it. In Contabo's spec `products` appears
+      only as prose and as a `productIds` *filter* on the instance list; there is
+      no ProductsApi. So a product ID cannot be validated before purchase. It is
+      constrained by the request schema's enum instead, and an invalid one is
+      rejected by the purchase call, which costs nothing.
+
 - [x] **The published PTR paths are wrong; the real ones return 500.**
       api.contabo.com documents `/v1/dns/ptr` (singular). That 404s. Contabo's
       own client (`contabo/cntb` v1.7, `openapi/api/openapi.yaml`) uses the

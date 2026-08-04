@@ -144,15 +144,6 @@ const server = createServer(async (req, res) => {
   }
 
   // ---- Products / images (preflight lookups) ----
-  // The live API 404s this endpoint — mirrored so the code path that tolerates
-  // a missing product catalogue is exercised rather than assumed.
-  if (path === '/v1/compute/products') {
-    return json(res, 404, {
-      message: 'Cannot GET /v1/compute/products',
-      statusCode: 404,
-    })
-  }
-
   if (path === '/v1/compute/images') {
     // Real IDs and ordering taken from the live catalogue. The variant images
     // come FIRST on purpose: a naive substring match returns ubuntu-24.04-cpanel

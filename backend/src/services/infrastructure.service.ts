@@ -2529,10 +2529,14 @@ async function assertContaboMailServerPreflight({
     )
   }
 
-  // Validate the product and image against this account's live catalogue. Both
-  // are account-specific, and getting either wrong is only discovered after the
+  // Resolve the image against the live catalogue. Image IDs are
+  // account-specific, and getting one wrong is only discovered after the
   // instance has been bought — which is not refundable.
-  await contabo.assertProductAvailable(credentials, settings.productId)
+  //
+  // Products are NOT checked here: Contabo exposes no product catalogue
+  // endpoint at all (`productIds` exists only as a filter on the instance
+  // list). The product is constrained by the request schema's enum instead,
+  // and an invalid one is rejected by the purchase call, which costs nothing.
   const image = await contabo.resolveImageId(credentials, settings.imageId)
 
   return { publicKeys, imageId: image.imageId, imageName: image.name }

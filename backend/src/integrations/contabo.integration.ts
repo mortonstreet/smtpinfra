@@ -216,12 +216,6 @@ export async function verifyCredentials(
   }
 }
 
-export interface ContaboProduct {
-  productId?: string
-  name?: string
-  [key: string]: unknown
-}
-
 export interface ContaboImage {
   imageId?: string
   name?: string
@@ -229,29 +223,6 @@ export interface ContaboImage {
   version?: string
   standardImage?: boolean
   [key: string]: unknown
-}
-
-/**
- * NOTE: verified against the live API — `/v1/compute/products` returns 404.
- * Contabo does not appear to expose a product catalogue, so this returns an
- * empty list rather than throwing, and product validation degrades to a no-op.
- * Kept in case the endpoint appears later.
- */
-export async function listProducts(
-  credentials: ContaboCredentials,
-): Promise<ContaboProduct[]> {
-  try {
-    const response = await apiRequest<ContaboEnvelope<ContaboProduct>>(
-      credentials,
-      '/v1/compute/products?size=100',
-    )
-    return response.data ?? []
-  } catch (error) {
-    const status = (error as { status?: number }).status
-    if (status === 404) return []
-    logger.warn({ error }, 'Contabo product listing failed')
-    return []
-  }
 }
 
 /**
@@ -356,37 +327,6 @@ export async function resolveImageId(
 
   throw new Error(
     `Contabo image "${requested}" was not found. Available images include: ${available}`,
-  )
-}
-
-/**
- * Confirms the product exists before purchase — when Contabo lets us. The
- * catalogue endpoint 404s on the live API, so in practice this is a no-op and
- * an invalid product is only caught by the purchase call itself.
- */
-export async function assertProductAvailable(
-  credentials: ContaboCredentials,
-  productId: string,
-): Promise<void> {
-  const products = await listProducts(credentials)
-  if (products.length === 0) {
-    logger.warn(
-      { productId },
-      'Contabo product catalogue unavailable; product cannot be validated before purchase',
-    )
-    return
-  }
-
-  if (products.some((product) => product.productId === productId)) return
-
-  const available = products
-    .map((product) => product.productId)
-    .filter(Boolean)
-    .slice(0, 20)
-    .join(', ')
-
-  throw new Error(
-    `Contabo product "${productId}" is not available on this account. Available product IDs: ${available}`,
   )
 }
 

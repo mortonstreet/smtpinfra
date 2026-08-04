@@ -794,7 +794,7 @@ function ContaboProviderCard() {
                 ))}
               </select>
               <p className="mt-1 text-xs text-muted-foreground">
-                Validated against the live Contabo catalogue during preflight.
+                Contabo publishes no product catalogue API; verify the ID on their site.
               </p>
             </div>
             <div>

@@ -36,6 +36,10 @@ import {
   type ProvisioningJob,
 } from '@/hooks/api/useInfrastructure'
 import {
+  useTestServerProvisioning,
+  type ServerProvisioningResult,
+} from '@/hooks/api/useServers'
+import {
   Field,
   OptionCard,
   ProgressStage,
@@ -157,12 +161,18 @@ export default function LaunchContaboModal({
 }: LaunchContaboModalProps) {
   const [form, setForm] = useState<FormState>(() => initialForm(clientId))
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
+  const [verification, setVerification] = useState<{
+    status: 'idle' | 'running' | 'done'
+    result?: ServerProvisioningResult
+    error?: string
+  }>({ status: 'idle' })
 
   const { data: clients } = useClients()
   const { data: providers, isLoading: providersLoading } =
     useInfrastructureProviders()
   const provision = useProvisionContaboMailServer()
   const reinstall = useReinstallContaboMailServer()
+  const testProvisioning = useTestServerProvisioning()
 
   // Poll while a job is in flight — the worker, not this request, does the work.
   // Note both hooks unwrap to plain arrays, not { providers } / { jobs }.
@@ -239,7 +249,30 @@ export default function LaunchContaboModal({
   const handleClose = () => {
     setForm(initialForm(clientId))
     setActiveJobId(null)
+    setVerification({ status: 'idle' })
     onClose()
+  }
+
+  /**
+   * Runs the same provider-agnostic post-launch checks the Hetzner flow uses:
+   * SSH handoff, sudo, mailbox helper scripts, mail stack health, PowerDNS and
+   * reverse DNS. On Contabo the reverse DNS check is the one that catches the
+   * manual PTR step being skipped.
+   */
+  const handleVerify = async () => {
+    const serverId = activeJob?.serverId
+    if (!serverId) return
+    setVerification({ status: 'running' })
+    try {
+      const result = await testProvisioning.mutateAsync(serverId)
+      setVerification({ status: 'done', result })
+    } catch (error) {
+      setVerification({
+        status: 'done',
+        error:
+          error instanceof Error ? error.message : 'Verification failed to run',
+      })
+    }
   }
 
   const handleReinstall = async () => {
@@ -421,6 +454,68 @@ export default function LaunchContaboModal({
                       </p>
                     </div>
                   </div>
+                </div>
+              ) : null}
+
+              {/*
+                A completed job means the server was created, not that it works.
+                These checks run over SSH against the live box, and include a
+                real reverse DNS lookup — the only thing that catches Contabo's
+                manual PTR step being skipped.
+              */}
+              {activeJob?.status === 'completed' && activeJob.serverId ? (
+                <div className="space-y-3 rounded-lg border border-border p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="font-semibold text-foreground">
+                        Verify the server
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Checks SSH, sudo, mailbox scripts, the mail stack,
+                        PowerDNS and reverse DNS on the live server.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleVerify}
+                      disabled={verification.status === 'running'}
+                      className="inline-flex items-center gap-2 rounded-md border border-border px-3 py-2 text-sm font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {verification.status === 'running'
+                        ? 'Checking…'
+                        : 'Run checks'}
+                    </button>
+                  </div>
+
+                  {verification.error ? (
+                    <p className="text-sm text-destructive">
+                      {verification.error}
+                    </p>
+                  ) : null}
+
+                  {verification.result ? (
+                    <div className="space-y-2">
+                      {verification.result.steps.map((step) => (
+                        <div
+                          key={step.step}
+                          className={cn(
+                            'rounded-md border px-3 py-2 text-sm',
+                            step.success
+                              ? 'border-green-200 bg-green-50 text-green-900'
+                              : 'border-destructive/30 bg-destructive/5 text-destructive',
+                          )}
+                        >
+                          <span className="font-medium">
+                            {step.step.replace(/_/g, ' ')}
+                          </span>
+                          <span className="ml-2 text-xs">
+                            {step.success ? step.detail : step.error}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 

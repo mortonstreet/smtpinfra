@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { promises as dnsPromises } from 'node:dns'
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
@@ -101,6 +102,7 @@ export interface ServerProvisioningTestStep {
     | 'mail_health'
     | 'powerdns'
     | 'authoritative_dns'
+    | 'reverse_dns'
   success: boolean
   detail?: string
   error?: string
@@ -2868,6 +2870,73 @@ export const getServerMailHealth = async (
   }
 }
 
+/**
+ * Checks that reverse DNS actually resolves to the server's hostname, by
+ * querying it rather than trusting that a provider API call succeeded.
+ *
+ * This matters twice over: Contabo has no working reverse DNS API, so PTR is
+ * set by hand and nothing else would notice if that were skipped; and on any
+ * provider a PTR can be set and then quietly not propagate. Mail is rejected
+ * when PTR is missing or mismatched, so this is checked rather than assumed.
+ *
+ * Only the reverse direction is asserted. Full forward-confirmation also needs
+ * the hostname to resolve back to the IP, which is reported separately as a
+ * detail rather than failing the step, since platform DNS may still be
+ * propagating right after a launch.
+ */
+const verifyReverseDns = async (
+  ipAddress: string,
+  expectedHostname: string,
+): Promise<ServerProvisioningTestStep> => {
+  const normalize = (value: string) =>
+    value.trim().toLowerCase().replace(/\.+$/, '')
+  const expected = normalize(expectedHostname)
+
+  try {
+    const names = await dnsPromises.reverse(ipAddress)
+    const matched = names.some((name) => normalize(name) === expected)
+
+    if (!matched) {
+      return {
+        step: 'reverse_dns',
+        success: false,
+        error: `PTR for ${ipAddress} is ${
+          names.map(normalize).join(', ') || '(empty)'
+        }, expected ${expected}. Mail will be rejected until this matches.`,
+      }
+    }
+
+    // Forward-confirm where we can, but do not fail on it.
+    let forwardDetail = ''
+    try {
+      const forward = await dnsPromises.resolve(expected)
+      forwardDetail = forward.includes(ipAddress)
+        ? ' Forward-confirmed.'
+        : ` Note: ${expected} does not currently resolve to ${ipAddress}, so forward confirmation fails.`
+    } catch {
+      forwardDetail = ` Note: ${expected} does not resolve yet, so forward confirmation fails.`
+    }
+
+    return {
+      step: 'reverse_dns',
+      success: true,
+      detail: `PTR for ${ipAddress} resolves to ${expected}.${forwardDetail}`,
+    }
+  } catch (error) {
+    const code = (error as { code?: string }).code
+    return {
+      step: 'reverse_dns',
+      success: false,
+      error:
+        code === 'ENOTFOUND' || code === 'ENODATA'
+          ? `No PTR record exists for ${ipAddress}. Set it to ${expected} — mail is rejected without it.`
+          : `Could not look up PTR for ${ipAddress}: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+    }
+  }
+}
+
 export const testServerProvisioning = async (
   organizationId: string,
   serverId: string,
@@ -3183,6 +3252,13 @@ export const testServerProvisioning = async (
     await checkAdvertisedNameserverReachability(nameservers)
   if (authoritativeDnsStep) {
     steps.push(authoritativeDnsStep)
+  }
+
+  // Verified last, and by querying DNS rather than trusting a provider API
+  // response. On Contabo the PTR is a manual step, so this is the only thing
+  // that catches it being skipped.
+  if (server.ipAddress) {
+    steps.push(await verifyReverseDns(server.ipAddress, server.hostname))
   }
 
   return finalizeProvisioningResult({

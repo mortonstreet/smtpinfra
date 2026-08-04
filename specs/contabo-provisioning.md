@@ -28,6 +28,12 @@
       retry (free)" action on the failed job in the wizard
 - [x] Launch wizard with a purchase acknowledgement gate
 - [x] Local mock Contabo API for testing without spending money
+- [x] Reverse DNS **verified by querying DNS**, not by trusting a provider API
+      response — added as a `reverse_dns` step in `testServerProvisioning`, so it
+      covers Hetzner too
+- [x] Post-launch verification in the Contabo wizard, reusing the same
+      provider-agnostic checks as Hetzner (SSH, sudo, mailbox scripts,
+      mail_health, PowerDNS, reverse DNS)
 
 ### Verified against the live API (read-only, 2026-08-04)
 - [x] Four-value OAuth2 password grant is required — `client_credentials` is disabled
@@ -41,7 +47,9 @@
 ### Confirmed API gaps
 - [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,
       so a product ID cannot be validated before purchase — only the purchase
-      call itself rejects a bad one.
+      call itself rejects a bad one. A rejected create costs nothing, so this is
+      acceptable, but it is a real difference from the image check, which is
+      validated up front.
 - [x] **The published PTR paths are wrong; the real ones return 500.**
       api.contabo.com documents `/v1/dns/ptr` (singular). That 404s. Contabo's
       own client (`contabo/cntb` v1.7, `openapi/api/openapi.yaml`) uses the

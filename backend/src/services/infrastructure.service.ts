@@ -1056,6 +1056,53 @@ export const setHetznerReverseDnsForIp = async (
   }
 }
 
+/**
+ * Sets reverse DNS using whichever provider owns the IP. Reverse DNS is the one
+ * part of the DNS flow that is provider-specific, so this dispatches rather than
+ * assuming Hetzner. Falls back to trying both when the provider is unknown,
+ * since a caller may only have the IP.
+ */
+export const setReverseDnsForIp = async (
+  organizationId: string,
+  ipAddress: string,
+  hostname: string,
+  provider?: string | null,
+) => {
+  if (provider === 'contabo') {
+    const contaboProvider = await resolveActiveProvider(
+      organizationId,
+      'contabo',
+    )
+    if (!contaboProvider) {
+      return {
+        success: false,
+        skipped: true,
+        error: 'No active Contabo provider is configured',
+      }
+    }
+
+    const credentials = decryptContaboCredentials(contaboProvider)
+    const instance = await contabo.findInstanceByIpv4(credentials, ipAddress)
+    if (!instance) {
+      return {
+        success: false,
+        skipped: true,
+        error: `No Contabo instance found with IPv4 ${ipAddress}`,
+      }
+    }
+
+    const result = await contabo.setPtrRecord(credentials, ipAddress, hostname)
+    return {
+      success: result.success,
+      skipped: false,
+      contaboInstanceId: instance.instanceId,
+      ...(result.error ? { error: result.error } : {}),
+    }
+  }
+
+  return setHetznerReverseDnsForIp(organizationId, ipAddress, hostname)
+}
+
 export const ensureClientDnsNamespace = async (
   organizationId: string,
   clientId: string,

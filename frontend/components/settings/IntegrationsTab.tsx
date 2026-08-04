@@ -2,12 +2,18 @@
 
 import { useState } from 'react'
 import Image from 'next/image'
-import { ExternalLink } from 'lucide-react'
+import { ExternalLink, Server } from 'lucide-react'
 import {
+  CONTABO_CONTRACT_PERIODS,
+  CONTABO_MAIL_SERVER_PRODUCTS,
+  CONTABO_PRODUCT_DETAILS,
+  CONTABO_REGION_DETAILS,
+  CONTABO_REGIONS,
   getAllowedHetznerLocationsForServerType,
   HETZNER_LOCATION_DETAILS,
   HETZNER_LOCATION_IDS,
   isHetznerMailServerType,
+  normalizeContaboRegion,
   normalizeHetznerLocationForServerType,
   type HetznerMailServerType,
 } from '@shared/types'
@@ -500,6 +506,369 @@ function HetznerProviderCard() {
               disabled={isEnvironmentBacked || upsertProvider.isPending}
             >
               {upsertProvider.isPending ? 'Saving...' : 'Save Hetzner'}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleVerify}
+              disabled={!provider?.id || verifyProvider.isPending}
+            >
+              {verifyProvider.isPending ? 'Testing...' : 'Test Connection'}
+            </Button>
+            {isConnected && !isEnvironmentBacked && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleDisable}
+                disabled={upsertProvider.isPending}
+              >
+                Disable
+              </Button>
+            )}
+          </div>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function ContaboProviderCard() {
+  const { data: providers, isLoading } = useInfrastructureProviders()
+  const upsertProvider = useUpsertInfrastructureProvider()
+  const verifyProvider = useVerifyInfrastructureProvider()
+  const provider =
+    providers?.find((item) => item.provider === 'contabo' && item.isActive) ??
+    providers?.find((item) => item.provider === 'contabo')
+
+  // Contabo authenticates with an OAuth2 password grant, so it needs four
+  // values rather than the single token every other provider here uses.
+  const [clientId, setClientId] = useState('')
+  const [clientSecret, setClientSecret] = useState('')
+  const [apiUser, setApiUser] = useState('')
+  const [apiPassword, setApiPassword] = useState('')
+  const [defaultProductId, setDefaultProductId] = useState('V153')
+  const [defaultRegion, setDefaultRegion] = useState('US-east')
+  const [defaultPeriod, setDefaultPeriod] = useState('1')
+  const [defaultSshKeyIds, setDefaultSshKeyIds] = useState('')
+  const [editedFields, setEditedFields] = useState<Record<string, boolean>>({})
+
+  const isConnected = Boolean(provider?.isActive && provider?.hasApiKey)
+  const isEnvironmentBacked = isEnvironmentProvider(provider)
+
+  const productValue = editedFields.defaultProductId
+    ? defaultProductId
+    : parseProviderString(provider, 'defaultProductId', 'V153')
+  const regionValue = normalizeContaboRegion(
+    editedFields.defaultRegion
+      ? defaultRegion
+      : parseProviderString(provider, 'defaultRegion', 'US-east'),
+  )
+  const periodValue = editedFields.defaultPeriod
+    ? defaultPeriod
+    : parseProviderString(provider, 'defaultPeriod', '1')
+  const sshKeyIdsValue = editedFields.defaultSshKeyIds
+    ? defaultSshKeyIds
+    : parseProviderSshKeys(provider)
+
+  const hasAllNewCredentials =
+    clientId.trim() && clientSecret.trim() && apiUser.trim() && apiPassword.trim()
+
+  const handleSave = () => {
+    if (!hasAllNewCredentials && !provider?.hasApiKey) {
+      toast.error(
+        'Enter the Contabo client ID, client secret, API user, and API password',
+      )
+      return
+    }
+
+    upsertProvider.mutate(
+      {
+        provider: 'contabo',
+        name: 'default',
+        clientId: clientId.trim() || undefined,
+        clientSecret: clientSecret.trim() || undefined,
+        apiUser: apiUser.trim() || undefined,
+        apiPassword: apiPassword.trim() || undefined,
+        isActive: true,
+        config: {
+          defaultProductId: productValue,
+          defaultRegion: regionValue,
+          defaultPeriod: Number(periodValue) || 1,
+          defaultSshKeyIds: parseSshKeyIds(sshKeyIdsValue),
+        },
+      },
+      {
+        onSuccess: () => {
+          toast.success('Contabo API settings saved')
+          setClientId('')
+          setClientSecret('')
+          setApiUser('')
+          setApiPassword('')
+          setEditedFields({})
+        },
+        onError: (error) => {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'Failed to save Contabo settings',
+          )
+        },
+      },
+    )
+  }
+
+  const handleVerify = () => {
+    if (!provider?.id) {
+      toast.error('Save Contabo credentials first')
+      return
+    }
+
+    verifyProvider.mutate(provider.id, {
+      onSuccess: (result) => {
+        if (result.valid) {
+          toast.success(result.message || 'Contabo credentials verified')
+        } else {
+          toast.error(
+            result.error || result.message || 'Contabo verification failed',
+          )
+        }
+      },
+      onError: (error) => {
+        toast.error(
+          error instanceof Error ? error.message : 'Contabo verification failed',
+        )
+      },
+    })
+  }
+
+  const handleDisable = () => {
+    if (!provider?.id) return
+
+    upsertProvider.mutate(
+      {
+        provider: 'contabo',
+        name: provider.name,
+        isActive: false,
+      },
+      {
+        onSuccess: () => toast.success('Contabo provider disabled'),
+        onError: (error) => {
+          toast.error(
+            error instanceof Error
+              ? error.message
+              : 'Failed to disable Contabo provider',
+          )
+        },
+      },
+    )
+  }
+
+  const credentialPlaceholder = (label: string) =>
+    isEnvironmentBacked
+      ? 'Managed by Coolify env'
+      : provider?.hasApiKey
+        ? 'Leave blank to keep current'
+        : label
+
+  return (
+    <Card title="Contabo VPS">
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">
+          Connect Contabo so SMTPInfra can purchase mail-ready servers. Unlike
+          Hetzner, Contabo instances are prepaid for a fixed term and are not
+          refundable.
+        </p>
+
+        <div className="rounded-lg border border-border p-4">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <span
+                className="flex h-10 w-10 items-center justify-center rounded-md"
+                style={{ backgroundColor: '#0a9d4f' }}
+              >
+                <Server className="h-5 w-5 text-white" />
+              </span>
+              <div>
+                <h4 className="text-lg font-semibold text-foreground">
+                  Contabo
+                </h4>
+                <p className="text-sm text-muted-foreground">
+                  Create an API credential in the Customer Control Panel, then
+                  set an API password.
+                </p>
+                <a
+                  href="https://api.contabo.com/"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                >
+                  Contabo API guide
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              </div>
+            </div>
+            <span
+              className={`flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium ${
+                isConnected
+                  ? 'bg-green-100 text-green-700'
+                  : 'bg-muted text-muted-foreground'
+              }`}
+            >
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  isConnected ? 'bg-green-500' : 'bg-muted-foreground'
+                }`}
+              />
+              {providerStatusLabel(isLoading, isConnected, isEnvironmentBacked)}
+            </span>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            <Input
+              label={provider?.hasApiKey ? 'Replace Client ID' : 'Client ID'}
+              placeholder={credentialPlaceholder('Paste Contabo client ID')}
+              disabled={isEnvironmentBacked}
+              value={clientId}
+              onChange={(event) => setClientId(event.target.value)}
+            />
+            <Input
+              label={
+                provider?.hasApiKey ? 'Replace Client Secret' : 'Client Secret'
+              }
+              type="password"
+              placeholder={credentialPlaceholder('Paste Contabo client secret')}
+              disabled={isEnvironmentBacked}
+              value={clientSecret}
+              onChange={(event) => setClientSecret(event.target.value)}
+            />
+            <Input
+              label={provider?.hasApiKey ? 'Replace API User' : 'API User'}
+              placeholder={credentialPlaceholder('you@example.com')}
+              disabled={isEnvironmentBacked}
+              value={apiUser}
+              onChange={(event) => setApiUser(event.target.value)}
+            />
+            <Input
+              label={
+                provider?.hasApiKey ? 'Replace API Password' : 'API Password'
+              }
+              type="password"
+              placeholder={credentialPlaceholder('Paste Contabo API password')}
+              disabled={isEnvironmentBacked}
+              value={apiPassword}
+              onChange={(event) => setApiPassword(event.target.value)}
+            />
+            <Input
+              label="Default SSH Secret IDs"
+              placeholder="1, 2"
+              disabled={isEnvironmentBacked}
+              value={sshKeyIdsValue}
+              onChange={(event) => {
+                setDefaultSshKeyIds(event.target.value)
+                setEditedFields((current) => ({
+                  ...current,
+                  defaultSshKeyIds: true,
+                }))
+              }}
+            />
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground">
+                Default Product
+              </label>
+              <select
+                value={productValue}
+                disabled={isEnvironmentBacked}
+                onChange={(event) => {
+                  setDefaultProductId(event.target.value)
+                  setEditedFields((current) => ({
+                    ...current,
+                    defaultProductId: true,
+                  }))
+                }}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+              >
+                {CONTABO_MAIL_SERVER_PRODUCTS.map((productId) => (
+                  <option key={productId} value={productId}>
+                    {CONTABO_PRODUCT_DETAILS[productId].name}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Validated against the live Contabo catalogue during preflight.
+              </p>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground">
+                Default Region
+              </label>
+              <select
+                value={regionValue}
+                disabled={isEnvironmentBacked}
+                onChange={(event) => {
+                  setDefaultRegion(event.target.value)
+                  setEditedFields((current) => ({
+                    ...current,
+                    defaultRegion: true,
+                  }))
+                }}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+              >
+                {CONTABO_REGIONS.map((regionId) => (
+                  <option key={regionId} value={regionId}>
+                    {CONTABO_REGION_DETAILS[regionId].name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-sm font-medium text-foreground">
+                Default Contract Term
+              </label>
+              <select
+                value={periodValue}
+                disabled={isEnvironmentBacked}
+                onChange={(event) => {
+                  setDefaultPeriod(event.target.value)
+                  setEditedFields((current) => ({
+                    ...current,
+                    defaultPeriod: true,
+                  }))
+                }}
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+              >
+                {CONTABO_CONTRACT_PERIODS.map((period) => (
+                  <option key={period} value={String(period)}>
+                    {period} month{period === 1 ? '' : 's'}
+                  </option>
+                ))}
+              </select>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Prepaid and non-refundable. Longer terms cost less per month.
+              </p>
+            </div>
+          </div>
+
+          {isEnvironmentBacked && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Loaded from backend environment variables. Manage this credential
+              in Coolify.
+            </p>
+          )}
+
+          {provider?.lastVerifiedAt && (
+            <p className="mt-3 text-xs text-muted-foreground">
+              Last verified:{' '}
+              {new Date(provider.lastVerifiedAt).toLocaleString()}
+            </p>
+          )}
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              onClick={handleSave}
+              disabled={isEnvironmentBacked || upsertProvider.isPending}
+            >
+              {upsertProvider.isPending ? 'Saving...' : 'Save Contabo'}
             </Button>
             <Button
               variant="outline"
@@ -1106,6 +1475,7 @@ export default function IntegrationsTab() {
           </div>
         </Card>
         <HetznerProviderCard />
+        <ContaboProviderCard />
         <CloudflareProviderCard />
         <PorkbunProviderCard />
       </div>
@@ -1165,6 +1535,7 @@ export default function IntegrationsTab() {
       </Card>
 
       <HetznerProviderCard />
+      <ContaboProviderCard />
       <CloudflareProviderCard />
       <PorkbunProviderCard />
     </div>

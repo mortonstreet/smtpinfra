@@ -15,7 +15,7 @@ import {
 } from '@/services/dns-provision.service'
 import {
   publishPlatformARecord,
-  setHetznerReverseDnsForIp,
+  setReverseDnsForIp,
 } from '@/services/infrastructure.service'
 import {
   MAIL_HEALTH_SCRIPT,
@@ -2488,15 +2488,27 @@ export const updateServer = async (
   return server
 }
 
+/** Providers whose servers we created and must tear down through their API. */
+export const MANAGED_PROVIDERS = new Set(['hetzner', 'contabo'])
+
+export const managedProviderDeleteError = (provider: string) => {
+  const label = provider.charAt(0).toUpperCase() + provider.slice(1)
+  return `Use ${label} deprovisioning to remove managed ${label} servers`
+}
+
+export const isManagedProviderDeleteError = (message: string) =>
+  /^Use \w+ deprovisioning to remove managed \w+ servers$/.test(message)
+
 export const deleteServer = async (
   organizationId: string,
   serverId: string,
 ) => {
   const server = await serverRepository.findById(organizationId, serverId)
-  if (server?.provider === 'hetzner') {
-    throw new Error(
-      'Use Hetzner deprovisioning to remove managed Hetzner servers',
-    )
+  // Providers we provisioned own live infrastructure that a plain inventory
+  // delete would orphan. For Contabo that also means continuing to pay for an
+  // instance nobody is tracking, so both must go through deprovisioning.
+  if (server?.provider && MANAGED_PROVIDERS.has(server.provider)) {
+    throw new Error(managedProviderDeleteError(server.provider))
   }
   const deleted = await serverRepository.remove(organizationId, serverId)
 
@@ -3326,10 +3338,11 @@ export const bootstrapExistingServer = async (
 
   if (data.setReverseDns) {
     try {
-      const ptr = await setHetznerReverseDnsForIp(
+      const ptr = await setReverseDnsForIp(
         data.organizationId,
         server.ipAddress,
         server.hostname,
+        server.provider,
       )
       steps.push({
         step: 'reverse_dns',

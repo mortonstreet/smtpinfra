@@ -20,7 +20,10 @@ import {
   useBootstrapServer,
   type Server as ServerType,
 } from '@/hooks/api/useServers'
-import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
+import {
+  useDeprovisionHetznerMailServer,
+  useDeprovisionContaboMailServer,
+} from '@/hooks/api/useInfrastructure'
 import { useClients } from '@/hooks/api/useSettings'
 import {
   connectionResultStatus,
@@ -193,7 +196,9 @@ function ServerCard({
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
               >
                 <Trash2 className="h-4 w-4" />
-                {server.provider === 'hetzner' ? 'Deprovision' : 'Delete'}
+                {server.provider === 'hetzner' || server.provider === 'contabo'
+                  ? 'Deprovision'
+                  : 'Delete'}
               </button>
             </div>
           )}
@@ -278,6 +283,7 @@ export default function ServersPage() {
   const { data: clients } = useClients()
   const deleteServer = useDeleteServer()
   const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
+  const deprovisionContaboServer = useDeprovisionContaboMailServer()
   const testConnection = useTestServerConnection()
   const bootstrapServer = useBootstrapServer()
   const clientMap = new Map(
@@ -300,7 +306,9 @@ export default function ServersPage() {
     visibleServerIds.length > 0 &&
     selectedVisibleIds.length === visibleServerIds.length
   const anyDeletionPending =
-    deleteServer.isPending || deprovisionHetznerServer.isPending
+    deleteServer.isPending ||
+    deprovisionHetznerServer.isPending ||
+    deprovisionContaboServer.isPending
 
   const handleSelectOne = (id: string, selected: boolean) => {
     setSelectedIds((current) =>
@@ -325,6 +333,17 @@ export default function ServersPage() {
         if (server.provider === 'hetzner') {
           const result = await deprovisionHetznerServer.mutateAsync({
             serverId: server.id,
+          })
+          if ('error' in result) {
+            failed.push({ id: server.id, message: `${server.hostname}: ${result.error}` })
+            continue
+          }
+        } else if (server.provider === 'contabo') {
+          // Must go through deprovisioning, otherwise the paid instance is
+          // orphaned and keeps billing after the inventory row is gone.
+          const result = await deprovisionContaboServer.mutateAsync({
+            serverId: server.id,
+            acknowledgeNoRefund: true,
           })
           if ('error' in result) {
             failed.push({ id: server.id, message: `${server.hostname}: ${result.error}` })

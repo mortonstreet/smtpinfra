@@ -159,8 +159,7 @@ export const deleteServerController: AuthRequestHandler<
   } catch (error) {
     if (
       error instanceof Error &&
-      error.message ===
-        'Use Hetzner deprovisioning to remove managed Hetzner servers'
+      serverService.isManagedProviderDeleteError(error.message)
     ) {
       return res.status(409).json({ error: error.message })
     }

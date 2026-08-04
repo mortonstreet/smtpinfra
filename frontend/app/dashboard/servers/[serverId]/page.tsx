@@ -40,7 +40,10 @@ import {
   type ServerProvisioningResult,
 } from '@/hooks/api/useServers'
 import { useExportSmartleadCsv } from '@/hooks/api/useMailboxes'
-import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
+import {
+  useDeprovisionHetznerMailServer,
+  useDeprovisionContaboMailServer,
+} from '@/hooks/api/useInfrastructure'
 import { useServerConnectionLogs } from '@/hooks/api/useLogs'
 import { useClients } from '@/hooks/api/useSettings'
 import { ServerLogsList, LogDetailModal } from '@/components/logs'
@@ -374,6 +377,7 @@ export default function ServerDetailPage() {
   })
   const deleteServer = useDeleteServer()
   const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
+  const deprovisionContaboServer = useDeprovisionContaboMailServer()
   const testConnection = useTestServerConnection()
   const testProvisioning = useTestServerProvisioning()
   const bootstrapServer = useBootstrapServer()
@@ -487,6 +491,18 @@ export default function ServerDetailPage() {
           return
         }
         toast.success('Hetzner server deprovisioned successfully')
+      } else if (server.provider === 'contabo') {
+        const result = await deprovisionContaboServer.mutateAsync({
+          serverId,
+          acknowledgeNoRefund: true,
+        })
+        if ('error' in result) {
+          toast.error(result.error)
+          return
+        }
+        toast.success(
+          'Contabo server deprovisioned — billing stops at the end of the paid term',
+        )
       } else {
         await deleteServer.mutateAsync(serverId)
         toast.success('Server deleted successfully')
@@ -1814,22 +1830,35 @@ export default function ServerDetailPage() {
                     all domains and inboxes first, then tear down the live VPS,
                     helper DNS, and inventory together.
                   </p>
+                ) : server.provider === 'contabo' ? (
+                  <p className="mb-3 text-xs text-muted-foreground">
+                    Managed Contabo servers use a full deprovision flow. Remove
+                    all domains and inboxes first. Cancelling stops billing only
+                    at the end of the prepaid term — there is no refund.
+                  </p>
                 ) : null}
                 <button
                   onClick={() => setIsDeleteDialogOpen(true)}
                   disabled={
-                    deleteServer.isPending || deprovisionHetznerServer.isPending
+                    deleteServer.isPending ||
+                    deprovisionHetznerServer.isPending ||
+                    deprovisionContaboServer.isPending
                   }
                   className="flex items-center gap-2 px-4 py-2 text-sm border border-destructive text-destructive rounded-lg hover:bg-destructive/10 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
-                  {deprovisionHetznerServer.isPending || deleteServer.isPending
-                    ? server.provider === 'hetzner'
+                  {deprovisionHetznerServer.isPending ||
+                  deprovisionContaboServer.isPending ||
+                  deleteServer.isPending
+                    ? server.provider === 'hetzner' ||
+                      server.provider === 'contabo'
                       ? 'Deprovisioning...'
                       : 'Deleting...'
                     : server.provider === 'hetzner'
                       ? 'Deprovision Hetzner Server'
-                      : 'Delete Server'}
+                      : server.provider === 'contabo'
+                        ? 'Deprovision Contabo Server'
+                        : 'Delete Server'}
                 </button>
               </div>
             </div>
@@ -1879,7 +1908,11 @@ export default function ServerDetailPage() {
           isOpen={isDeleteDialogOpen && Boolean(server)}
           onClose={() => setIsDeleteDialogOpen(false)}
           servers={server ? [server] : []}
-          isPending={deleteServer.isPending || deprovisionHetznerServer.isPending}
+          isPending={
+            deleteServer.isPending ||
+            deprovisionHetznerServer.isPending ||
+            deprovisionContaboServer.isPending
+          }
           onConfirm={async () => {
             await handleDeleteServer()
           }}

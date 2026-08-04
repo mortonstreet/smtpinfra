@@ -14,6 +14,12 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 
+/** Providers we provisioned, which must be torn down through their API. */
+const MANAGED_PROVIDERS = ['hetzner', 'contabo']
+
+const isManagedProvider = (provider?: string | null) =>
+  Boolean(provider && MANAGED_PROVIDERS.includes(provider))
+
 function toCount(value: unknown): number {
   const parsed =
     typeof value === 'number'
@@ -42,13 +48,19 @@ export default function ServerDeleteConfirmModal({
 }: ServerDeleteConfirmModalProps) {
   const [confirmationText, setConfirmationText] = useState('')
 
+  // Providers we provisioned own live infrastructure, so they must be torn down
+  // through their API rather than just dropped from inventory.
   const managedServers = useMemo(
-    () => servers.filter((server) => server.provider === 'hetzner'),
+    () => servers.filter((server) => isManagedProvider(server.provider)),
     [servers],
   )
   const unmanagedServers = useMemo(
-    () => servers.filter((server) => server.provider !== 'hetzner'),
+    () => servers.filter((server) => !isManagedProvider(server.provider)),
     [servers],
+  )
+  const hasContabo = useMemo(
+    () => managedServers.some((server) => server.provider === 'contabo'),
+    [managedServers],
   )
   const blockedServers = useMemo(
     () =>
@@ -67,7 +79,7 @@ export default function ServerDeleteConfirmModal({
 
   const title =
     servers.length === 1
-      ? servers[0]?.provider === 'hetzner'
+      ? isManagedProvider(servers[0]?.provider)
         ? 'Deprovision server'
         : 'Delete server'
       : managedServers.length === servers.length
@@ -76,9 +88,9 @@ export default function ServerDeleteConfirmModal({
 
   const description =
     managedServers.length > 0 && unmanagedServers.length > 0
-      ? 'Hetzner-managed servers will be fully deprovisioned. Any non-Hetzner servers in this selection will be removed from inventory only.'
+      ? 'Provider-managed servers will be fully deprovisioned. Any unmanaged servers in this selection will be removed from inventory only.'
       : managedServers.length > 0
-        ? 'This removes the live Hetzner VPS, helper DNS/glue records, and then the inventory record.'
+        ? 'This removes the live VPS, helper DNS/glue records, and then the inventory record.'
         : 'This removes the selected server records from inventory.'
 
   const handleConfirm = async () => {
@@ -127,6 +139,12 @@ export default function ServerDeleteConfirmModal({
                 </p>
               </div>
             </div>
+            {hasContabo ? (
+              <p className="text-sm text-amber-700">
+                Contabo instances are prepaid. Cancelling stops billing only at
+                the end of the paid term — no refund is issued for the remainder.
+              </p>
+            ) : null}
           </div>
 
           <div className="space-y-3">
@@ -135,7 +153,7 @@ export default function ServerDeleteConfirmModal({
             </p>
             <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
               {servers.map((server) => {
-                const isManaged = server.provider === 'hetzner'
+                const isManaged = isManagedProvider(server.provider)
                 const isBlocked =
                   isManaged &&
                   (toCount(server.domainCount) > 0 ||
@@ -164,7 +182,7 @@ export default function ServerDeleteConfirmModal({
                         </p>
                         <p className="mt-1 text-xs text-muted-foreground">
                           {isManaged
-                            ? 'Hetzner managed'
+                            ? `${server.provider} managed`
                             : server.provider || 'Inventory only'}
                           {' • '}
                           {toCount(server.domainCount)} domains
@@ -192,7 +210,7 @@ export default function ServerDeleteConfirmModal({
                     {isBlocked ? (
                       <p className="mt-2 text-xs text-destructive">
                         Remove all domains and inboxes before deprovisioning this
-                        Hetzner server.
+                        server.
                       </p>
                     ) : null}
                   </div>
@@ -212,7 +230,7 @@ export default function ServerDeleteConfirmModal({
             />
             {hasBlockers ? (
               <p className="text-sm text-destructive">
-                One or more selected Hetzner servers still have domains or inboxes attached.
+                One or more selected managed servers still have domains or inboxes attached.
               </p>
             ) : null}
           </div>

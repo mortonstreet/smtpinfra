@@ -642,20 +642,29 @@ export async function setPtrRecord(
   //   PUT  /v1/dns/ptrs/{ipAddress}   body { ptr }
   //   POST /v1/dns/ptrs               body { ptr, ip, ttl }
   //
-  // Update is tried first, then create, since a fresh IP has no record yet.
-  const attempts: Array<{ method: 'PUT' | 'POST'; path: string; body: string }> =
-    [
-      {
-        method: 'PUT',
-        path: `/v1/dns/ptrs/${encodeURIComponent(ipAddress)}`,
-        body: JSON.stringify({ ptr: hostname }),
-      },
-      {
-        method: 'POST',
-        path: '/v1/dns/ptrs',
-        body: JSON.stringify({ ptr: hostname, ip: ipAddress, ttl: 3600 }),
-      },
-    ]
+  // The IPv4/IPv6 split matters and is documented in the spec:
+  //   IPv4 — a PTR always exists already (Contabo pre-populates
+  //          vmdXXXXXX.contaboserver.net), so it can only be EDITED. POST and
+  //          DELETE are explicitly IPv6-only.
+  //   IPv6 — no default record, so it must be CREATED, and `ttl` is required.
+  //
+  // Minimum TTL is 14400 per Contabo's panel docs; 86400 keeps clear of it.
+  // A successful edit returns 204 No Content, so there is no body to parse.
+  const isIpv6 = ipAddress.includes(':')
+  const updateAttempt = {
+    method: 'PUT' as const,
+    path: `/v1/dns/ptrs/${encodeURIComponent(ipAddress)}`,
+    body: JSON.stringify({ ptr: hostname }),
+  }
+  const createAttempt = {
+    method: 'POST' as const,
+    path: '/v1/dns/ptrs',
+    body: JSON.stringify({ ip: ipAddress, ptr: hostname, ttl: 86400 }),
+  }
+
+  // IPv6: create first, falling back to edit if a record already exists.
+  // IPv4: edit only — creating is rejected by the API.
+  const attempts = isIpv6 ? [createAttempt, updateAttempt] : [updateAttempt]
 
   const errors: string[] = []
   let apiUnavailable = false

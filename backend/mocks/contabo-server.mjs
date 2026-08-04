@@ -288,29 +288,46 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { message: `Cannot ${method} ${path}`, statusCode: 404 })
   }
 
-  // Accepts both the documented ?ip= query form and the legacy path form.
-  const ptrPathMatch = path.match(/^\/v1\/dns\/ptrs?\/(.+)$/)
-  const ptrIp = ptrPathMatch
-    ? decodeURIComponent(ptrPathMatch[1])
-    : path === '/v1/dns/ptrs' || path === '/v1/dns/ptr'
-      ? body.ip || url.searchParams.get('ip')
-      : null
-  if (ptrIp) {
-    const ip = ptrIp
-    if (method === 'PUT' || method === 'POST') {
+  // Mirrors the real spec's IPv4/IPv6 asymmetry:
+  //   IPv4 -> PUT /v1/dns/ptrs/{ip} only (a record always pre-exists)
+  //   IPv6 -> POST /v1/dns/ptrs to create; PUT to edit
+  // POST with an IPv4 address is rejected, as the API documents it IPv6-only.
+  const ptrPathMatch = path.match(/^\/v1\/dns\/ptrs\/(.+)$/)
+
+  if (ptrPathMatch && (method === 'PUT' || method === 'GET' || method === 'DELETE')) {
+    const ip = decodeURIComponent(ptrPathMatch[1])
+    if (method === 'PUT') {
+      if (!body.ptr) return json(res, 400, { message: 'ptr is required' })
       state.ptrRecords.set(ip, body.ptr)
-      console.log(`[mock-contabo] PTR ${ip} -> ${body.ptr}`)
-      return json(res, 200, envelope({ ip, ptr: body.ptr }))
+      console.log(`[mock-contabo] PTR (edit) ${ip} -> ${body.ptr}`)
+      res.writeHead(204); return res.end()   // real API returns 204 No Content
     }
     if (method === 'GET') {
       const ptr = state.ptrRecords.get(ip)
       if (!ptr) return json(res, 404, { message: 'PTR not found' })
-      return json(res, 200, envelope({ ip, ptr }))
+      return json(res, 200, envelope({ ip, ptr, ttl: 86400 }))
     }
-    if (method === 'DELETE') {
-      state.ptrRecords.delete(ip)
-      return json(res, 204, {})
+    if (!ip.includes(':')) {
+      return json(res, 400, { message: 'Only IPv6 PTR records can be deleted' })
     }
+    state.ptrRecords.delete(ip)
+    res.writeHead(204); return res.end()
+  }
+
+  if (path === '/v1/dns/ptrs' && method === 'POST') {
+    const ip = body.ip
+    if (!ip || !body.ptr || !body.ttl) {
+      return json(res, 400, { message: 'ip, ptr and ttl are required' })
+    }
+    if (!String(ip).includes(':')) {
+      return json(res, 400, { message: 'Only IPv6 PTR records can be created' })
+    }
+    if (Number(body.ttl) < 14400) {
+      return json(res, 400, { message: 'ttl must be at least 14400' })
+    }
+    state.ptrRecords.set(ip, body.ptr)
+    console.log(`[mock-contabo] PTR (create) ${ip} -> ${body.ptr}`)
+    return json(res, 200, envelope({ ip, ptr: body.ptr, ttl: body.ttl }))
   }
 
   return json(res, 404, { message: `No mock route for ${method} ${path}` })

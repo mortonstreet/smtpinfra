@@ -41,35 +41,45 @@
       call itself rejects a bad one.
 - [x] **The published PTR paths are wrong; the real ones return 500.**
       api.contabo.com documents `/v1/dns/ptr` (singular). That 404s. Contabo's
-      own generated client (`contabo/cntb`, `openapi/docs/DNSApi.md`) uses the
+      own client (`contabo/cntb` v1.7, `openapi/api/openapi.yaml`) uses the
       **plural** form, which does route:
 
       ```
-      PUT  /v1/dns/ptrs/{ipAddress}   body { ptr }
-      POST /v1/dns/ptrs               body { ptr, ip, ttl }
-      GET  /v1/dns/ptrs/{ipAddress}
+      GET    /v1/dns/ptrs                 list (needs ?ips= or customerId)
+      POST   /v1/dns/ptrs                 create — IPv6 ONLY, body { ip, ptr, ttl }
+      GET    /v1/dns/ptrs/{ipAddress}     single record
+      PUT    /v1/dns/ptrs/{ipAddress}     edit  — body { ptr }, returns 204
+      DELETE /v1/dns/ptrs/{ipAddress}     IPv6 ONLY
       ```
 
-      Against a live account the plural paths return **500 "Internal Server
-      Error, retry or contact support"** — the same as `/v1/dns/zones` and
-      `/v1/dns/zones/audits`. So the routes exist and the DNS service itself is
-      failing, rather than the endpoints being absent.
+      **The IPv4/IPv6 asymmetry is operationally important.** An IPv4 PTR always
+      exists already (Contabo pre-populates `vmdXXXXXX.contaboserver.net`), so it
+      can only be *edited* with PUT — create and delete are IPv6-only. IPv6 has
+      no default record, so it must be *created* with POST, and `ttl` is
+      required with a documented minimum of 14400.
 
-      The client now uses the plural paths and payloads from `cntb`. Verified
-      against a mock with PTR enabled: both IPv4 and IPv6 records are set
-      correctly, so **provisioning will start setting PTR automatically with no
-      code change once Contabo fixes the service.**
+      Against a live account **every** plural path returns 500 "Internal Server
+      Error, retry or contact support" — including `?ips=` and the single-record
+      form, so this is not a missing-parameter problem. `/v1/dns/zones` and
+      `/v1/dns/zones/audits` behave the same. The routes exist; the DNS service
+      is failing. **Worth a Contabo support ticket** — the response says so.
 
-      Until then PTR must be set by hand in the Customer Control Panel, and the
-      job completes with a warning naming the IPs and hostname.
-      **This is worth a Contabo support ticket** — the 500 response explicitly
-      says to contact support.
+      The client dispatches on IP family and uses the cntb payloads, verified
+      against a mock that enforces the same rules: IPv4 set via PUT, IPv6 via
+      POST. So **PTR will start being set automatically once Contabo fixes the
+      service**, with no code change.
+
+- [x] `cntb` ships the DNS client but exposes **no `dns`/`ptr` subcommand**, and
+      the Terraform provider has had an open rDNS feature request since 2024 —
+      so the Go SDK is currently the only programmatic path.
 
 ### Remaining
 - [x] SSH secret created — `secretId=439897` ("dev"), holding the provisioning
       public key. Note the LIST endpoint omits `value`; only
       `GET /v1/secrets/{id}` returns the key, so each secret is re-fetched.
 - [ ] End-to-end live launch: boot, key-only SSH, `smtpinfra-mail-health`, manual PTR, test send
+- [ ] Gate SMTP cutover on an actual `dig -x <ip> @ns1.contabo.net` check rather
+      than on the API's 204 — PTR propagation is not instant
 - [ ] Setup fee and 1-month pricing — only visible at checkout
 - [ ] Optional: Contabo cloud firewall support (currently host-level ufw only)
 

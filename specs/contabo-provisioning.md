@@ -1,7 +1,8 @@
 # Contabo Provisioning Feature Spec
 
 **Module Owner:** This session
-**Status:** In Progress — implemented and tested against a mock; live launch not yet run
+**Status:** Blocked on Contabo — feature complete and green against a mock; the
+live launch cannot deliver mail until Contabo's reverse DNS works (support ticket open)
 **Dependencies:** servers.md (server inventory, mail bootstrap), settings.md (infrastructure providers)
 **Sidebar Section:** Infrastructure
 
@@ -93,14 +94,78 @@
       so the Go SDK is currently the only programmatic path.
 
 ### Remaining
-- [x] SSH secret created — `secretId=439897` ("dev"), holding the provisioning
-      public key. Note the LIST endpoint omits `value`; only
-      `GET /v1/secrets/{id}` returns the key, so each secret is re-fetched.
-- [ ] End-to-end live launch: boot, key-only SSH, `smtpinfra-mail-health`, manual PTR, test send
-- [ ] Gate SMTP cutover on an actual `dig -x <ip> @ns1.contabo.net` check rather
-      than on the API's 204 — PTR propagation is not instant
-- [ ] Setup fee and 1-month pricing — only visible at checkout
-- [ ] Optional: Contabo cloud firewall support (currently host-level ufw only)
+
+**Blocked on Contabo (support ticket open)**
+- [ ] Reverse DNS. Neither the API nor the control panel can set a PTR on this
+      account. Mail is rejected without one, so no Contabo server can send until
+      this is resolved. The code already handles both outcomes: it attempts PTR
+      on every launch and falls back to a warning naming the IPs and hostname.
+
+**Needs one real purchase (~1 month, cheapest product)**
+- [ ] `POST /v1/compute/instances` has never been executed. Everything below is
+      unverified because of it:
+  - [ ] the cloud-init actually booting the mail stack on Contabo's Ubuntu image
+  - [ ] `userData` size — ours is ~27.8 KB raw / ~37 KB base64, and Contabo
+        documents no limit. Under Hetzner's 32 KB cap, but untested here. If a
+        lower undocumented limit exists it only surfaces after purchase.
+  - [ ] the real status lifecycle (`manual_provisioning`, `pending_payment`)
+  - [ ] reinstall and cancel against a live instance
+  - [ ] setup fee and true 1-month price, both only shown at checkout
+
+**Config before going live**
+- [ ] `PLATFORM_DNS_ZONE` is `smtpinfra.com`, which the dev account cannot
+      manage. Point it at a controlled zone (e.g. `goopbob.pro`) or generated
+      hostnames will be unresolvable.
+- [ ] `PDNS_TARGETS` points at the local dev container. A live launch needs a
+      real, SSH-reachable PowerDNS host.
+
+**Nice to have**
+- [ ] Gate SMTP cutover on a real `dig -x` check rather than an API 204 —
+      PTR propagation is not instant
+- [ ] Contabo cloud firewall support (host-level ufw covers it today)
+
+---
+
+## Working on this locally
+
+```bash
+docker compose up -d                 # postgres, redis, rbl-monitor, powerdns
+pnpm --filter backend mock:contabo   # mock Contabo API on :877
+pnpm dev                             # backend :8000, frontend :3000
+```
+
+`backend/.env` points `CONTABO_API_BASE_URL` and `CONTABO_AUTH_URL` at the mock,
+and `PDNS_TARGETS` at the `dev-powerdns` container, so the whole flow runs
+without spending money. `MOCK_CONTABO_PTR_SUPPORTED=true` on the mock exercises
+the PTR success path; by default it reproduces the live 404/500 behaviour.
+
+Two traps worth knowing, both of which cost time in the original session:
+
+- The backend runs BullMQ workers **in-process**. Stopping `pnpm dev` on Windows
+  leaves `tsx` children alive, and their workers keep draining the queue with
+  stale env. Check with
+  `Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -like '*server.ts*' }`
+  before starting a new one. Never call the worker body directly in a test while
+  the queue is also running — the job executes twice and buys two instances.
+- `.husky/pre-commit` runs `pnpm validate`, which runs `next build` into the same
+  `.next` the dev server uses. **Stop the frontend before committing** or the
+  Turbopack cache corrupts.
+
+---
+
+## A note on Contabo's documentation
+
+`api.contabo.com` has been wrong three separate times during this work:
+
+| Claim | Reality |
+|---|---|
+| PTR at `/v1/dns/ptr` | it is `/v1/dns/ptrs` (plural) |
+| Contract periods 1, 12, 24 | actually 1, 3, 6, 12 — 24 does not exist |
+| (implied a product catalogue) | no products endpoint exists at all |
+
+**Treat [contabo/cntb](https://github.com/contabo/cntb) as the source of truth.**
+Its `openapi/api/openapi.yaml` and `openapi/docs/*.md` are generated from the
+real spec and have been correct every time the web docs were not.
 
 ### Key Files
 - `backend/src/integrations/contabo.integration.ts` — API client

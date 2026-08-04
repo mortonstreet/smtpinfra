@@ -537,35 +537,27 @@ export async function findInstanceByIpv4(
 }
 
 /**
- * The exact PTR request body is not published in Contabo's public spec, so this
- * tries the documented edit path first and falls back to create. PTR failures
- * are reported to the caller rather than thrown, because by this point the
- * instance has already been paid for and losing it over a PTR retry would be
+ * PTR failures are reported to the caller rather than thrown: by this point the
+ * instance has already been paid for, and losing it over a PTR retry would be
  * worse than surfacing a warning.
  */
 export const CONTABO_MANUAL_PTR_MESSAGE =
   "Contabo's DNS API did not accept the reverse DNS update, so the PTR record must be set manually in the Contabo Customer Control Panel before sending — mail is rejected without it."
 
 /**
- * Attempts to set reverse DNS. The correct routes are the PLURAL `/v1/dns/ptrs`
- * forms used by Contabo's own client — the singular paths on api.contabo.com
- * 404. Checked against a live account:
+ * Sets reverse DNS. The correct routes are the PLURAL `/v1/dns/ptrs` forms used
+ * by Contabo's own client; the singular `/v1/dns/ptr` on api.contabo.com still
+ * 404s, as do `/v1/compute/instances/{id}/rdns`, `/v1/reverse-dns` and
+ * `/v1/ips`.
  *
- *   /v1/dns/ptrs             500 "Internal Server Error, retry or contact support"
- *                                — every form, including ?ips= and the single-
- *                                record path, so this is not a missing-parameter
- *                                problem
- *   /v1/dns/zones            500, same
- *   /v1/dns/ptr (singular)   404 — route genuinely absent
- *   /v1/compute/instances/{id}/rdns, /v1/reverse-dns, /v1/ips   404
+ * Contabo's DNS service returned 500 on every plural path for a period, which is
+ * why the manual-PTR fallback below exists. It was restored on 2026-08-04 and
+ * verified end to end against live instance 203485857: reads 200, IPv4 PUT 204,
+ * IPv6 PUT 204, with the change confirmed by re-reading each record.
  *
- * So the routes are right and the DNS service itself is failing, which means
- * this should start working with no change here once Contabo fixes it. That is
- * why the call is still attempted rather than skipped.
- *
- * A 404 or 5xx is reported as `manualRequired` so the caller can surface a
- * clear instruction instead of a confusing error. Never throws — by the time
- * this runs the instance has already been paid for.
+ * A 404 or 5xx is still reported as `manualRequired` so the caller can surface a
+ * clear instruction instead of a confusing error if the service regresses. Never
+ * throws — by the time this runs the instance has already been paid for.
  */
 export async function setPtrRecord(
   credentials: ContaboCredentials,
@@ -585,11 +577,14 @@ export async function setPtrRecord(
   //   PUT  /v1/dns/ptrs/{ipAddress}   body { ptr }
   //   POST /v1/dns/ptrs               body { ptr, ip, ttl }
   //
-  // The IPv4/IPv6 split matters and is documented in the spec:
+  // The IPv4/IPv6 split, as verified against a live instance:
   //   IPv4 — a PTR always exists already (Contabo pre-populates
-  //          vmdXXXXXX.contaboserver.net), so it can only be EDITED. POST and
-  //          DELETE are explicitly IPv6-only.
-  //   IPv6 — no default record, so it must be CREATED, and `ttl` is required.
+  //          vmiXXXXXXX.contaboserver.net), so it can only be EDITED. POST is
+  //          rejected with 400 "Please enter a valid IP v6 address".
+  //   IPv6 — Contabo's spec says there is no default record, but in practice one
+  //          IS pre-populated: POST returns 409 "Entry PTR Record is not unique
+  //          by ip" and PUT returns 204. So edit first here too, and keep create
+  //          as the fallback for an IP that genuinely has no record yet.
   //
   // Minimum TTL is 14400 per Contabo's panel docs; 86400 keeps clear of it.
   // A successful edit returns 204 No Content, so there is no body to parse.
@@ -605,9 +600,11 @@ export async function setPtrRecord(
     body: JSON.stringify({ ip: ipAddress, ptr: hostname, ttl: 86400 }),
   }
 
-  // IPv6: create first, falling back to edit if a record already exists.
+  // IPv6: edit first, falling back to create for an IP with no existing record.
+  // Ordered this way because the pre-populated record is the common case, and
+  // create-first spent a guaranteed 409 on every launch before succeeding.
   // IPv4: edit only — creating is rejected by the API.
-  const attempts = isIpv6 ? [createAttempt, updateAttempt] : [updateAttempt]
+  const attempts = isIpv6 ? [updateAttempt, createAttempt] : [updateAttempt]
 
   const errors: string[] = []
   let apiUnavailable = false

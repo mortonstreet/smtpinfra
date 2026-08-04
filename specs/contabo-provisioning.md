@@ -1,8 +1,9 @@
 # Contabo Provisioning Feature Spec
 
 **Module Owner:** This session
-**Status:** Blocked on Contabo — feature complete and green against a mock; the
-live launch cannot deliver mail until Contabo's reverse DNS works (support ticket open)
+**Status:** Unblocked — reverse DNS was restored by Contabo on 2026-08-04 and is
+verified working end to end. Feature complete and green against a mock; the one
+remaining unknown is the purchase call itself, which has never been executed.
 **Dependencies:** servers.md (server inventory, mail bootstrap), settings.md (infrastructure providers)
 **Sidebar Section:** Infrastructure
 
@@ -78,28 +79,40 @@ live launch cannot deliver mail until Contabo's reverse DNS works (support ticke
       no default record, so it must be *created* with POST, and `ttl` is
       required with a documented minimum of 14400.
 
-      Against a live account **every** plural path returns 500 "Internal Server
-      Error, retry or contact support" — including `?ips=` and the single-record
-      form, so this is not a missing-parameter problem. `/v1/dns/zones` and
-      `/v1/dns/zones/audits` behave the same. The routes exist; the DNS service
-      is failing. **Worth a Contabo support ticket** — the response says so.
-
-      The client dispatches on IP family and uses the cntb payloads, verified
-      against a mock that enforces the same rules: IPv4 set via PUT, IPv6 via
-      POST. So **PTR will start being set automatically once Contabo fixes the
-      service**, with no code change.
+      Every plural path returned 500 "Internal Server Error" for a period —
+      including `?ips=` and the single-record form, so it was not a
+      missing-parameter problem. **Contabo restored the service on 2026-08-04**
+      and it now works; see "Reverse DNS, verified" below.
 
 - [x] `cntb` ships the DNS client but exposes **no `dns`/`ptr` subcommand**, and
       the Terraform provider has had an open rDNS feature request since 2024 —
       so the Go SDK is currently the only programmatic path.
 
-### Remaining
+### Reverse DNS, verified (2026-08-04)
 
-**Blocked on Contabo (support ticket open)**
-- [ ] Reverse DNS. Neither the API nor the control panel can set a PTR on this
-      account. Mail is rejected without one, so no Contabo server can send until
-      this is resolved. The code already handles both outcomes: it attempts PTR
-      on every launch and falls back to a warning naming the IPs and hostname.
+Contabo restored the DNS service. Confirmed against live instance `203485857`
+(`169.58.123.153` / `2a02:c207:2348:5857::1`), reads first and then writes, with
+every value restored to its baseline afterwards:
+
+| Call | Result |
+|---|---|
+| `GET /v1/dns/ptrs`, `?ips=`, `/{ip}`, `/v1/dns/zones` | 200 (all were 500) |
+| `PUT /v1/dns/ptrs/{ipv4}` | 204, confirmed by re-read |
+| `POST /v1/dns/ptrs` with an IPv4 | 400 "Please enter a valid IP v6 address" |
+| `POST /v1/dns/ptrs` with the IPv6 | 409 "Entry PTR Record is not unique by ip" |
+| `PUT /v1/dns/ptrs/{ipv6}` | 204, confirmed by re-read |
+| `GET /v1/dns/ptr` (singular) | 404 — still absent, docs still wrong |
+
+**This corrected the spec's IPv6 claim.** It said IPv6 has no default record and
+must be created with POST. Contabo pre-populates *both* families with
+`vmiXXXXXXX.contaboserver.net`, so POST returns 409 and only PUT works.
+`setPtrRecord` now edits first for IPv6 too, keeping create as the fallback for
+an IP with no record — previously it spent a guaranteed 409 on every launch.
+
+Still unverified: whether a PTR change **propagates to public DNS** promptly. A
+204 is not proof, which is why the `dig -x` gate below is still open.
+
+### Remaining
 
 **Needs one real purchase (~1 month, cheapest product)**
 - [ ] `POST /v1/compute/instances` has never been executed. Everything below is
@@ -111,6 +124,13 @@ live launch cannot deliver mail until Contabo's reverse DNS works (support ticke
   - [ ] the real status lifecycle (`manual_provisioning`, `pending_payment`)
   - [ ] reinstall and cancel against a live instance
   - [ ] setup fee and true 1-month price, both only shown at checkout
+
+  Note that the account already carries one instance, bought through the web
+  panel rather than by this code: `203485857` / `vmi3485857`, V153 "Cloud VPS 4
+  (2026) (no setup)", **region EU** (not the `US-east` default), Ubuntu 24.04,
+  running. It is not in server inventory. It is the source of the live
+  observations above, and reinstalling it is free — so it may be a cheaper way
+  to exercise the cloud-init and `userData` size questions than buying another.
 
 **Config before going live**
 - [ ] `PLATFORM_DNS_ZONE` is `smtpinfra.com`, which the dev account cannot
@@ -134,10 +154,26 @@ pnpm --filter backend mock:contabo   # mock Contabo API on :877
 pnpm dev                             # backend :8000, frontend :3000
 ```
 
-`backend/.env` points `CONTABO_API_BASE_URL` and `CONTABO_AUTH_URL` at the mock,
-and `PDNS_TARGETS` at the `dev-powerdns` container, so the whole flow runs
-without spending money. `MOCK_CONTABO_PTR_SUPPORTED=true` on the mock exercises
-the PTR success path; by default it reproduces the live 404/500 behaviour.
+`backend/.env` now always holds the **live** credentials. Mock mode is a
+separate, layered override:
+
+```bash
+cp backend/.env.mock.example backend/.env.mock   # -> mock
+rm backend/.env.mock                             # -> live
+```
+
+`.env.mock` is loaded before `.env` by `backend/src/lib/load-env.ts`, and dotenv
+never overwrites an already-set key, so its values win and `.env` fills in the
+rest. Switching to the mock therefore never overwrites real credentials — which
+is exactly how a previous set was lost. Set `ENV_FILE` to use a different
+override file.
+
+The default direction is deliberate: a stray `.env.mock` routes you to the mock,
+where nothing can be bought. The failure worth engineering against is the
+opposite one. Check which you are on — the CLI prints `"isLive": true|false`.
+
+`MOCK_CONTABO_PTR_SUPPORTED=true` on the mock exercises the PTR success path; by
+default it reproduces the historical 404/500 behaviour.
 
 Two traps worth knowing, both of which cost time in the original session:
 
@@ -168,10 +204,13 @@ Two traps worth knowing, both of which cost time in the original session:
 | PTR at `/v1/dns/ptr` | it is `/v1/dns/ptrs` (plural) |
 | Contract periods 1, 12, 24 | actually 1, 3, 6, 12 — 24 does not exist |
 | (implied a product catalogue) | no products endpoint exists at all |
+| IPv6 has no default PTR, so POST it | one IS pre-populated; POST 409s, only PUT works |
 
 **Treat [contabo/cntb](https://github.com/contabo/cntb) as the source of truth.**
 Its `openapi/api/openapi.yaml` and `openapi/docs/*.md` are generated from the
-real spec and have been correct every time the web docs were not.
+real spec and have been correct every time the web docs were not — with one
+exception, the IPv6 PTR row above, where even `cntb` disagreed with the live API.
+Where it matters and it is free to check, prefer a read-only probe over any doc.
 
 ---
 

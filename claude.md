@@ -386,7 +386,26 @@ API_URL=https://...
 ### Local Development
 - Copy `.env.example` to `.env`
 - Use Docker Compose for Postgres and Redis
-- Never commit `.env` files
+- Never commit `.env` files — and never commit editor swapfiles of them either;
+  a vim `.env.swp` contains the file's full text, secrets included
+
+### Layered env: never overwrite real credentials to test locally
+`backend/src/lib/load-env.ts` loads `backend/.env.mock` **before** `backend/.env`.
+dotenv does not overwrite an already-set key, so `.env.mock` wins and `.env`
+fills in the rest.
+
+```bash
+cp backend/.env.mock.example backend/.env.mock   # point at local mocks
+rm backend/.env.mock                             # back to live
+```
+
+`.env` therefore always holds the real values, and switching to a mock is
+creating or deleting a file rather than editing credentials in place. Set
+`ENV_FILE` to use a different override file.
+
+The default direction is deliberate: a stray `.env.mock` sends you to a mock,
+where nothing can be purchased. The failure mode worth engineering against is
+silently transacting against a live provider account.
 
 ---
 

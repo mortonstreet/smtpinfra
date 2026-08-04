@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import { db } from '@/lib/db'
 
 async function main() {

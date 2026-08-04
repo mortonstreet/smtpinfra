@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import * as serverService from '@/services/server.service'
 
 type CliOptions = {

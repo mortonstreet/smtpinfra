@@ -4,7 +4,7 @@
  *
  * Requires DATABASE_URL and REDIS_URL env vars (reads from .env automatically).
  */
-import 'dotenv/config'
+import '@/lib/load-env'
 import { Queue } from 'bullmq'
 import { ImapSyncEventType, QueueName } from '@/types/queues'
 import { config } from '@/config'

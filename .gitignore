@@ -8,6 +8,14 @@ __pycache__/
 .env
 .env.local
 .env*.local
+# Local mock overrides. The .example template IS committed.
+.env.mock
+!.env.mock.example
+# Editor swapfiles of the above. A vim .env.swp holds the file's full contents,
+# including secrets — backend/.env.swp reached the repo exactly this way.
+*.swp
+*.swo
+*~
 
 
 .nx/cache

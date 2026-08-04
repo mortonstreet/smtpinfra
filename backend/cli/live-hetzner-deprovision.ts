@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'

@@ -1,7 +1,6 @@
-import dotenv from 'dotenv'
+// Layered loader (.env.mock over .env) rather than a bare dotenv.config().
+import '@/lib/load-env'
 import { z } from 'zod'
-
-dotenv.config()
 
 const optionalPositiveInt = z.preprocess(
   (value) => (typeof value === 'string' && !value.trim() ? undefined : value),

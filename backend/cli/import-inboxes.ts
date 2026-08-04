@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { parse } from 'csv-parse/sync'

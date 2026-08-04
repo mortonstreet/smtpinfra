@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import { shutdownCli } from './shutdown'
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'

@@ -1,4 +1,4 @@
-import 'dotenv/config'
+import '@/lib/load-env'
 import { config } from '@/config'
 import * as clientRepository from '@/repositories/client.repository'
 import * as infrastructureRepository from '@/repositories/infrastructure.repository'

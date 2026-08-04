@@ -150,6 +150,12 @@ Two traps worth knowing, both of which cost time in the original session:
 - `.husky/pre-commit` runs `pnpm validate`, which runs `next build` into the same
   `.next` the dev server uses. **Stop the frontend before committing** or the
   Turbopack cache corrupts.
+- The mock seeds its SSH secret with the ID from `CONTABO_DEFAULT_SSH_KEY_IDS`
+  (`439897`), so the default config works with no extra flags. It previously
+  seeded `secretId: 1`, which failed every default run with
+  `Contabo SSH secret not found: 439897` — an error that reads like a live
+  credential problem but was only the mock disagreeing with the env it stands in
+  for. Override with `MOCK_CONTABO_SSH_SECRET_ID` if `.env` changes.
 
 ---
 
@@ -167,11 +173,52 @@ Two traps worth knowing, both of which cost time in the original session:
 Its `openapi/api/openapi.yaml` and `openapi/docs/*.md` are generated from the
 real spec and have been correct every time the web docs were not.
 
+---
+
+## Operator CLI
+
+Mirrors the Hetzner `live-*` scripts, but the preflight matters far more here
+because the purchase cannot be undone. Both print JSON.
+
+```bash
+# Read-only. Reserves nothing, queues nothing, buys nothing. Run until clean.
+pnpm --filter backend cli:live-contabo-provision preflight \
+  --organization-id <org> [--hostname <fqdn>] [--ssh-key-ids 1,2] \
+  [--product-id V153] [--region US-east] [--period 1] [--provision-nameservers]
+
+# BUYS AN INSTANCE. Refuses without --yes-purchase.
+pnpm --filter backend cli:live-contabo-provision launch \
+  --organization-id <org> --client-id <client> --yes-purchase
+
+pnpm --filter backend cli:live-contabo-provision job      --organization-id <org> --job-id <job>
+pnpm --filter backend cli:live-contabo-provision reinstall --organization-id <org> --job-id <job> --yes-data-loss
+
+pnpm --filter backend cli:live-contabo-deprovision status      --hostname <fqdn>
+pnpm --filter backend cli:live-contabo-deprovision deprovision --hostname <fqdn> --yes-no-refund
+```
+
+Three things about it that are load-bearing:
+
+- **`launch` only enqueues.** The purchase is made by the `ProvisioningWorker`
+  inside the backend process, so `pnpm dev` must be running or the job sits
+  queued. The script must never call the worker body itself — with the queue also
+  running the job executes twice and buys two instances.
+- **`preflight` takes no `--hostname` by default** because allocating one *writes*
+  a client-iteration reservation. Passing one adds the uniqueness check; omitting
+  it keeps the command genuinely side-effect free. It says which it did.
+- **It reports whether it is pointed at the live API or the mock.** A green
+  preflight against `localhost:877` proves nothing about the Contabo account.
+
+`preflight` still cannot verify `userData` size or the real status lifecycle —
+those only surface after the purchase call.
+
 ### Key Files
 - `backend/src/integrations/contabo.integration.ts` — API client
-- `backend/src/services/infrastructure.service.ts` — `provisionContaboMailServer`,
-  `runContaboMailServerProvisioningJob`, `deprovisionContaboMailServer`
+- `backend/src/services/infrastructure.service.ts` — `checkContaboMailServerPreflight`,
+  `provisionContaboMailServer`, `runContaboMailServerProvisioningJob`,
+  `deprovisionContaboMailServer`
 - `backend/src/queues/provisioning.queue.ts`, `provisioning.worker.ts`
+- `backend/cli/live-contabo-provision.ts`, `live-contabo-deprovision.ts`, `shutdown.ts`
 - `backend/mocks/contabo-server.mjs` — local mock (`pnpm --filter backend mock:contabo`)
 - `shared/types/src/constants/contabo.ts` — products, regions, contract periods
 - `frontend/components/servers/LaunchContaboModal.tsx`
@@ -191,7 +238,7 @@ enough that the flow could not simply mirror the Hetzner one.
 
 ### 1. Commercial model
 
-Contabo instances are **prepaid for a fixed term** (1, 12, or 24 months) and are **not
+Contabo instances are **prepaid for a fixed term** (1, 3, 6 or 12 months) and are **not
 refundable**. Cancelling stops billing at the end of the term rather than immediately.
 Hetzner, by contrast, bills hourly and deleting a server stops billing at once.
 

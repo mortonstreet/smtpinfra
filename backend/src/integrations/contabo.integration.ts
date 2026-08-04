@@ -547,18 +547,21 @@ export const CONTABO_MANUAL_PTR_MESSAGE =
   "Contabo's DNS API did not accept the reverse DNS update, so the PTR record must be set manually in the Contabo Customer Control Panel before sending — mail is rejected without it."
 
 /**
- * Attempts to set reverse DNS. Contabo documents a DNS API, but it was not
- * usable when checked against a live account:
+ * Attempts to set reverse DNS. The correct routes are the PLURAL `/v1/dns/ptrs`
+ * forms used by Contabo's own client — the singular paths on api.contabo.com
+ * 404. Checked against a live account:
  *
- *   /v1/dns/ptr              404 — route not present, in path or ?ip= form
- *   /v1/dns/zones            500 "Internal Server Error, retry or contact support"
- *   /v1/dns/records/audits   500
+ *   /v1/dns/ptrs             500 "Internal Server Error, retry or contact support"
+ *                                — every form, including ?ips= and the single-
+ *                                record path, so this is not a missing-parameter
+ *                                problem
+ *   /v1/dns/zones            500, same
+ *   /v1/dns/ptr (singular)   404 — route genuinely absent
  *   /v1/compute/instances/{id}/rdns, /v1/reverse-dns, /v1/ips   404
  *
- * The mix of 404 and 500 suggests the DNS service is only partly deployed, or
- * not provisioned for that account, rather than absent by design — so this may
- * start working without any change here. That is why the call is still
- * attempted rather than skipped.
+ * So the routes are right and the DNS service itself is failing, which means
+ * this should start working with no change here once Contabo fixes it. That is
+ * why the call is still attempted rather than skipped.
  *
  * A 404 or 5xx is reported as `manualRequired` so the caller can surface a
  * clear instruction instead of a confusing error. Never throws — by the time

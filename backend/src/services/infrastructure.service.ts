@@ -177,7 +177,7 @@ const compactRecord = (record: Record<string, unknown>) =>
 function assertProvisioningHostnameInPlatformZone(hostname: string) {
   if (!hostname.endsWith(platformZoneSuffix)) {
     throw new Error(
-      `Provisioned Hetzner mail server hostnames must stay inside ${config.platformDns.zone}`,
+      `Provisioned mail server hostnames must stay inside ${config.platformDns.zone}`,
     )
   }
 }
@@ -2489,7 +2489,12 @@ async function assertContaboMailServerPreflight({
   provisionNameservers: boolean
   credentials: contabo.ContaboCredentials
   settings: ContaboProvisionSettings
-  hostname: string
+  /**
+   * Null only from the read-only CLI preflight, where no hostname has been
+   * allocated because allocating one writes a reservation. The launch paths
+   * always pass a real hostname.
+   */
+  hostname: string | null
 }) {
   if (provisionNameservers) {
     await getRequiredActiveProvider(organizationId, 'porkbun')
@@ -2502,9 +2507,12 @@ async function assertContaboMailServerPreflight({
     )
   }
 
-  const existingHostname = await serverRepository.findByHostnameGlobal(hostname)
-  if (existingHostname) {
-    throw new Error(`Server hostname ${hostname} is already reserved`)
+  if (hostname) {
+    const existingHostname =
+      await serverRepository.findByHostnameGlobal(hostname)
+    if (existingHostname) {
+      throw new Error(`Server hostname ${hostname} is already reserved`)
+    }
   }
 
   const verification = await contabo.verifyCredentials(credentials)
@@ -2540,6 +2548,82 @@ async function assertContaboMailServerPreflight({
   const image = await contabo.resolveImageId(credentials, settings.imageId)
 
   return { publicKeys, imageId: image.imageId, imageName: image.name }
+}
+
+/**
+ * Read-only preflight, for the `live-contabo-provision` CLI. Runs the same
+ * checks as a real launch but reserves no hostname, creates no job row and
+ * queues nothing, so it is safe to point at the LIVE Contabo API to validate an
+ * account before committing to a non-refundable purchase.
+ *
+ * `hostname` is optional because allocating one writes a client-iteration
+ * reservation. Pass an explicit hostname to include the uniqueness check.
+ *
+ * This cannot verify everything: `userData` size and the real status lifecycle
+ * only surface after the purchase call.
+ */
+export const checkContaboMailServerPreflight = async (data: {
+  organizationId: string
+  providerId?: string
+  hostname?: string
+  productId?: ContaboMailServerProduct
+  region?: ContaboRegion
+  imageId?: string
+  period?: ContaboContractPeriod
+  sshKeyIds?: Array<string | number>
+  provisionNameservers?: boolean
+}) => {
+  const provider = data.providerId
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'contabo')
+
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+  if (provider.provider !== 'contabo') {
+    throw new Error('Selected provider is not Contabo')
+  }
+
+  const providerConfig = parseRecord(provider.config)
+  const settings = resolveContaboProvisionSettings(
+    { ...data, sshKeyIds: data.sshKeyIds ?? [] },
+    providerConfig,
+  )
+  const credentials = decryptContaboCredentials(provider)
+
+  const hostname = data.hostname ? normalizeHost(data.hostname) : null
+  if (hostname) {
+    assertProvisioningHostnameInPlatformZone(hostname)
+  }
+
+  const resolved = await assertContaboMailServerPreflight({
+    organizationId: data.organizationId,
+    provisionNameservers: data.provisionNameservers ?? false,
+    credentials,
+    settings,
+    hostname,
+  })
+
+  const dnsTargets = await resolvePowerDnsTargetsForPlatform(
+    data.organizationId,
+  )
+
+  return {
+    ok: true,
+    provider: { id: provider.id, source: provider.source },
+    settings,
+    resolvedImage: { id: resolved.imageId, name: resolved.imageName },
+    sshPublicKeyCount: resolved.publicKeys.length,
+    dnsTargets: dnsTargets.map((target) => ({
+      label: target.label,
+      host: target.target.host,
+      port: target.target.port,
+    })),
+    platformZone: config.platformDns.zone,
+    hostname,
+    hostnameChecked: Boolean(hostname),
+    apiBaseUrl: config.infrastructureProviders.contabo.apiBaseUrl,
+  }
 }
 
 /**
@@ -2827,9 +2911,10 @@ export const runContaboMailServerProvisioningJob = async (
       ptrV6 = await contabo.setPtrRecord(credentials, publicIpv6, hostname)
     }
 
-    // Contabo has no reverse DNS API, so this is an expected manual step rather
-    // than a failure. Say so once, with the exact values, instead of emitting
-    // two confusing per-IP errors.
+    // Contabo's reverse DNS routes exist but its DNS service currently 500s on
+    // every one, so this is an expected manual step rather than a failure. Say
+    // so once, with the exact values, instead of emitting two confusing per-IP
+    // errors.
     if (ptrV4.manualRequired || ptrV6?.manualRequired) {
       warnings.push(
         `${contabo.CONTABO_MANUAL_PTR_MESSAGE} Set ${publicIp}${

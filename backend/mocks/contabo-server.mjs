@@ -16,6 +16,11 @@ import { createServer } from 'http'
 const PORT = Number(process.env.MOCK_CONTABO_PORT || 877)
 // How many polls an instance stays in `provisioning` before flipping to running.
 const PROVISIONING_POLLS = Number(process.env.MOCK_CONTABO_PROVISIONING_POLLS || 2)
+// Seeded to match CONTABO_DEFAULT_SSH_KEY_IDS in backend/.env. The mock used to
+// seed secretId 1, which meant every default-configured run failed preflight with
+// "Contabo SSH secret not found: 439897" — a confusing error about a real
+// credential, caused purely by the mock disagreeing with the env it stands in for.
+const SSH_SECRET_ID = Number(process.env.MOCK_CONTABO_SSH_SECRET_ID || 439897)
 
 const state = {
   nextInstanceId: 200001,
@@ -23,7 +28,7 @@ const state = {
   ptrRecords: new Map(),
   secrets: [
     {
-      secretId: 1,
+      secretId: SSH_SECRET_ID,
       name: 'smtpinfra-provision',
       type: 'ssh',
       value:
@@ -134,7 +139,9 @@ const server = createServer(async (req, res) => {
 
   if (path === '/v1/secrets' && method === 'POST') {
     const secret = {
-      secretId: state.secrets.length + 1,
+      // Max + 1, not length + 1: the seeded secret uses a real-world ID, so
+      // counting would hand out an ID that already exists.
+      secretId: Math.max(0, ...state.secrets.map((s) => s.secretId)) + 1,
       name: body.name,
       type: body.type || 'ssh',
       value: body.value,

@@ -1,7 +1,7 @@
-// Contabo product IDs are account- and catalogue-dependent. The values below are
-// the documented defaults, but `GET /v1/compute/products` is the source of truth —
-// the provisioning preflight resolves and validates the chosen product before any
-// purchase is made.
+// Contabo exposes no product catalogue endpoint — `products` appears in its spec
+// only as prose and as a `productIds` filter on the instance list, so a product ID
+// cannot be validated before purchase. This enum is the only constraint; an invalid
+// ID is rejected by the purchase call itself, which costs nothing.
 export const CONTABO_MAIL_SERVER_PRODUCTS = ['V153', 'V159'] as const
 export type ContaboMailServerProduct =
   (typeof CONTABO_MAIL_SERVER_PRODUCTS)[number]
@@ -68,7 +68,11 @@ export const CONTABO_REGION_DETAILS: Record<
   }
 > = {
   EU: { code: 'EU', name: 'Germany', region: 'EU Central' },
-  'US-central': { code: 'US-central', name: 'St. Louis, MO', region: 'US Central' },
+  'US-central': {
+    code: 'US-central',
+    name: 'St. Louis, MO',
+    region: 'US Central',
+  },
   'US-east': { code: 'US-east', name: 'New York, NY', region: 'US East' },
   'US-west': { code: 'US-west', name: 'Seattle, WA', region: 'US West' },
   UK: { code: 'UK', name: 'Portsmouth, UK', region: 'UK' },

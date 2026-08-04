@@ -18,7 +18,10 @@
     "cli:check-imap": "tsx cli/check-imap.ts",
     "cli:bulk-register-smartlead": "tsx cli/bulk-register-smartlead.ts",
     "cli:import-inboxes": "tsx cli/import-inboxes.ts",
+    "cli:live-hetzner-provision": "tsx cli/live-hetzner-provision.ts",
     "cli:live-hetzner-deprovision": "tsx cli/live-hetzner-deprovision.ts",
+    "cli:live-contabo-provision": "tsx cli/live-contabo-provision.ts",
+    "cli:live-contabo-deprovision": "tsx cli/live-contabo-deprovision.ts",
     "cli:sync-ip-statuses": "tsx cli/sync-ip-statuses.ts"
   },
   "keywords": [],

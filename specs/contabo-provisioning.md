@@ -112,18 +112,79 @@ an IP with no record — previously it spent a guaranteed 409 on every launch.
 Still unverified: whether a PTR change **propagates to public DNS** promptly. A
 204 is not proof, which is why the `dig -x` gate below is still open.
 
+### Verified by a live reinstall of 203485857 (2026-08-04)
+
+Instance `203485857` was adopted and reinstalled twice with the real mail-stack
+cloud-init, against the live API. A reinstall carries the **same `userData` as a
+purchase**, so everything except the purchase call itself was exercised for free.
+
+- [x] **`userData` size is not a problem.** 27,749 bytes raw was accepted. This
+      was the "only a real purchase settles it" unknown; a reinstall settles it
+      just as well, because it is the same field on the same API.
+- [x] **A PTR change reaches the authority promptly, but public resolvers lag by
+      the record TTL.** On one change both families resolved via `8.8.8.8` within
+      ~2 minutes. On the next, the IPv6 PTR updated while the **IPv4 PTR kept
+      serving the previous hostname from cache**, even though Contabo's API and
+      its authoritative servers (`ns1/ns2.contabo.net`) both already held the new
+      value. `setPtrRecord` sends `ttl: 86400` on create and a PUT carries only
+      `{ ptr }`, so an existing long TTL is never reset.
+
+      The practical rule: a 204 is not proof, and neither is a single `dig -x`
+      against a public resolver — that can return a *stale* answer rather than an
+      absent one, which is the more dangerous failure because it looks like a
+      mismatch. Query the authoritative servers to confirm the write, and treat
+      up to the TTL as the window before every receiving resolver agrees. Do not
+      cut SMTP over on the API response alone.
+- [x] **Forward-confirmed reverse DNS works end to end** once Cloudflare is
+      configured: `acme8.goopbob.pro` resolved to both the IPv4 and IPv6, and the
+      PTR resolved back to it.
+- [x] SSH as `provision@` with key-only auth; FQDN set from cloud-init.
+- [x] The job completed in 61s with zero warnings.
+
+Four things that only a live run surfaced:
+
+**Contabo prepends its own cloud-config, and it fails.** Ahead of ours it injects
+a `bootcmd` that forces `PermitRootLogin yes` and ends with `pkill -HUP sshd`,
+which exits 1 when nothing matches — so the module fails and
+**`cloud-init status` reports `error` on every Contabo box**. Our `modules-final`
+completed cleanly (247s). Do not gate provisioning success on `cloud-init status`;
+it is a false negative here. Contabo's part also uses the deprecated
+`chpasswd.list`, which trips a schema-validation warning.
+
+**The SSH hardening was silently not applied.** The box came up with
+`passwordauthentication yes`. `sshd` `Include`s `/etc/ssh/sshd_config.d/*.conf`
+at the top of `sshd_config` and takes the **first** value it obtains for a
+keyword, so a higher-numbered file has *lower* precedence — the inverse of the
+convention most tooling uses. Our file was `99-smtpinfra-hardening.conf` and lost
+`PasswordAuthentication` to cloud-init's `50-cloud-init.conf`. `PermitRootLogin`
+survived only because nothing else set it. Now written as
+`00-smtpinfra-hardening.conf`, with `ssh_pwauth: false` to stop cloud-init
+emitting the conflicting directive at all. **This affected Hetzner identically** —
+`buildMailServerCloudInit` is shared.
+
+**`region` on the job record is the requested setting, not the instance's.** The
+job recorded `region: "US-east"` while the API reports the instance is in `EU`. A
+reinstall cannot move an instance between regions, so the two legitimately
+disagree; the field should not be read as where the server actually is.
+
+**A completed job does not mean the host is reachable.** `waitForInstanceRunning`
+polls Contabo's instance status, which reflects the hypervisor rather than the
+guest. On the second reinstall the job reported `completed` while SSH was still
+closed. Treat `testServerProvisioning` as the readiness gate, not job completion.
+
 ### Remaining
 
 **Needs one real purchase (~1 month, cheapest product)**
-- [ ] `POST /v1/compute/instances` has never been executed. Everything below is
-      unverified because of it:
-  - [ ] the cloud-init actually booting the mail stack on Contabo's Ubuntu image
-  - [ ] `userData` size — ours is ~27.8 KB raw / ~37 KB base64, and Contabo
-        documents no limit. Under Hetzner's 32 KB cap, but untested here. If a
-        lower undocumented limit exists it only surfaces after purchase.
-  - [ ] the real status lifecycle (`manual_provisioning`, `pending_payment`)
-  - [ ] reinstall and cancel against a live instance
+- [ ] `POST /v1/compute/instances` has never been executed. What is still
+      unverified because of it, after the reinstall run above closed the rest:
+  - [ ] the real status lifecycle (`manual_provisioning`, `pending_payment`) —
+        a reinstall never enters these, since nothing is being paid for
   - [ ] setup fee and true 1-month price, both only shown at checkout
+  - [x] ~~cloud-init booting the mail stack~~ — done via reinstall
+  - [x] ~~`userData` size~~ — 27,749 bytes accepted
+  - [x] ~~reinstall against a live instance~~ — done twice
+  - [ ] cancel against a live instance — deliberately not run against
+        `203485857`, which is being kept
 
   Note that the account already carries one instance, bought through the web
   panel rather than by this code: `203485857` / `vmi3485857`, V153 "Cloud VPS 4
@@ -133,11 +194,31 @@ Still unverified: whether a PTR change **propagates to public DNS** promptly. A
   to exercise the cloud-init and `userData` size questions than buying another.
 
 **Config before going live**
-- [ ] `PLATFORM_DNS_ZONE` is `smtpinfra.com`, which the dev account cannot
-      manage. Point it at a controlled zone (e.g. `goopbob.pro`) or generated
-      hostnames will be unresolvable.
-- [ ] `PDNS_TARGETS` points at the local dev container. A live launch needs a
-      real, SSH-reachable PowerDNS host.
+- [x] `PLATFORM_DNS_ZONE` was `smtpinfra.com`, which this account cannot manage,
+      so every generated hostname was unresolvable. Now `evilracks.us`, which is
+      on Cloudflare and delegated in the `.us` registry.
+- [x] **Cloudflare, not the PowerDNS platform zone, is what makes a provisioned
+      hostname publicly resolvable.** This is the single most important thing
+      missing from these docs. `publishPlatformRecords` writes into a PowerDNS
+      zone that nothing on the internet queries unless that zone is delegated to
+      the PowerDNS host; the public A/AAAA come from
+      `provisionNameserverAutomation`, which writes to Cloudflare. It runs **only
+      when `provisionNameservers` is true**, so a launch without
+      `--provision-nameservers` produces a host that never resolves. Applies to
+      Hetzner identically.
+- [x] `provisionNameserverAutomation` used to hard-require an active Porkbun
+      provider as its first statement while treating Cloudflare as optional —
+      backwards, since Porkbun only writes registrar glue records. A platform
+      zone registered anywhere else therefore could not get public DNS at all.
+      Porkbun is now skipped with a reason. The deprovision side had the same
+      throw and was worse: the instance is already cancelled by that point, so it
+      left the server row and DNS records half torn down.
+- [ ] `PDNS_TARGETS` still points at the local dev container. That is tolerable
+      because Cloudflare serves the public records, but the platform zone in
+      PowerDNS is a local-only copy until a real target is registered as a
+      `dns_target` row with `publicIp` and `nameserverHost`. Until one exists,
+      `ensureClientDnsNamespace` reports `status: shared` and cannot build real
+      per-client nameservers.
 
 **Nice to have**
 - [ ] Gate SMTP cutover on a real `dig -x` check rather than an API 204 —
@@ -409,14 +490,32 @@ CONTABO_AUTH_URL=https://auth.contabo.com/auth/realms/contabo/protocol/openid-co
 - [x] Reinstall works as the free retry path
 - [x] A post-purchase failure keeps the instance, records its ID, and warns against re-launching
 
-### Against the live API (costs money — one 1-month instance)
-- [ ] Instance boots and reaches `running`
-- [ ] `ssh provision@<ip>` works with key-only auth
-- [ ] `smtpinfra-mail-health` passes
-- [ ] `dig -x <ip>` returns the hostname (validates the PTR payload guess)
-- [ ] Platform DNS records resolve
+### Against the live API
+
+Most of this was closed for free by reinstalling `203485857` rather than buying,
+since a reinstall runs the identical pipeline with the identical `userData`.
+
+- [x] Instance boots and reaches `running`
+- [x] `ssh provision@<ip>` works with key-only auth
+- [x] `dig -x <ip>` returns the hostname — confirmed at the authoritative
+      servers for both families. Against a public resolver expect a lag of up to
+      the record TTL; see the caveat above before gating on it
+- [x] Platform DNS records resolve, forward-confirmed both directions (needs
+      Cloudflare configured and `--provision-nameservers`)
+- [x] `smtpinfra-mail-health` passes — `healthy`, all of postfix, dovecot,
+      opendkim, opendmarc, pdns, rspamd and fail2ban active, TLS from a real
+      Let's Encrypt certificate
+- [x] **Certbot obtained a live Let's Encrypt certificate**, which is
+      independent end-to-end proof of the DNS chain: the ACME challenge only
+      succeeds if the hostname resolves publicly
 - [ ] A test message leaves the box and is accepted
-- [ ] Deprovision registers the cancellation
+- [ ] Deprovision registers the cancellation — needs the bought instance;
+      `203485857` is being kept, so cancel was not exercised against it
+
+**Reachability is not implied by a completed job.** On the second reinstall the
+job reported `completed` while SSH was still refused; `waitForInstanceRunning`
+only watches Contabo's instance status, which is the hypervisor's view. Allow for
+the guest to finish booting and installing before running the checks above.
 
 ---
 

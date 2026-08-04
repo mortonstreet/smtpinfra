@@ -1531,8 +1531,19 @@ debconf_selections:
     postfix postfix/mailname string ${fqdn}
     postfix postfix/main_mailer_type string Internet Site
 package_update: true
+# Deliberately NOT setting ssh_pwauth here. It would make cloud-init rewrite
+# 50-cloud-init.conf and restart ssh mid-boot, and on Ubuntu 24.04 sshd is
+# socket-activated, so that restart can leave nothing listening on 22. The 00-
+# file below already wins on precedence, which makes ssh_pwauth redundant.
 write_files:
-  - path: /etc/ssh/sshd_config.d/99-smtpinfra-hardening.conf
+  # MUST sort before 50-cloud-init.conf. sshd Includes this directory at the
+  # top of sshd_config and takes the FIRST value it obtains for a keyword, so a
+  # higher-numbered file has LOWER precedence — the opposite of the convention
+  # most tools use. As 99- this file lost PasswordAuthentication to
+  # 50-cloud-init.conf's "yes", and a real Contabo launch came up accepting SSH
+  # passwords despite hardening that read as if it forbade them. PermitRootLogin
+  # survived only because nothing else set it.
+  - path: /etc/ssh/sshd_config.d/00-smtpinfra-hardening.conf
     owner: root:root
     permissions: '0644'
     content: |

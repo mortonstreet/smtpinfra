@@ -1,6 +1,7 @@
 import { config } from '@/config'
 import * as cloudflare from '@/integrations/cloudflare.integration'
 import * as hetzner from '@/integrations/hetzner.integration'
+import * as contabo from '@/integrations/contabo.integration'
 import * as porkbun from '@/integrations/porkbun.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
 import * as infrastructureRepository from '@/repositories/infrastructure.repository'
@@ -10,7 +11,7 @@ import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
-import { addIpBlacklistCheck } from '@/queues'
+import { addIpBlacklistCheck, addContaboMailServerProvision } from '@/queues'
 import { decryptSecret, encryptSecret } from '@/lib/secrets'
 import logger from '@/lib/logger'
 import {
@@ -23,7 +24,9 @@ import type { SshTarget } from '@/integrations/ssh.integration'
 import type {
   CreateDeliverabilitySignalRequest,
   DeprovisionHetznerMailServerRequest,
+  DeprovisionContaboMailServerRequest,
   ProvisionHetznerMailServerRequest,
+  ProvisionContaboMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
 } from '@shared/types/src/requests/infrastructure'
@@ -33,6 +36,13 @@ import {
   normalizeHetznerLocationForServerType,
   HETZNER_LOCATION_DETAILS,
   HETZNER_MAIL_SERVER_TYPES,
+  CONTABO_DEFAULT_IMAGE_ID,
+  CONTABO_DEFAULT_PRODUCT,
+  normalizeContaboPeriod,
+  normalizeContaboRegion,
+  type ContaboContractPeriod,
+  type ContaboMailServerProduct,
+  type ContaboRegion,
   type HetznerLocationId,
   type HetznerMailServerType,
 } from '@shared/types'
@@ -56,7 +66,11 @@ type ClientNameserver = {
   ipv6?: string
 }
 
-type InfrastructureProviderName = 'hetzner' | 'cloudflare' | 'porkbun'
+type InfrastructureProviderName =
+  | 'hetzner'
+  | 'contabo'
+  | 'cloudflare'
+  | 'porkbun'
 type InfrastructureProviderSource = 'settings' | 'environment'
 type ResolvedInfrastructureProvider = DBInfrastructureProvider & {
   source: InfrastructureProviderSource
@@ -67,6 +81,7 @@ const DEFAULT_IMAP_PORT = 993
 const ENV_PROVIDER_DATE = new Date(0)
 const ENV_PROVIDER_IDS = {
   hetzner: 'env:hetzner',
+  contabo: 'env:contabo',
   cloudflare: 'env:cloudflare',
   porkbun: 'env:porkbun',
 } satisfies Record<InfrastructureProviderName, string>
@@ -205,6 +220,37 @@ function buildEnvProvider(
     }
   }
 
+  if (providerName === 'contabo') {
+    const providerConfig = config.infrastructureProviders.contabo
+    if (
+      !providerConfig.clientId ||
+      !providerConfig.clientSecret ||
+      !providerConfig.apiUser ||
+      !providerConfig.apiPassword
+    ) {
+      return undefined
+    }
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(
+        JSON.stringify({
+          clientId: providerConfig.clientId,
+          clientSecret: providerConfig.clientSecret,
+          apiUser: providerConfig.apiUser,
+          apiPassword: providerConfig.apiPassword,
+        }),
+      ),
+      config: compactRecord({
+        defaultProductId: providerConfig.defaultProductId,
+        defaultRegion: providerConfig.defaultRegion,
+        defaultImageId: providerConfig.defaultImageId,
+        defaultPeriod: providerConfig.defaultPeriod,
+        defaultSshKeyIds: providerConfig.defaultSshKeyIds,
+      }),
+    }
+  }
+
   if (providerName === 'cloudflare') {
     const providerConfig = config.infrastructureProviders.cloudflare
     if (!providerConfig.apiKey) return undefined
@@ -329,10 +375,67 @@ const decryptPorkbunCredentials = (
   return { apiKey, secretApiKey }
 }
 
+const decryptContaboCredentials = (
+  provider: DBInfrastructureProvider,
+): contabo.ContaboCredentials => {
+  const decrypted = decryptSecret(provider.encryptedApiKey)
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(decrypted)
+  } catch {
+    parsed = null
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored Contabo credentials are invalid')
+  }
+
+  const record = parsed as Record<string, unknown>
+  const clientId = parseString(record.clientId)
+  const clientSecret = parseString(record.clientSecret)
+  const apiUser = parseString(record.apiUser)
+  const apiPassword = parseString(record.apiPassword)
+
+  if (!clientId || !clientSecret || !apiUser || !apiPassword) {
+    throw new Error('Stored Contabo credentials are incomplete')
+  }
+
+  return { clientId, clientSecret, apiUser, apiPassword }
+}
+
 function buildEncryptedProviderSecret(
   data: UpsertInfrastructureProviderRequest,
   existing?: DBInfrastructureProvider,
 ) {
+  if (data.provider === 'contabo') {
+    let existingCredentials: contabo.ContaboCredentials | undefined
+    if (existing?.encryptedApiKey) {
+      try {
+        existingCredentials = decryptContaboCredentials(existing)
+      } catch {
+        existingCredentials = undefined
+      }
+    }
+
+    const clientId = data.clientId?.trim() || existingCredentials?.clientId
+    const clientSecret =
+      data.clientSecret?.trim() || existingCredentials?.clientSecret
+    const apiUser = data.apiUser?.trim() || existingCredentials?.apiUser
+    const apiPassword =
+      data.apiPassword?.trim() || existingCredentials?.apiPassword
+
+    if (!clientId || !clientSecret || !apiUser || !apiPassword) {
+      throw new Error(
+        'Contabo client ID, client secret, API user, and API password are all required',
+      )
+    }
+
+    return encryptSecret(
+      JSON.stringify({ clientId, clientSecret, apiUser, apiPassword }),
+    )
+  }
+
   if (data.provider === 'porkbun') {
     const existingCredentials = existing?.encryptedApiKey
       ? decryptPorkbunCredentials(existing)
@@ -632,6 +735,10 @@ export const verifyProvider = async (
 
   if (provider.provider === 'hetzner') {
     result = await hetzner.verifyApiKey(decryptSecret(provider.encryptedApiKey))
+  } else if (provider.provider === 'contabo') {
+    result = await contabo.verifyCredentials(
+      decryptContaboCredentials(provider),
+    )
   } else if (provider.provider === 'cloudflare') {
     const providerConfig = parseRecord(provider.config)
     const tokenResult = await cloudflare.verifyApiToken(
@@ -2258,6 +2365,755 @@ export const deprovisionHetznerMailServer = async (
       level: 'error',
       category: 'server',
       message: `Hetzner mail server deprovisioning failed: ${message}`,
+      metadata: {
+        clientId: server.clientId,
+        serverId: server.id,
+        jobId: job.id,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+type ContaboProvisionSettings = {
+  productId: ContaboMailServerProduct
+  region: ContaboRegion
+  imageId: string
+  period: ContaboContractPeriod
+  sshKeyIds: Array<string | number>
+}
+
+const resolveContaboProvisionSettings = (
+  data: {
+    productId?: ContaboMailServerProduct
+    region?: ContaboRegion
+    imageId?: string
+    period?: ContaboContractPeriod
+    sshKeyIds: Array<string | number>
+  },
+  providerConfig: Record<string, unknown>,
+): ContaboProvisionSettings => {
+  const configuredProduct = parseString(providerConfig.defaultProductId)
+  const productId = (data.productId ||
+    configuredProduct ||
+    CONTABO_DEFAULT_PRODUCT) as ContaboMailServerProduct
+
+  const region = normalizeContaboRegion(
+    data.region || parseString(providerConfig.defaultRegion),
+  )
+
+  const imageId =
+    data.imageId ||
+    parseString(providerConfig.defaultImageId) ||
+    CONTABO_DEFAULT_IMAGE_ID
+
+  const period = normalizeContaboPeriod(
+    data.period ?? parseNumber(providerConfig.defaultPeriod),
+  )
+
+  const sshKeyIds =
+    data.sshKeyIds.length > 0
+      ? data.sshKeyIds
+      : parseStringArray(providerConfig.defaultSshKeyIds)
+
+  return { productId, region, imageId, period, sshKeyIds }
+}
+
+/**
+ * Every check that can be made before spending money. A Contabo instance is
+ * prepaid and non-refundable, so anything that could fail the provision must be
+ * caught here rather than after the purchase call.
+ */
+async function assertContaboMailServerPreflight({
+  organizationId,
+  provisionNameservers,
+  credentials,
+  settings,
+  hostname,
+}: {
+  organizationId: string
+  provisionNameservers: boolean
+  credentials: contabo.ContaboCredentials
+  settings: ContaboProvisionSettings
+  hostname: string
+}) {
+  if (provisionNameservers) {
+    await getRequiredActiveProvider(organizationId, 'porkbun')
+  }
+
+  const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
+  if (dnsTargets.length === 0) {
+    throw new Error(
+      'No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a Contabo mail server.',
+    )
+  }
+
+  const existingHostname = await serverRepository.findByHostnameGlobal(hostname)
+  if (existingHostname) {
+    throw new Error(`Server hostname ${hostname} is already reserved`)
+  }
+
+  const verification = await contabo.verifyCredentials(credentials)
+  if (!verification.valid) {
+    throw new Error(verification.message)
+  }
+
+  if (settings.sshKeyIds.length === 0) {
+    throw new Error(
+      'At least one Contabo SSH secret ID is required for automated mail server provisioning. Set CONTABO_DEFAULT_SSH_KEY_IDS in the backend environment or enter secret IDs in the wizard.',
+    )
+  }
+
+  // Resolves the secrets to public keys; throws if any identifier is unknown.
+  const { publicKeys } = await contabo.getSshKeyPublicKeys(
+    credentials,
+    settings.sshKeyIds,
+  )
+  if (publicKeys.length === 0) {
+    throw new Error(
+      'Could not resolve any Contabo SSH public keys for provisioning',
+    )
+  }
+
+  return { publicKeys }
+}
+
+/**
+ * Validates and queues a Contabo mail server launch. Nothing is purchased here —
+ * the worker runs the preflight again and then buys the instance, because
+ * Contabo orders can sit in `provisioning` far longer than an HTTP request.
+ */
+export const provisionContaboMailServer = async (
+  data: ProvisionContaboMailServerRequest,
+) => {
+  const provider = data.providerId
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'contabo')
+
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+  if (provider.provider !== 'contabo') {
+    throw new Error('Selected provider is not Contabo')
+  }
+
+  const client = await clientRepository.findById(
+    data.organizationId,
+    data.clientId,
+  )
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  const providerConfig = parseRecord(provider.config)
+  const settings = resolveContaboProvisionSettings(data, providerConfig)
+  const credentials = decryptContaboCredentials(provider)
+
+  let hostname: string
+  try {
+    hostname = await allocateHostname(
+      data.organizationId,
+      data.clientId,
+      data.hostname,
+      data.nameserverLabel,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  // Fail fast before creating a job row the user would have to clean up.
+  await assertContaboMailServerPreflight({
+    organizationId: data.organizationId,
+    provisionNameservers: data.provisionNameservers,
+    credentials,
+    settings,
+    hostname,
+  })
+
+  const serverName = data.name || hostname
+
+  let job: DBProvisioningJob
+  try {
+    job = await infrastructureRepository.createProvisioningJob({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      infrastructureProviderId:
+        provider.source === 'settings' ? provider.id : null,
+      serverId: null,
+      type: 'contabo_mail_server',
+      status: 'running',
+      currentStep: 'queued',
+      input: {
+        name: serverName,
+        hostname,
+        nameserverLabel: data.nameserverLabel,
+        providerId: provider.id,
+        productId: settings.productId,
+        region: settings.region,
+        imageId: settings.imageId,
+        period: settings.period,
+        sshKeyIds: settings.sshKeyIds,
+        provisionNameservers: data.provisionNameservers,
+        clientId: data.clientId,
+      },
+      result: {},
+      errorMessage: null,
+      startedAt: new Date(),
+      completedAt: null,
+    })
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  await addContaboMailServerProvision(data.organizationId, job.id)
+
+  return { job: mapProvisioningJob(job), queued: true }
+}
+
+/**
+ * Worker body for a queued Contabo launch. Runs preflight once more, purchases
+ * the instance, waits for it to boot, then reuses the same DNS and inventory
+ * steps as the Hetzner flow.
+ *
+ * After the purchase call succeeds there is no free rollback, so failures from
+ * that point on leave the instance in place and record its ID — recovery is a
+ * reinstall of the paid instance, not a second purchase.
+ */
+export const runContaboMailServerProvisioningJob = async (
+  organizationId: string,
+  jobId: string,
+) => {
+  const job = await infrastructureRepository.findProvisioningJob(
+    organizationId,
+    jobId,
+  )
+  if (!job) {
+    throw new Error(`Provisioning job ${jobId} was not found`)
+  }
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(organizationId, jobId, patch)
+
+  const input = parseRecord(job.input)
+  const hostname = parseString(input.hostname) ?? ''
+  const serverName = parseString(input.name) ?? hostname
+  const clientId = parseString(input.clientId) ?? job.clientId ?? ''
+  const providerId = parseString(input.providerId)
+  const provisionNameservers = input.provisionNameservers === true
+
+  let contaboInstanceId: number | null = null
+  let inventoryServerId: string | null = null
+
+  try {
+    if (!hostname || !clientId) {
+      throw new Error('Provisioning job input is missing hostname or client')
+    }
+
+    const provider = providerId
+      ? await resolveProviderById(organizationId, providerId)
+      : await resolveActiveProvider(organizationId, 'contabo')
+    if (!provider || provider.provider !== 'contabo') {
+      throw new Error('Active Contabo provider not found')
+    }
+
+    const credentials = decryptContaboCredentials(provider)
+    const settings = resolveContaboProvisionSettings(
+      {
+        productId: parseString(input.productId) as
+          | ContaboMailServerProduct
+          | undefined,
+        region: parseString(input.region) as ContaboRegion | undefined,
+        imageId: parseString(input.imageId),
+        period: parseNumber(input.period) as ContaboContractPeriod | undefined,
+        sshKeyIds: parseStringArray(input.sshKeyIds),
+      },
+      parseRecord(provider.config),
+    )
+
+    await updateJob({ currentStep: 'preflight' })
+    const { publicKeys } = await assertContaboMailServerPreflight({
+      organizationId,
+      provisionNameservers,
+      credentials,
+      settings,
+      hostname,
+    })
+
+    const namespace = await ensureClientDnsNamespace(organizationId, clientId)
+    const { secretIds } = await contabo.getSshKeyPublicKeys(
+      credentials,
+      settings.sshKeyIds,
+    )
+
+    // ---- Everything past this line costs money ----
+    await updateJob({
+      currentStep: 'creating_contabo_instance',
+      result: { ...parseRecord(job.result), purchaseAttemptedAt: new Date() },
+    })
+
+    const instance = await contabo.createInstance(credentials, {
+      productId: settings.productId,
+      region: settings.region,
+      imageId: settings.imageId,
+      period: settings.period,
+      displayName: serverName,
+      sshKeys: secretIds,
+      defaultUser: 'root',
+      userData: buildMailServerCloudInit(hostname, publicKeys),
+    })
+    contaboInstanceId = instance.instanceId
+
+    await updateJob({
+      currentStep: 'waiting_for_instance',
+      result: {
+        contaboInstanceId,
+        period: settings.period,
+        productId: settings.productId,
+        region: settings.region,
+      },
+    })
+
+    const liveInstance = await contabo.waitForInstanceRunning(
+      credentials,
+      instance.instanceId,
+      {
+        onProgress: async (status) => {
+          await updateJob({
+            currentStep: 'waiting_for_instance',
+            result: {
+              contaboInstanceId,
+              instanceStatus: status,
+            },
+          })
+        },
+      },
+    )
+
+    const publicIp = contabo.getPrimaryIpv4(liveInstance)
+    if (!publicIp) {
+      throw new Error('Contabo instance has no public IPv4 address')
+    }
+    const publicIpv6 = contabo.getPrimaryIpv6(liveInstance)
+
+    const warnings: string[] = []
+    // Hetzner hard-fails without IPv6. Contabo does not always assign a routable
+    // IPv6, and the instance is already paid for, so this degrades to a warning.
+    if (!publicIpv6) {
+      warnings.push(
+        'Contabo instance has no public IPv6 address; AAAA records and IPv6 PTR were skipped',
+      )
+    }
+
+    const existingIp = await serverRepository.findByIpAddressGlobal(publicIp)
+    if (existingIp) {
+      throw new Error(`Server IP ${publicIp} is already assigned in inventory`)
+    }
+
+    await updateJob({ currentStep: 'configuring_rdns' })
+    const ptrV4 = await contabo.setPtrRecord(credentials, publicIp, hostname)
+    if (!ptrV4.success) {
+      warnings.push(
+        `IPv4 PTR could not be set automatically (${ptrV4.error}). Set it manually before sending — mail will be rejected without it.`,
+      )
+    }
+    let ptrV6: Awaited<ReturnType<typeof contabo.setPtrRecord>> | null = null
+    if (publicIpv6) {
+      ptrV6 = await contabo.setPtrRecord(credentials, publicIpv6, hostname)
+      if (!ptrV6.success) {
+        warnings.push(
+          `IPv6 PTR could not be set automatically (${ptrV6.error}).`,
+        )
+      }
+    }
+
+    const mailServerNameservers = provisionNameservers
+      ? buildMailServerNameservers(hostname, publicIp, publicIpv6)
+      : namespace.nameservers
+
+    let nameserverAutomation: Awaited<
+      ReturnType<typeof provisionNameserverAutomation>
+    > | null = null
+    if (provisionNameservers) {
+      await updateJob({ currentStep: 'configuring_nameservers' })
+      nameserverAutomation = await provisionNameserverAutomation({
+        organizationId,
+        hostname,
+        publicIp,
+        publicIpv6: publicIpv6 ?? undefined,
+        nameservers: mailServerNameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'publishing_platform_dns' })
+    const platformRrsets: powerdns.PdnsRRSet[] = [
+      powerdns.aRecord(normalizeHost(hostname), publicIp),
+      ...(publicIpv6
+        ? [powerdns.aaaaRecord(normalizeHost(hostname), publicIpv6)]
+        : []),
+    ]
+    for (const nameserver of mailServerNameservers) {
+      platformRrsets.push(
+        powerdns.aRecord(nameserver.host, nameserver.ip ?? publicIp),
+      )
+      if (nameserver.ipv6) {
+        platformRrsets.push(
+          powerdns.aaaaRecord(nameserver.host, nameserver.ipv6),
+        )
+      }
+    }
+    const platformDnsSteps = await publishPlatformRecords(
+      organizationId,
+      platformRrsets,
+      { conflictMode: 'error' },
+    )
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS publishing failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'creating_server_inventory' })
+    const server = await serverRepository.create({
+      organizationId,
+      clientId,
+      name: serverName,
+      hostname,
+      ipAddress: publicIp,
+      provider: 'contabo',
+      smtpConfig: {
+        host: hostname,
+        port: DEFAULT_SMTP_PORT,
+        secure: false,
+        tls: true,
+      },
+      imapConfig: null,
+      sshConfig: {
+        host: publicIp,
+        ipv6Address: publicIpv6,
+        port: 22,
+        username: 'provision',
+        dnsAuthority: provisionNameservers ? 'local' : 'shared',
+        mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
+        mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
+        nameservers: mailServerNameservers,
+      },
+      status: 'disconnected',
+    })
+    inventoryServerId = server.id
+
+    try {
+      const ipAddress = await reputationRepository.createIpAddress({
+        organizationId,
+        serverId: server.id,
+        address: publicIp,
+      })
+      if (ipAddress) {
+        await addIpBlacklistCheck(organizationId, ipAddress.id)
+      }
+    } catch (error) {
+      logger.warn(
+        { error, serverId: server.id, ipAddress: publicIp },
+        'Failed to register newly provisioned Contabo IP for reputation checks',
+      )
+    }
+
+    await createLog({
+      organizationId,
+      level: warnings.length > 0 ? 'warn' : 'info',
+      category: 'server',
+      message: `Contabo mail server "${serverName}" provisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId,
+        contaboInstanceId,
+        publicIp,
+        publicIpv6,
+        hostname,
+        warnings,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      serverId: server.id,
+      completedAt: new Date(),
+      result: {
+        contaboInstanceId,
+        publicIp,
+        publicIpv6,
+        hostname,
+        serverId: server.id,
+        ptrV4,
+        ptrV6,
+        period: settings.period,
+        productId: settings.productId,
+        region: settings.region,
+        nameserverAutomation,
+        platformDnsSteps,
+        clientDnsNamespace: namespace,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server,
+      warnings,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+
+    // A purchased instance is never deleted on failure — it is paid for, and
+    // reinstalling it is free whereas buying a replacement is not.
+    const recovery =
+      contaboInstanceId && !inventoryServerId
+        ? `Contabo instance ${contaboInstanceId} was purchased and is still running. Reinstall it to retry — do not launch a replacement, it would be charged again.`
+        : null
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: recovery ? `${message} — ${recovery}` : message,
+      completedAt: new Date(),
+      result: {
+        ...parseRecord(job.result),
+        ...(contaboInstanceId ? { contaboInstanceId } : {}),
+        ...(recovery ? { recovery } : {}),
+      },
+    })
+
+    await createLog({
+      organizationId,
+      level: 'error',
+      category: 'server',
+      message: recovery
+        ? `Contabo mail server provisioning failed: ${message}. ${recovery}`
+        : `Contabo mail server provisioning failed: ${message}`,
+      metadata: {
+        clientId,
+        jobId,
+        hostname,
+        ...(contaboInstanceId ? { contaboInstanceId } : {}),
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+/**
+ * Cancels a Contabo mail server. Unlike the Hetzner equivalent this does not
+ * delete anything immediately — Contabo billing stops at the end of the paid
+ * term and there is no refund.
+ */
+export const deprovisionContaboMailServer = async (
+  data: DeprovisionContaboMailServerRequest,
+) => {
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+  if (server.provider !== 'contabo') {
+    throw new Error('Only Contabo-managed servers can be deprovisioned here')
+  }
+
+  const domains = await domainRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  const inboxes = await inboxRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  if (domains.length > 0 || inboxes.length > 0) {
+    throw new Error(
+      'Remove all domains and inboxes before deprovisioning this Contabo server',
+    )
+  }
+
+  const provider = await resolveActiveProvider(data.organizationId, 'contabo')
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+
+  const sshConfig = parseRecord(server.sshConfig)
+  const nameservers = parseNameservers(sshConfig.nameservers)
+  const publicIpv6 = parseString(sshConfig.ipv6Address)
+
+  const job = await infrastructureRepository.createProvisioningJob({
+    organizationId: data.organizationId,
+    clientId: server.clientId,
+    serverId: server.id,
+    infrastructureProviderId:
+      provider.source === 'settings' ? provider.id : null,
+    type: 'contabo_mail_server_deprovision',
+    status: 'running',
+    currentStep: 'cancelling_contabo_instance',
+    input: {
+      serverId: server.id,
+      name: server.name,
+      hostname: server.hostname,
+      ipAddress: server.ipAddress,
+      nameservers,
+    },
+    result: {},
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+  })
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(
+      data.organizationId,
+      job.id,
+      patch,
+    )
+
+  try {
+    const credentials = decryptContaboCredentials(provider)
+    const warnings: string[] = []
+    let contaboInstanceId: number | null = null
+
+    const instance = await contabo.findInstanceByIpv4(
+      credentials,
+      server.ipAddress,
+    )
+    if (instance) {
+      contaboInstanceId = instance.instanceId
+      await contabo.cancelInstance(credentials, instance.instanceId)
+      warnings.push(
+        `Contabo instance ${instance.instanceId} is cancelled; billing stops at the end of the paid term and no refund is issued.`,
+      )
+    } else {
+      warnings.push(
+        `No live Contabo instance was found for IPv4 ${server.ipAddress}; continuing with DNS cleanup`,
+      )
+    }
+
+    let nameserverAutomation:
+      | Awaited<ReturnType<typeof deprovisionNameserverAutomation>>
+      | { skipped: true; reason: string } = {
+      skipped: true,
+      reason: 'No dedicated nameserver hosts were configured on this server',
+    }
+    if (nameservers.length > 0) {
+      await updateJob({ currentStep: 'removing_nameserver_automation' })
+      nameserverAutomation = await deprovisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname: server.hostname,
+        nameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'removing_platform_dns' })
+    const platformDnsSteps = await deletePlatformRecords(data.organizationId, [
+      { name: normalizeHost(server.hostname), type: 'A' },
+      ...(publicIpv6
+        ? [{ name: normalizeHost(server.hostname), type: 'AAAA' as const }]
+        : []),
+      ...nameservers.flatMap((nameserver) => [
+        { name: normalizeHost(nameserver.host), type: 'A' as const },
+        ...(nameserver.ipv6
+          ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+          : []),
+      ]),
+    ])
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS cleanup failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'deleting_server_inventory' })
+    const deleted = await serverRepository.remove(
+      data.organizationId,
+      server.id,
+    )
+    if (!deleted) {
+      throw new Error('Server inventory cleanup failed')
+    }
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Contabo mail server "${server.name}" deprovisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId: server.clientId,
+        ipAddress: server.ipAddress,
+        hostname: server.hostname,
+        contaboInstanceId,
+        warnings,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      completedAt: new Date(),
+      result: {
+        contaboInstanceId,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+        platformDnsSteps,
+        nameserverAutomation,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server: {
+        id: server.id,
+        name: server.name,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+      warnings,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: message,
+      completedAt: new Date(),
+    })
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Contabo mail server deprovisioning failed: ${message}`,
       metadata: {
         clientId: server.clientId,
         serverId: server.id,

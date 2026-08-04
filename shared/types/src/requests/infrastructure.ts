@@ -3,11 +3,16 @@ import {
   HETZNER_LOCATION_IDS,
   HETZNER_MAIL_SERVER_TYPES,
 } from '../constants/hetzner'
+import {
+  CONTABO_CONTRACT_PERIODS,
+  CONTABO_MAIL_SERVER_PRODUCTS,
+  CONTABO_REGIONS,
+} from '../constants/contabo'
 
 export const InfrastructureProviderSchema = z.object({
   id: z.string(),
   organizationId: z.string(),
-  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
+  provider: z.enum(['hetzner', 'contabo', 'cloudflare', 'porkbun']),
   name: z.string(),
   isActive: z.boolean(),
   lastVerifiedAt: z.date().nullable().optional(),
@@ -78,10 +83,17 @@ export const ListInfrastructureProvidersRequestSchema = z.object({
 
 export const UpsertInfrastructureProviderRequestSchema = z.object({
   organizationId: z.string(),
-  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
+  provider: z.enum(['hetzner', 'contabo', 'cloudflare', 'porkbun']),
   name: z.string().trim().min(1).default('default'),
   apiKey: z.string().trim().min(1).optional(),
   secretApiKey: z.string().trim().min(1).optional(),
+  // Contabo authenticates with an OAuth2 password grant, so it needs four values
+  // rather than a single token. Stored as one encrypted JSON blob, the same way
+  // Porkbun stores its key/secret pair.
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().trim().min(1).optional(),
+  apiUser: z.string().trim().min(1).optional(),
+  apiPassword: z.string().trim().min(1).optional(),
   config: JsonRecordSchema.optional(),
   isActive: z.boolean().optional(),
 })
@@ -144,6 +156,46 @@ export const DeprovisionHetznerMailServerRequestSchema = z.object({
   serverId: z.string(),
 })
 
+export const ProvisionContaboMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
+  providerId: z.string().optional(),
+  name: z.string().trim().min(1).optional(),
+  hostname: z.string().trim().min(1).optional(),
+  nameserverLabel: z
+    .string()
+    .trim()
+    .min(1)
+    .max(48)
+    .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*$/, {
+      message: 'Use letters, numbers, and hyphens only',
+    })
+    .optional(),
+  region: z.enum(CONTABO_REGIONS).optional(),
+  productId: z.enum(CONTABO_MAIL_SERVER_PRODUCTS).optional(),
+  imageId: z.string().trim().min(1).optional(),
+  sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
+  // A Contabo instance is prepaid for this many months and is not refundable.
+  period: z
+    .union([z.literal(1), z.literal(12), z.literal(24)])
+    .default(CONTABO_CONTRACT_PERIODS[0]),
+  // Guards against an accidental paid launch: the caller must explicitly opt in.
+  acknowledgePurchase: z.literal(true, {
+    message: 'You must acknowledge that this purchases a paid Contabo instance',
+  }),
+  provisionNameservers: z.boolean().default(false),
+})
+
+export const DeprovisionContaboMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  // Cancelling a Contabo instance stops billing only at the end of the paid term.
+  acknowledgeNoRefund: z.literal(true, {
+    message:
+      'You must acknowledge that cancellation takes effect at the end of the paid term',
+  }),
+})
+
 export const GetProvisioningJobRequestSchema = z.object({
   organizationId: z.string(),
   jobId: z.string(),
@@ -197,6 +249,12 @@ export type ProvisionHetznerMailServerRequest = z.infer<
 >
 export type DeprovisionHetznerMailServerRequest = z.infer<
   typeof DeprovisionHetznerMailServerRequestSchema
+>
+export type ProvisionContaboMailServerRequest = z.infer<
+  typeof ProvisionContaboMailServerRequestSchema
+>
+export type DeprovisionContaboMailServerRequest = z.infer<
+  typeof DeprovisionContaboMailServerRequestSchema
 >
 export type GetProvisioningJobRequest = z.infer<
   typeof GetProvisioningJobRequestSchema

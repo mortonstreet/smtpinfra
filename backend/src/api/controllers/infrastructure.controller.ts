@@ -3,12 +3,14 @@ import * as infrastructureService from '@/services/infrastructure.service'
 import type {
   CreateDeliverabilitySignalRequest,
   DeprovisionHetznerMailServerRequest,
+  DeprovisionContaboMailServerRequest,
   EnsureClientDnsNamespaceRequest,
   GetProvisioningJobRequest,
   ListDnsTargetsRequest,
   ListInfrastructureProvidersRequest,
   ListProvisioningJobsRequest,
   ProvisionHetznerMailServerRequest,
+  ProvisionContaboMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
   VerifyInfrastructureProviderRequest,
@@ -132,6 +134,60 @@ export const deprovisionHetznerMailServerController: AuthRequestHandler<
       error instanceof Error &&
       (error.message === 'Server not found' ||
         error.message === 'Active Hetzner provider not found')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
+    if (error instanceof Error) {
+      return res.status(422).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const provisionContaboMailServerController: AuthRequestHandler<
+  ProvisionContaboMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.provisionContaboMailServer(
+      req.validated,
+    )
+    // 202: the instance has not been purchased yet — the worker does that.
+    return res.status(202).json(result)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'Active Contabo provider not found' ||
+        error.message === 'Active porkbun provider not found' ||
+        error.message === 'Selected provider is not Contabo' ||
+        error.message === 'Client not found')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
+    // Preflight failures are the user's to fix, and matter more here than on
+    // Hetzner because passing them is what makes the purchase safe.
+    if (error instanceof Error) {
+      return res.status(422).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const deprovisionContaboMailServerController: AuthRequestHandler<
+  DeprovisionContaboMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.deprovisionContaboMailServer(
+      req.validated,
+    )
+    if ('error' in result) {
+      return res.status(422).json(result)
+    }
+    return res.json(result)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'Server not found' ||
+        error.message === 'Active Contabo provider not found')
     ) {
       return res.status(404).json({ error: error.message })
     }

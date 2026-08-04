@@ -5,4 +5,5 @@ export * from './pusher';
 export * from './settings';
 export * from './reputation';
 export * from './constants/hetzner';
+export * from './constants/contabo';
 export * from './constants/nameservers';

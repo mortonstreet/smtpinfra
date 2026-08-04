@@ -8,12 +8,14 @@ import {
 import {
   CreateDeliverabilitySignalRequestSchema,
   DeprovisionHetznerMailServerRequestSchema,
+  DeprovisionContaboMailServerRequestSchema,
   EnsureClientDnsNamespaceRequestSchema,
   GetProvisioningJobRequestSchema,
   ListDnsTargetsRequestSchema,
   ListInfrastructureProvidersRequestSchema,
   ListProvisioningJobsRequestSchema,
   ProvisionHetznerMailServerRequestSchema,
+  ProvisionContaboMailServerRequestSchema,
   UpsertDnsTargetRequestSchema,
   UpsertInfrastructureProviderRequestSchema,
   VerifyInfrastructureProviderRequestSchema,
@@ -21,12 +23,14 @@ import {
 import {
   createDeliverabilitySignalController,
   deprovisionHetznerMailServerController,
+  deprovisionContaboMailServerController,
   ensureClientDnsNamespaceController,
   getProvisioningJobController,
   listDnsTargetsController,
   listInfrastructureProvidersController,
   listProvisioningJobsController,
   provisionHetznerMailServerController,
+  provisionContaboMailServerController,
   upsertDnsTargetController,
   upsertInfrastructureProviderController,
   verifyInfrastructureProviderController,
@@ -96,6 +100,22 @@ router.post(
   validateAndMerge(DeprovisionHetznerMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deprovisionHetznerMailServerController),
+)
+
+router.post(
+  '/:organizationId/provision/contabo-mail-server',
+  withBetterAuth,
+  validateAndMerge(ProvisionContaboMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(provisionContaboMailServerController),
+)
+
+router.post(
+  '/:organizationId/deprovision/contabo-mail-server',
+  withBetterAuth,
+  validateAndMerge(DeprovisionContaboMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(deprovisionContaboMailServerController),
 )
 
 router.get(

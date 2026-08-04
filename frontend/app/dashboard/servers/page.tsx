@@ -30,6 +30,7 @@ import { toast } from 'sonner'
 import Link from 'next/link'
 import AddServerModal from '@/components/servers/AddServerModal'
 import LaunchHetznerModal from '@/components/servers/LaunchHetznerModal'
+import LaunchContaboModal from '@/components/servers/LaunchContaboModal'
 import ServerDeleteConfirmModal from '@/components/servers/ServerDeleteConfirmModal'
 import { cn } from '@/lib/utils'
 
@@ -268,6 +269,7 @@ function ServerCard({
 export default function ServersPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isHetznerModalOpen, setIsHetznerModalOpen] = useState(false)
+  const [isContaboModalOpen, setIsContaboModalOpen] = useState(false)
   const [clientFilter, setClientFilter] = useState('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteTargets, setDeleteTargets] = useState<ServerType[]>([])
@@ -459,6 +461,13 @@ export default function ServersPage() {
               Launch Hetzner
             </button>
             <button
+              onClick={() => setIsContaboModalOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-foreground transition-colors hover:bg-muted"
+            >
+              <Server className="h-4 w-4" />
+              Launch Contabo
+            </button>
+            <button
               onClick={() => setIsAddModalOpen(true)}
               className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
             >
@@ -525,6 +534,13 @@ export default function ServersPage() {
               />
               Launch Hetzner
             </button>
+            <button
+              onClick={() => setIsContaboModalOpen(true)}
+              className="ml-3 inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-foreground transition-colors hover:bg-muted"
+            >
+              <Server className="h-4 w-4" />
+              Launch Contabo
+            </button>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -579,6 +595,12 @@ export default function ServersPage() {
           key={`launch-hetzner-${selectedClientId ?? 'none'}`}
           isOpen={isHetznerModalOpen}
           onClose={() => setIsHetznerModalOpen(false)}
+          clientId={selectedClientId}
+        />
+        <LaunchContaboModal
+          key={`launch-contabo-${selectedClientId ?? 'none'}`}
+          isOpen={isContaboModalOpen}
+          onClose={() => setIsContaboModalOpen(false)}
           clientId={selectedClientId}
         />
         <ServerDeleteConfirmModal

@@ -2,6 +2,7 @@ export enum QueueName {
   CAMPAIGN_SENDING = 'campaign-sending',
   REPUTATION = 'reputation',
   IMAP_SYNC = 'imap-sync',
+  PROVISIONING = 'provisioning',
 }
 
 export enum CampaignEventType {
@@ -132,3 +133,16 @@ export interface SyncAllInboxesEvent {
 }
 
 export type ImapSyncEvent = SyncInboxEvent | SyncAllInboxesEvent
+
+// Provisioning Events
+export enum ProvisioningEventType {
+  PROVISION_CONTABO_MAIL_SERVER = 'provisionContaboMailServer',
+}
+
+export interface ProvisionContaboMailServerEvent {
+  type: ProvisioningEventType.PROVISION_CONTABO_MAIL_SERVER
+  organizationId: string
+  jobId: string
+}
+
+export type ProvisioningEvent = ProvisionContaboMailServerEvent

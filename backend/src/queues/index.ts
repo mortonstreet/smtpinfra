@@ -20,3 +20,9 @@ export {
   scheduleRecurringImapSync,
   removeScheduledImapSyncJobs,
 } from './imap.queue'
+
+// Re-export provisioning queue functions
+export {
+  provisioningQueue,
+  addContaboMailServerProvision,
+} from './provisioning.queue'

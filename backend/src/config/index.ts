@@ -66,6 +66,22 @@ const envSchema = z.object({
   HETZNER_DEFAULT_SERVER_TYPE: z.string().optional(),
   HETZNER_DEFAULT_IMAGE: z.string().optional(),
   HETZNER_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  CONTABO_CLIENT_ID: z.string().optional(),
+  CONTABO_CLIENT_SECRET: z.string().optional(),
+  CONTABO_API_USER: z.string().optional(),
+  CONTABO_API_PASSWORD: z.string().optional(),
+  CONTABO_DEFAULT_PRODUCT_ID: z.string().optional(),
+  CONTABO_DEFAULT_REGION: z.string().optional(),
+  CONTABO_DEFAULT_IMAGE_ID: z.string().optional(),
+  CONTABO_DEFAULT_PERIOD: z.coerce.number().int().optional(),
+  CONTABO_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  // Overridable so the local mock API can stand in for the real service.
+  CONTABO_API_BASE_URL: z.string().default('https://api.contabo.com'),
+  CONTABO_AUTH_URL: z
+    .string()
+    .default(
+      'https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token',
+    ),
   CLOUDFLARE_API_KEY: z.string().optional(),
   CLOUDFLARE_API_TOKEN: z.string().optional(),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
@@ -274,6 +290,19 @@ export const config = {
       defaultServerType: firstNonBlank(env.HETZNER_DEFAULT_SERVER_TYPE),
       defaultImage: firstNonBlank(env.HETZNER_DEFAULT_IMAGE),
       defaultSshKeyIds: parseOptionalCsvList(env.HETZNER_DEFAULT_SSH_KEY_IDS),
+    },
+    contabo: {
+      clientId: firstNonBlank(env.CONTABO_CLIENT_ID),
+      clientSecret: firstNonBlank(env.CONTABO_CLIENT_SECRET),
+      apiUser: firstNonBlank(env.CONTABO_API_USER),
+      apiPassword: firstNonBlank(env.CONTABO_API_PASSWORD),
+      defaultProductId: firstNonBlank(env.CONTABO_DEFAULT_PRODUCT_ID),
+      defaultRegion: firstNonBlank(env.CONTABO_DEFAULT_REGION),
+      defaultImageId: firstNonBlank(env.CONTABO_DEFAULT_IMAGE_ID),
+      defaultPeriod: env.CONTABO_DEFAULT_PERIOD,
+      defaultSshKeyIds: parseOptionalCsvList(env.CONTABO_DEFAULT_SSH_KEY_IDS),
+      apiBaseUrl: env.CONTABO_API_BASE_URL.replace(/\/+$/, ''),
+      authUrl: env.CONTABO_AUTH_URL,
     },
     cloudflare: {
       apiKey: firstNonBlank(env.CLOUDFLARE_API_KEY, env.CLOUDFLARE_API_TOKEN),

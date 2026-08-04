@@ -2,6 +2,9 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
+  ContaboContractPeriod,
+  ContaboMailServerProduct,
+  ContaboRegion,
   HetznerLocationId,
   HetznerMailServerType,
 } from '@shared/types'
@@ -13,7 +16,7 @@ import type { Server } from './useServers'
 export type InfrastructureProvider = {
   id: string
   organizationId: string
-  provider: 'hetzner' | 'cloudflare' | 'porkbun'
+  provider: 'hetzner' | 'contabo' | 'cloudflare' | 'porkbun'
   name: string
   isActive: boolean
   lastVerifiedAt?: string | null
@@ -63,11 +66,38 @@ export type DeprovisionHetznerMailServerData = {
   serverId: string
 }
 
+export type ProvisionContaboMailServerData = {
+  clientId: string
+  providerId?: string
+  name?: string
+  hostname?: string
+  nameserverLabel?: string
+  region?: ContaboRegion
+  productId?: ContaboMailServerProduct
+  imageId?: string
+  sshKeyIds?: Array<string | number>
+  period: ContaboContractPeriod
+  /** Must be true — the backend rejects the request otherwise. */
+  acknowledgePurchase: true
+  provisionNameservers?: boolean
+}
+
+export type DeprovisionContaboMailServerData = {
+  serverId: string
+  /** Must be true — cancellation takes effect at the end of the paid term. */
+  acknowledgeNoRefund: true
+}
+
 type UpsertInfrastructureProviderData = {
-  provider: 'hetzner' | 'cloudflare' | 'porkbun'
+  provider: 'hetzner' | 'contabo' | 'cloudflare' | 'porkbun'
   name?: string
   apiKey?: string
   secretApiKey?: string
+  // Contabo uses an OAuth2 password grant, so it needs four values.
+  clientId?: string
+  clientSecret?: string
+  apiUser?: string
+  apiPassword?: string
   config?: Record<string, unknown>
   isActive?: boolean
 }
@@ -104,6 +134,31 @@ type DeprovisionHetznerMailServerResponse =
         hostname: string
         ipAddress: string
       }
+    }
+  | {
+      job: ProvisioningJob
+      error: string
+    }
+
+/**
+ * The Contabo launch returns 202 with a queued job — the instance is purchased
+ * by the worker, not during this request, so there is no server in the response.
+ */
+type ProvisionContaboMailServerResponse = {
+  job: ProvisioningJob
+  queued: boolean
+}
+
+type DeprovisionContaboMailServerResponse =
+  | {
+      job: ProvisioningJob
+      server: {
+        id: string
+        name: string
+        hostname: string
+        ipAddress: string
+      }
+      warnings?: string[]
     }
   | {
       job: ProvisioningJob
@@ -222,6 +277,56 @@ export function useDeprovisionHetznerMailServer() {
       if (!orgId) throw new Error('No active organization')
       return await post<DeprovisionHetznerMailServerResponse>(
         ENDPOINTS.INFRASTRUCTURE.DEPROVISION_HETZNER_MAIL_SERVER(orgId),
+        data,
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.provisioningJobs(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.dashboardInfrastructure(orgId),
+      })
+    },
+  })
+}
+
+export function useProvisionContaboMailServer() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (data: ProvisionContaboMailServerData) => {
+      if (!orgId) throw new Error('No active organization')
+      return await post<ProvisionContaboMailServerResponse>(
+        ENDPOINTS.INFRASTRUCTURE.PROVISION_CONTABO_MAIL_SERVER(orgId),
+        data,
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.provisioningJobs(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.dashboardInfrastructure(orgId),
+      })
+    },
+  })
+}
+
+export function useDeprovisionContaboMailServer() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (data: DeprovisionContaboMailServerData) => {
+      if (!orgId) throw new Error('No active organization')
+      return await post<DeprovisionContaboMailServerResponse>(
+        ENDPOINTS.INFRASTRUCTURE.DEPROVISION_CONTABO_MAIL_SERVER(orgId),
         data,
       )
     },

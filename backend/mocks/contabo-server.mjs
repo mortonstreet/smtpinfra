@@ -1,0 +1,262 @@
+/**
+ * Local stand-in for the Contabo API, so the provisioning flow can be exercised
+ * end to end without purchasing a real (non-refundable) instance.
+ *
+ *   node backend/mocks/contabo-server.mjs
+ *
+ * Then point the backend at it:
+ *   CONTABO_API_BASE_URL=http://localhost:877
+ *   CONTABO_AUTH_URL=http://localhost:877/auth/token
+ *
+ * It deliberately reports `provisioning` for the first few polls so the worker's
+ * waiting path is actually exercised rather than skipped.
+ */
+import { createServer } from 'http'
+
+const PORT = Number(process.env.MOCK_CONTABO_PORT || 877)
+// How many polls an instance stays in `provisioning` before flipping to running.
+const PROVISIONING_POLLS = Number(process.env.MOCK_CONTABO_PROVISIONING_POLLS || 2)
+
+const state = {
+  nextInstanceId: 200001,
+  instances: new Map(),
+  ptrRecords: new Map(),
+  secrets: [
+    {
+      secretId: 1,
+      name: 'smtpinfra-provision',
+      type: 'ssh',
+      value:
+        'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyForLocalTestingOnly000000000000 smtpinfra-mock',
+    },
+  ],
+}
+
+const json = (res, status, body) => {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Content-Length': Buffer.byteLength(payload),
+  })
+  res.end(payload)
+}
+
+const envelope = (data) => ({
+  data: Array.isArray(data) ? data : [data],
+  _links: { self: '/mock' },
+})
+
+const readBody = (req) =>
+  new Promise((resolve) => {
+    let raw = ''
+    req.on('data', (chunk) => (raw += chunk))
+    req.on('end', () => {
+      try {
+        resolve(raw ? JSON.parse(raw) : {})
+      } catch {
+        resolve({ _raw: raw })
+      }
+    })
+  })
+
+const allocateIps = (instanceId) => {
+  const octet = instanceId % 250
+  return {
+    v4: { ip: `203.0.113.${octet}`, netmaskCidr: 24, gateway: '203.0.113.1' },
+    v6: {
+      ip: `2001:db8:cafe::${octet.toString(16)}`,
+      netmaskCidr: 64,
+      gateway: '2001:db8:cafe::1',
+    },
+  }
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url, `http://localhost:${PORT}`)
+  const path = url.pathname
+  const method = req.method || 'GET'
+  const body = method === 'GET' || method === 'DELETE' ? {} : await readBody(req)
+
+  console.log(`[mock-contabo] ${method} ${path}`)
+
+  // ---- OAuth2 password grant ----
+  if (path === '/auth/token') {
+    return json(res, 200, {
+      access_token: 'mock-access-token',
+      expires_in: 300,
+      token_type: 'Bearer',
+    })
+  }
+
+  // Test helpers, deliberately outside the auth gate.
+  if (path === '/__state') {
+    return json(res, 200, {
+      instances: [...state.instances.values()],
+      ptrRecords: Object.fromEntries(state.ptrRecords),
+    })
+  }
+
+  if (path === '/__reset') {
+    state.instances.clear()
+    state.ptrRecords.clear()
+    state.nextInstanceId = 200001
+    return json(res, 200, { reset: true })
+  }
+
+  // Everything below requires a bearer token, matching the real API.
+  const auth = req.headers.authorization || ''
+  if (!auth.startsWith('Bearer ')) {
+    return json(res, 401, { message: 'Unauthorized' })
+  }
+  if (!req.headers['x-request-id']) {
+    return json(res, 400, { message: 'x-request-id header is required' })
+  }
+
+  // ---- Secrets ----
+  if (path === '/v1/secrets' && method === 'GET') {
+    const type = url.searchParams.get('type')
+    return json(
+      res,
+      200,
+      envelope(
+        type ? state.secrets.filter((s) => s.type === type) : state.secrets,
+      ),
+    )
+  }
+
+  if (path === '/v1/secrets' && method === 'POST') {
+    const secret = {
+      secretId: state.secrets.length + 1,
+      name: body.name,
+      type: body.type || 'ssh',
+      value: body.value,
+    }
+    state.secrets.push(secret)
+    return json(res, 201, envelope(secret))
+  }
+
+  // ---- Products / images (preflight lookups) ----
+  if (path === '/v1/compute/products') {
+    return json(
+      res,
+      200,
+      envelope([
+        { productId: 'V153', name: 'Cloud VPS 4' },
+        { productId: 'V159', name: 'Cloud VPS Plus 4' },
+      ]),
+    )
+  }
+
+  if (path === '/v1/compute/images') {
+    return json(
+      res,
+      200,
+      envelope([
+        {
+          imageId: 'db1409d2-ed92-4f2f-978e-07b1b05a5b7c',
+          name: 'ubuntu-24.04',
+        },
+      ]),
+    )
+  }
+
+  // ---- Instances ----
+  if (path === '/v1/compute/instances' && method === 'POST') {
+    const instanceId = state.nextInstanceId++
+    const instance = {
+      instanceId,
+      name: `vmi${instanceId}`,
+      displayName: body.displayName,
+      region: body.region,
+      productId: body.productId,
+      imageId: body.imageId,
+      status: 'provisioning',
+      ipConfig: allocateIps(instanceId),
+      sshKeys: body.sshKeys || [],
+      createdDate: new Date().toISOString(),
+      _pollCount: 0,
+      _userData: body.userData,
+      _period: body.period,
+      _cancelled: false,
+    }
+    state.instances.set(instanceId, instance)
+    console.log(
+      `[mock-contabo] PURCHASED instance ${instanceId} for ${body.period} month(s) — userData ${
+        body.userData ? `${body.userData.length} bytes` : 'MISSING'
+      }`,
+    )
+    return json(res, 201, envelope(instance))
+  }
+
+  if (path === '/v1/compute/instances' && method === 'GET') {
+    return json(res, 200, envelope([...state.instances.values()]))
+  }
+
+  const instanceMatch = path.match(/^\/v1\/compute\/instances\/(\d+)$/)
+  if (instanceMatch) {
+    const id = Number(instanceMatch[1])
+    const instance = state.instances.get(id)
+    if (!instance) return json(res, 404, { message: 'Instance not found' })
+
+    if (method === 'GET') {
+      instance._pollCount += 1
+      if (
+        instance.status === 'provisioning' &&
+        instance._pollCount > PROVISIONING_POLLS
+      ) {
+        instance.status = 'running'
+        console.log(`[mock-contabo] instance ${id} is now running`)
+      }
+      return json(res, 200, envelope(instance))
+    }
+
+    if (method === 'PUT') {
+      // Reinstall — free retry path.
+      instance.status = 'provisioning'
+      instance._pollCount = 0
+      instance._userData = body.userData
+      console.log(`[mock-contabo] REINSTALLED instance ${id} (no extra charge)`)
+      return json(res, 200, envelope(instance))
+    }
+  }
+
+  const cancelMatch = path.match(/^\/v1\/compute\/instances\/(\d+)\/cancel$/)
+  if (cancelMatch && method === 'POST') {
+    const id = Number(cancelMatch[1])
+    const instance = state.instances.get(id)
+    if (!instance) return json(res, 404, { message: 'Instance not found' })
+    instance._cancelled = true
+    console.log(
+      `[mock-contabo] CANCELLED instance ${id} — billing would stop at end of term`,
+    )
+    return json(res, 200, envelope(instance))
+  }
+
+  // ---- PTR records ----
+  const ptrMatch = path.match(/^\/v1\/dns\/ptr\/(.+)$/)
+  if (ptrMatch) {
+    const ip = decodeURIComponent(ptrMatch[1])
+    if (method === 'PUT' || method === 'POST') {
+      state.ptrRecords.set(ip, body.ptr)
+      console.log(`[mock-contabo] PTR ${ip} -> ${body.ptr}`)
+      return json(res, 200, envelope({ ip, ptr: body.ptr }))
+    }
+    if (method === 'GET') {
+      const ptr = state.ptrRecords.get(ip)
+      if (!ptr) return json(res, 404, { message: 'PTR not found' })
+      return json(res, 200, envelope({ ip, ptr }))
+    }
+    if (method === 'DELETE') {
+      state.ptrRecords.delete(ip)
+      return json(res, 204, {})
+    }
+  }
+
+  return json(res, 404, { message: `No mock route for ${method} ${path}` })
+})
+
+server.listen(PORT, () => {
+  console.log(`[mock-contabo] listening on http://localhost:${PORT}`)
+  console.log(`[mock-contabo] set CONTABO_API_BASE_URL=http://localhost:${PORT}`)
+  console.log(`[mock-contabo] set CONTABO_AUTH_URL=http://localhost:${PORT}/auth/token`)
+})

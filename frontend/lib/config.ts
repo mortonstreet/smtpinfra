@@ -300,6 +300,10 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/provision/hetzner-mail-server`,
     DEPROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
       `/infrastructure/${orgId}/deprovision/hetzner-mail-server`,
+    PROVISION_CONTABO_MAIL_SERVER: (orgId: string) =>
+      `/infrastructure/${orgId}/provision/contabo-mail-server`,
+    DEPROVISION_CONTABO_MAIL_SERVER: (orgId: string) =>
+      `/infrastructure/${orgId}/deprovision/contabo-mail-server`,
     PROVISIONING_JOBS: (
       orgId: string,
       options?: {

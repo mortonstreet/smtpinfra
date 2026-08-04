@@ -39,11 +39,24 @@
 - [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,
       so a product ID cannot be validated before purchase — only the purchase
       call itself rejects a bad one.
-- [x] **Contabo exposes no reverse DNS API.** `/v1/dns/ptr`, `/v1/dns/records`,
-      `/v1/compute/instances/{id}/rdns`, `/v1/reverse-dns` and `/v1/ips` all 404,
-      and the instance detail carries no PTR field. Unlike Hetzner's
-      `change_dns_ptr`, **PTR must be set by hand in the Customer Control Panel.**
-      The provisioning job completes with a warning naming the IPs and hostname.
+- [x] **The DNS API is documented but not usable on this account.** Contabo
+      publishes a DNS tag covering PTR records, zones and records, but live calls
+      give:
+
+      ```
+      404  /v1/dns/ptr            (bare, ?ip=, ?ipAddress=, and /{ip} forms)
+      404  /v1/dns/audits
+      500  /v1/dns/zones          "Internal Server Error, retry or contact support"
+      500  /v1/dns/records/audits
+      404  /v1/compute/instances/{id}/rdns, /v1/reverse-dns, /v1/ips
+      ```
+
+      The mix of 404 and 500 suggests the service is only partly deployed, or not
+      provisioned for the account — not that it is absent by design. **Worth
+      raising with Contabo support**, since the 500s explicitly say to.
+      Until it works, **PTR must be set by hand in the Customer Control Panel**;
+      the provisioning job completes with a warning naming the IPs and hostname,
+      and will start succeeding automatically if the API becomes available.
 
 ### Remaining
 - [ ] Create an SSH secret on the account — `GET /v1/secrets?type=ssh` returns 0,

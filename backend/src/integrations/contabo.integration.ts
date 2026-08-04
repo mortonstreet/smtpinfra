@@ -571,20 +571,25 @@ export async function findInstanceByIpv4(
  * worse than surfacing a warning.
  */
 export const CONTABO_MANUAL_PTR_MESSAGE =
-  'Contabo does not expose reverse DNS through its API. Set the PTR record for this IP manually in the Contabo Customer Control Panel before sending — mail is rejected without it.'
+  "Contabo's DNS API did not accept the reverse DNS update, so the PTR record must be set manually in the Contabo Customer Control Panel before sending — mail is rejected without it."
 
 /**
- * Attempts to set reverse DNS, which Contabo very likely does not support.
+ * Attempts to set reverse DNS. Contabo documents a DNS API, but it was not
+ * usable when checked against a live account:
  *
- * Verified against the live API: /v1/dns/ptr, /v1/dns/records,
- * /v1/compute/instances/{id}/rdns, /v1/reverse-dns and /v1/ips all return 404,
- * and the instance detail carries no PTR field. Unlike Hetzner's
- * `change_dns_ptr` action, there appears to be no programmatic equivalent.
+ *   /v1/dns/ptr              404 — route not present, in path or ?ip= form
+ *   /v1/dns/zones            500 "Internal Server Error, retry or contact support"
+ *   /v1/dns/records/audits   500
+ *   /v1/compute/instances/{id}/rdns, /v1/reverse-dns, /v1/ips   404
  *
- * The call is still attempted in case the endpoint is added or differs by
- * account, but a 404 is reported as `manualRequired` rather than a failure, so
- * the caller can surface a clear instruction instead of a confusing error.
- * Never throws — by the time this runs the instance is already paid for.
+ * The mix of 404 and 500 suggests the DNS service is only partly deployed, or
+ * not provisioned for that account, rather than absent by design — so this may
+ * start working without any change here. That is why the call is still
+ * attempted rather than skipped.
+ *
+ * A 404 or 5xx is reported as `manualRequired` so the caller can surface a
+ * clear instruction instead of a confusing error. Never throws — by the time
+ * this runs the instance has already been paid for.
  */
 export async function setPtrRecord(
   credentials: ContaboCredentials,
@@ -600,7 +605,7 @@ export async function setPtrRecord(
   const path = `/v1/dns/ptr/${encodeURIComponent(ipAddress)}`
   const attempts: Array<'PUT' | 'POST'> = ['PUT', 'POST']
   const errors: string[] = []
-  let sawNotFound = false
+  let apiUnavailable = false
 
   for (const method of attempts) {
     try {
@@ -608,17 +613,21 @@ export async function setPtrRecord(
       return { success: true, method }
     } catch (error) {
       const status = (error as { status?: number }).status
-      if (status === 404) sawNotFound = true
+      // 404 = route absent, 5xx = route present but failing. Both mean we
+      // cannot set PTR programmatically right now.
+      if (status === 404 || (status !== undefined && status >= 500)) {
+        apiUnavailable = true
+      }
       errors.push(
         `${method}: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
   }
 
-  if (sawNotFound) {
+  if (apiUnavailable) {
     logger.warn(
-      { ipAddress, hostname },
-      'Contabo reverse DNS API is unavailable; PTR must be set manually',
+      { ipAddress, hostname, errors },
+      'Contabo DNS API unavailable for reverse DNS; PTR must be set manually',
     )
     return {
       success: false,

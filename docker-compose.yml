@@ -61,6 +61,28 @@ services:
       timeout: 5s
       retries: 5
 
+  # Dev-only stand-in for a provisioned mail server's PowerDNS.
+  # Lets the DNS publishing path (SSH in as `provision`, curl the localhost
+  # PowerDNS API) run for real without a live VPS. Point the backend at it with:
+  #   PDNS_TARGETS=[{"name":"local","host":"localhost","port":2222,"pdnsApiKey":"dev-powerdns-api-key"}]
+  powerdns:
+    build:
+      context: ./dev/powerdns
+    container_name: dev-powerdns
+    restart: unless-stopped
+    ports:
+      - '2222:22'
+    environment:
+      PDNS_API_KEY: ${PDNS_DEV_API_KEY:-dev-powerdns-api-key}
+      # Public half of SSH_PROVISION_PRIVATE_KEY.
+      PROVISION_AUTHORIZED_KEY: ${PDNS_DEV_AUTHORIZED_KEY:-}
+    healthcheck:
+      test: ['CMD-SHELL', 'curl -sf -H "X-API-Key: $${PDNS_API_KEY}" http://127.0.0.1:8081/api/v1/servers/localhost > /dev/null']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
   mailhog:
     image: mailhog/mailhog:latest
     container_name: dev-mailhog

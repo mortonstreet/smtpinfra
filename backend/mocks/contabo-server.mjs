@@ -277,15 +277,23 @@ const server = createServer(async (req, res) => {
   // The live API 404s every reverse-DNS path, so the default mirrors that.
   // Set MOCK_CONTABO_PTR_SUPPORTED=true to exercise the success branch.
   if (path.startsWith('/v1/dns/ptr') && process.env.MOCK_CONTABO_PTR_SUPPORTED !== 'true') {
+    // Live behaviour: the singular /v1/dns/ptr 404s, the correct plural
+    // /v1/dns/ptrs routes but returns 500 (Contabo-side service failure).
+    if (path.startsWith('/v1/dns/ptrs')) {
+      return json(res, 500, {
+        statusCode: 500,
+        message: 'Internal Server Error, retry or contact support',
+      })
+    }
     return json(res, 404, { message: `Cannot ${method} ${path}`, statusCode: 404 })
   }
 
   // Accepts both the documented ?ip= query form and the legacy path form.
-  const ptrPathMatch = path.match(/^\/v1\/dns\/ptr\/(.+)$/)
+  const ptrPathMatch = path.match(/^\/v1\/dns\/ptrs?\/(.+)$/)
   const ptrIp = ptrPathMatch
     ? decodeURIComponent(ptrPathMatch[1])
-    : path === '/v1/dns/ptr'
-      ? url.searchParams.get('ip')
+    : path === '/v1/dns/ptrs' || path === '/v1/dns/ptr'
+      ? body.ip || url.searchParams.get('ip')
       : null
   if (ptrIp) {
     const ip = ptrIp

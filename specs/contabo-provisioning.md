@@ -39,25 +39,31 @@
 - [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,
       so a product ID cannot be validated before purchase — only the purchase
       call itself rejects a bad one.
-- [x] **The DNS API is documented but not usable on this account.** Contabo
-      publishes a DNS tag covering PTR records, zones and records, but live calls
-      give:
+- [x] **The published PTR paths are wrong; the real ones return 500.**
+      api.contabo.com documents `/v1/dns/ptr` (singular). That 404s. Contabo's
+      own generated client (`contabo/cntb`, `openapi/docs/DNSApi.md`) uses the
+      **plural** form, which does route:
 
       ```
-      404  /v1/dns/ptr            (bare, ?ip=, ?ipAddress=, and /{ip} forms)
-                                     — the ?ip= query form is the documented one
-      404  /v1/dns/audits
-      500  /v1/dns/zones          "Internal Server Error, retry or contact support"
-      500  /v1/dns/records/audits
-      404  /v1/compute/instances/{id}/rdns, /v1/reverse-dns, /v1/ips
+      PUT  /v1/dns/ptrs/{ipAddress}   body { ptr }
+      POST /v1/dns/ptrs               body { ptr, ip, ttl }
+      GET  /v1/dns/ptrs/{ipAddress}
       ```
 
-      The mix of 404 and 500 suggests the service is only partly deployed, or not
-      provisioned for the account — not that it is absent by design. **Worth
-      raising with Contabo support**, since the 500s explicitly say to.
-      Until it works, **PTR must be set by hand in the Customer Control Panel**;
-      the provisioning job completes with a warning naming the IPs and hostname,
-      and will start succeeding automatically if the API becomes available.
+      Against a live account the plural paths return **500 "Internal Server
+      Error, retry or contact support"** — the same as `/v1/dns/zones` and
+      `/v1/dns/zones/audits`. So the routes exist and the DNS service itself is
+      failing, rather than the endpoints being absent.
+
+      The client now uses the plural paths and payloads from `cntb`. Verified
+      against a mock with PTR enabled: both IPv4 and IPv6 records are set
+      correctly, so **provisioning will start setting PTR automatically with no
+      code change once Contabo fixes the service.**
+
+      Until then PTR must be set by hand in the Customer Control Panel, and the
+      job completes with a warning naming the IPs and hostname.
+      **This is worth a Contabo support ticket** — the 500 response explicitly
+      says to contact support.
 
 ### Remaining
 - [x] SSH secret created — `secretId=439897` ("dev"), holding the provisioning

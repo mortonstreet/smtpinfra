@@ -634,19 +634,39 @@ export async function setPtrRecord(
   method?: 'PUT' | 'POST'
   error?: string
 }> {
-  const body = JSON.stringify({ ptr: hostname })
-  // Contabo documents the IP as a QUERY parameter on /v1/dns/ptr, not as a path
-  // segment. Neither form routes today, but this matches the published spec so
-  // it is the right shape if the service is brought up.
-  const path = `/v1/dns/ptr?ip=${encodeURIComponent(ipAddress)}`
-  const attempts: Array<'PUT' | 'POST'> = ['PUT', 'POST']
+  // Paths and payloads taken from Contabo's own generated client (contabo/cntb,
+  // openapi/docs/DNSApi.md), which is authoritative — the web documentation at
+  // api.contabo.com shows the singular "/v1/dns/ptr", and that 404s. The plural
+  // form routes.
+  //
+  //   PUT  /v1/dns/ptrs/{ipAddress}   body { ptr }
+  //   POST /v1/dns/ptrs               body { ptr, ip, ttl }
+  //
+  // Update is tried first, then create, since a fresh IP has no record yet.
+  const attempts: Array<{ method: 'PUT' | 'POST'; path: string; body: string }> =
+    [
+      {
+        method: 'PUT',
+        path: `/v1/dns/ptrs/${encodeURIComponent(ipAddress)}`,
+        body: JSON.stringify({ ptr: hostname }),
+      },
+      {
+        method: 'POST',
+        path: '/v1/dns/ptrs',
+        body: JSON.stringify({ ptr: hostname, ip: ipAddress, ttl: 3600 }),
+      },
+    ]
+
   const errors: string[] = []
   let apiUnavailable = false
 
-  for (const method of attempts) {
+  for (const attempt of attempts) {
     try {
-      await apiRequest<unknown>(credentials, path, { method, body })
-      return { success: true, method }
+      await apiRequest<unknown>(credentials, attempt.path, {
+        method: attempt.method,
+        body: attempt.body,
+      })
+      return { success: true, method: attempt.method }
     } catch (error) {
       const status = (error as { status?: number }).status
       // 404 = route absent, 5xx = route present but failing. Both mean we
@@ -655,7 +675,9 @@ export async function setPtrRecord(
         apiUnavailable = true
       }
       errors.push(
-        `${method}: ${error instanceof Error ? error.message : String(error)}`,
+        `${attempt.method} ${attempt.path}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
       )
     }
   }

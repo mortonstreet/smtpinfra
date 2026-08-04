@@ -11,18 +11,34 @@ export const CONTABO_PRODUCT_DETAILS: Record<
   {
     id: ContaboMailServerProduct
     name: string
-    specs: string
+    description: string
+    vcpu: string
+    ram: string
+    disk: string
+    diskLabel: string
+    /** Contabo advertises the 24-month rate; shorter terms cost more. */
+    priceLabel: string
   }
 > = {
   V153: {
     id: 'V153',
     name: 'Cloud VPS 4',
-    specs: '4 vCPU / 8 GB RAM / 100 GB SSD',
+    description: 'Lowest-cost isolated client server.',
+    vcpu: '4',
+    ram: '8 GB',
+    disk: '100 GB',
+    diskLabel: 'SSD',
+    priceLabel: '€5.50/mo',
   },
   V159: {
     id: 'V159',
     name: 'Cloud VPS Plus 4',
-    specs: '4 vCPU / 8 GB RAM / 100 GB NVMe',
+    description: 'NVMe storage for higher mailbox volume.',
+    vcpu: '4',
+    ram: '8 GB',
+    disk: '100 GB',
+    diskLabel: 'NVMe',
+    priceLabel: 'Plus rate',
   },
 }
 

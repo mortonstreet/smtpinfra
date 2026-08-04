@@ -342,12 +342,22 @@ export function useDeprovisionContaboMailServer() {
   })
 }
 
-export function useProvisioningJobs(filters?: {
-  clientId?: string
-  serverId?: string
-  status?: string
-  limit?: number
-}) {
+export function useProvisioningJobs(
+  filters?: {
+    clientId?: string
+    serverId?: string
+    status?: string
+    limit?: number
+  },
+  options?: {
+    /**
+     * Poll even when not filtering by status. Asynchronous providers (Contabo)
+     * need to observe the terminal state too, which a `status: 'running'`
+     * filter stops returning the moment the job completes.
+     */
+    pollMs?: number | false
+  },
+) {
   const { data: activeOrganization } = useActiveOrganization()
   const orgId = activeOrganization?.id
   const queryFilters = compactFilters(filters)
@@ -362,9 +372,11 @@ export function useProvisioningJobs(filters?: {
     },
     enabled: !!orgId,
     refetchInterval:
-      filters?.status === 'running' || filters?.status === 'pending'
-        ? 1500
-        : false,
+      options?.pollMs !== undefined
+        ? options.pollMs
+        : filters?.status === 'running' || filters?.status === 'pending'
+          ? 1500
+          : false,
   })
 }
 

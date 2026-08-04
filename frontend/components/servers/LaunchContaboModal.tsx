@@ -4,14 +4,20 @@ import { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Check,
+  Clock,
+  Cpu,
   Globe2,
+  HardDrive,
   KeyRound,
+  MapPin,
   Server,
+  ShieldCheck,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useClients } from '@/hooks/api/useSettings'
 import {
+  buildDedicatedMailServerNameserverHosts,
   CONTABO_CONTRACT_PERIODS,
   CONTABO_MAIL_SERVER_PRODUCTS,
   CONTABO_PRODUCT_DETAILS,
@@ -22,11 +28,17 @@ import {
   type ContaboRegion,
 } from '@shared/types'
 import {
+  useInfrastructureProviders,
   useProvisionContaboMailServer,
   useProvisioningJobs,
   type ProvisioningJob,
 } from '@/hooks/api/useInfrastructure'
-import { ProgressStage } from '@/components/servers/ProgressStage'
+import {
+  Field,
+  OptionCard,
+  ProgressStage,
+  SummaryRow,
+} from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
 
 interface LaunchContaboModalProps {
@@ -35,17 +47,47 @@ interface LaunchContaboModalProps {
   clientId?: string
 }
 
+type FormState = {
+  clientId: string
+  serverName: string
+  nameserverLabel: string
+  productId: ContaboMailServerProduct
+  region: ContaboRegion
+  period: ContaboContractPeriod
+  sshKeyIds: string
+  provisionNameservers: boolean
+  acknowledgePurchase: boolean
+}
+
+// Approximation of Contabo's brand green, mirroring how the Hetzner modal
+// accents with HETZNER_RED.
+const CONTABO_GREEN = '#0a9d4f'
+const PLATFORM_ZONE = 'smtpinfra.com'
+
+const REQUIRED_SERVICES = [
+  'Postfix',
+  'Dovecot',
+  'PowerDNS',
+  'OpenDKIM',
+  'OpenDMARC',
+  'Rspamd',
+  'Fail2ban',
+]
+
+const FIREWALL_RULES = [
+  'SSH 22/tcp',
+  'SMTP 25, 465, 587/tcp',
+  'DNS 53/tcp and 53/udp',
+  'HTTPS 443/tcp',
+  'IMAP 993/tcp',
+]
+
 /**
- * Steps mirror the `currentStep` values written by the provisioning worker in
- * infrastructure.service.ts. The Contabo flow is asynchronous, so this modal
- * polls the provisioning job rather than waiting on the launch request.
+ * Mirrors the `currentStep` values written by the provisioning worker. Contabo
+ * provisioning is asynchronous, so this modal polls the job rather than waiting
+ * on the launch request the way the Hetzner flow does.
  */
 const JOB_STAGES = [
-  {
-    id: 'queued',
-    label: 'Queued',
-    detail: 'Waiting for the provisioning worker to pick up the job.',
-  },
   {
     id: 'preflight',
     label: 'Preflight checks',
@@ -53,7 +95,7 @@ const JOB_STAGES = [
   },
   {
     id: 'creating_contabo_instance',
-    label: 'Instance purchase',
+    label: 'Contabo instance purchase',
     detail: 'Buying the instance and submitting the mail-stack cloud-init.',
   },
   {
@@ -63,13 +105,13 @@ const JOB_STAGES = [
   },
   {
     id: 'configuring_rdns',
-    label: 'Reverse DNS',
-    detail: 'Pointing PTR records at the generated hostname.',
+    label: 'IPv4 and IPv6 PTR',
+    detail: 'Setting reverse DNS to the generated hostname.',
   },
   {
     id: 'configuring_nameservers',
-    label: 'Registrar glue',
-    detail: 'Creating glue records for the dedicated nameservers.',
+    label: 'Porkbun glue records',
+    detail: 'Creating registrar glue for the dedicated nameservers.',
   },
   {
     id: 'publishing_platform_dns',
@@ -86,17 +128,13 @@ const JOB_STAGES = [
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 
-type FormState = {
-  clientId: string
-  serverName: string
-  nameserverLabel: string
-  productId: ContaboMailServerProduct
-  region: ContaboRegion
-  period: ContaboContractPeriod
-  sshKeyIds: string
-  provisionNameservers: boolean
-  acknowledgePurchase: boolean
-}
+const slugifyLabel = (value: string) =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
 
 const initialForm = (clientId?: string): FormState => ({
   clientId: clientId ?? '',
@@ -119,30 +157,75 @@ export default function LaunchContaboModal({
   const [activeJobId, setActiveJobId] = useState<string | null>(null)
 
   const { data: clients } = useClients()
+  const { data: providers, isLoading: providersLoading } =
+    useInfrastructureProviders()
   const provision = useProvisionContaboMailServer()
 
   // Poll while a job is in flight — the worker, not this request, does the work.
-  const { data: jobsData } = useProvisioningJobs(
-    activeJobId ? { limit: 20 } : undefined,
+  // Note both hooks unwrap to plain arrays, not { providers } / { jobs }.
+  // Polling is requested explicitly rather than via a `status: 'running'`
+  // filter, because that filter stops returning the job the instant it
+  // completes, which would hide the terminal state.
+  const { data: jobs } = useProvisioningJobs(
+    { limit: 10 },
+    { pollMs: activeJobId ? 1500 : false },
   )
+
+  const setFormValue = <K extends keyof FormState>(
+    key: K,
+    value: FormState[K],
+  ) => setForm((prev) => ({ ...prev, [key]: value }))
+
+  const provider = useMemo(
+    () =>
+      providers?.find((item) => item.provider === 'contabo' && item.isActive) ??
+      providers?.find((item) => item.provider === 'contabo'),
+    [providers],
+  )
+  const providerReady = Boolean(provider)
 
   const activeJob: ProvisioningJob | undefined = useMemo(() => {
     if (!activeJobId) return undefined
-    const jobs = (jobsData as { jobs?: ProvisioningJob[] } | undefined)?.jobs
     return jobs?.find((job) => job.id === activeJobId)
-  }, [activeJobId, jobsData])
+  }, [activeJobId, jobs])
 
-  const currentStep = activeJob?.currentStep ?? (activeJobId ? 'queued' : null)
-  const isRunning = Boolean(activeJobId) && activeJob?.status !== 'completed' &&
-    activeJob?.status !== 'failed'
+  const selectedClient = useMemo(
+    () =>
+      (clients ?? []).find(
+        (c: { id: string }) => c.id === form.clientId,
+      ) as { name?: string; slug?: string; serverCount?: number } | undefined,
+    [clients, form.clientId],
+  )
+
+  const selectedProduct = CONTABO_PRODUCT_DETAILS[form.productId]
+  const selectedRegion = CONTABO_REGION_DETAILS[form.region]
+
+  const label = slugifyLabel(
+    form.nameserverLabel || selectedClient?.slug || selectedClient?.name || '',
+  )
+  const previewIteration = Math.max(Number(selectedClient?.serverCount ?? 0), 0)
+  const previewHostLabel = label ? `${label}${previewIteration + 1}` : 'client1'
+  const previewHostname = `${previewHostLabel}.${PLATFORM_ZONE}`
+  const previewNameservers = buildDedicatedMailServerNameserverHosts(
+    previewHostLabel,
+    PLATFORM_ZONE,
+  )
+  const previewServerName =
+    form.serverName.trim() || selectedClient?.name || previewHostLabel
+
+  const currentStep = activeJob?.currentStep ?? (activeJobId ? 'preflight' : null)
+  const jobIndex = JOB_STAGES.findIndex((stage) => stage.id === currentStep)
+  const resolvedIndex = jobIndex >= 0 ? jobIndex : 0
   const jobResult = isRecord(activeJob?.result) ? activeJob.result : {}
   const warnings = Array.isArray(jobResult.warnings)
     ? (jobResult.warnings as string[])
     : []
+  const isRunning =
+    Boolean(activeJobId) &&
+    activeJob?.status !== 'completed' &&
+    activeJob?.status !== 'failed'
 
   if (!isOpen) return null
-
-  const selectedProduct = CONTABO_PRODUCT_DETAILS[form.productId]
 
   const handleClose = () => {
     setForm(initialForm(clientId))
@@ -150,16 +233,10 @@ export default function LaunchContaboModal({
     onClose()
   }
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault()
-
-    if (!form.clientId) {
-      toast.error('Select a client first')
-      return
-    }
+  const handleSubmit = async () => {
+    if (!form.clientId) return toast.error('Select a client first')
     if (!form.acknowledgePurchase) {
-      toast.error('Confirm the purchase terms before launching')
-      return
+      return toast.error('Confirm the purchase terms before launching')
     }
 
     const sshKeyIds = form.sshKeyIds
@@ -188,30 +265,38 @@ export default function LaunchContaboModal({
     }
   }
 
-  const jobIndex = JOB_STAGES.findIndex((stage) => stage.id === currentStep)
-  const resolvedIndex = jobIndex >= 0 ? jobIndex : 0
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-border bg-card shadow-lg">
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/50" onClick={handleClose} />
+      <div className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-border bg-card shadow-xl">
+        <div className="flex items-center justify-between border-b border-border px-5 py-4">
           <div className="flex items-center gap-3">
-            <Server className="h-5 w-5 text-primary" />
-            <h2 className="text-lg font-semibold text-foreground">
-              Launch Contabo mail server
-            </h2>
+            <span
+              className="flex h-9 w-9 items-center justify-center rounded-md"
+              style={{ backgroundColor: CONTABO_GREEN }}
+            >
+              <Server className="h-5 w-5 text-white" />
+            </span>
+            <div>
+              <h2 className="text-lg font-semibold text-foreground">
+                Launch Contabo
+              </h2>
+              <p className="text-sm text-muted-foreground">
+                One dedicated mail server per client, purchased on a prepaid
+                Contabo contract.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-md p-1 text-muted-foreground hover:bg-muted"
-            aria-label="Close"
+            className="rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
-            <X className="h-5 w-5" />
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="space-y-5 px-6 py-5">
+        <div className="min-h-0 overflow-y-auto p-5">
           {activeJobId ? (
             <div className="space-y-4">
               <div className="space-y-2 rounded-lg border border-border p-3">
@@ -237,16 +322,15 @@ export default function LaunchContaboModal({
                     />
                   ))}
                 </div>
+                {typeof jobResult.instanceStatus === 'string' ? (
+                  <p className="text-xs text-muted-foreground">
+                    Contabo instance status:{' '}
+                    <span className="font-mono">
+                      {String(jobResult.instanceStatus)}
+                    </span>
+                  </p>
+                ) : null}
               </div>
-
-              {typeof jobResult.instanceStatus === 'string' ? (
-                <p className="text-xs text-muted-foreground">
-                  Contabo instance status:{' '}
-                  <span className="font-mono">
-                    {String(jobResult.instanceStatus)}
-                  </span>
-                </p>
-              ) : null}
 
               {activeJob?.status === 'failed' ? (
                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
@@ -273,264 +357,446 @@ export default function LaunchContaboModal({
                     <div>
                       <p className="font-semibold">Contabo server launched</p>
                       <p className="mt-1">
-                        {String(jobResult.hostname ?? '')} is in server
-                        inventory with its IPs and mail provisioning settings.
+                        {String(jobResult.hostname ?? previewHostname)} is in
+                        server inventory with its dedicated IPs and mail
+                        provisioning settings.
                       </p>
                     </div>
                   </div>
                 </div>
               ) : null}
 
-              <div className="flex justify-end gap-2">
+              <div className="flex justify-end">
                 <button
                   type="button"
                   onClick={handleClose}
-                  className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
+                  className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
                 >
                   {isRunning ? 'Run in background' : 'Close'}
                 </button>
               </div>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="space-y-5">
-              {/*
-                The purchase warning is a hard gate, not decoration: unlike
-                Hetzner's hourly billing, this charge cannot be undone.
-              */}
-              <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="space-y-2">
-                    <p className="font-semibold">
-                      This purchases a paid Contabo instance
-                    </p>
-                    <ul className="list-disc space-y-1 pl-5">
-                      <li>
-                        Billed as a prepaid{' '}
-                        <strong>{form.period}-month contract</strong>, plus any
-                        one-time setup fee Contabo charges at checkout.
-                      </li>
-                      <li>
-                        Cancelling stops billing only at the{' '}
-                        <strong>end of the term</strong> — there is no refund.
-                      </li>
-                      <li>
-                        If provisioning fails after purchase, the instance is
-                        kept and can be reinstalled for free. Do not re-launch,
-                        that would be charged again.
-                      </li>
-                    </ul>
+            <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
+              <div className="space-y-5">
+                {/*
+                  The purchase warning is a hard gate, not decoration: unlike
+                  Hetzner's hourly billing, this charge cannot be undone.
+                */}
+                <div className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="space-y-2">
+                      <p className="font-semibold">
+                        This purchases a paid Contabo instance
+                      </p>
+                      <ul className="list-disc space-y-1 pl-5">
+                        <li>
+                          Billed as a prepaid{' '}
+                          <strong>{form.period}-month contract</strong>, plus any
+                          one-time setup fee Contabo charges at checkout.
+                        </li>
+                        <li>
+                          Cancelling stops billing only at the{' '}
+                          <strong>end of the term</strong> — there is no refund.
+                        </li>
+                        <li>
+                          If provisioning fails after purchase, the instance is
+                          kept and can be reinstalled for free. Do not re-launch,
+                          that would be charged again.
+                        </li>
+                      </ul>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="grid gap-4 md:grid-cols-2">
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    Client
-                  </span>
+                <Field label="Client">
                   <select
                     value={form.clientId}
                     onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        clientId: event.target.value,
-                      }))
+                      setFormValue('clientId', event.target.value)
                     }
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                    required
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
                   >
                     <option value="">Select a client</option>
-                    {(clients ?? []).map((client) => (
+                    {(clients ?? []).map((client: { id: string; name: string }) => (
                       <option key={client.id} value={client.id}>
                         {client.name}
                       </option>
                     ))}
                   </select>
-                </label>
+                </Field>
 
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    Server name (optional)
-                  </span>
+                <div className="grid gap-4 md:grid-cols-2">
+                  <Field
+                    label="Server name"
+                    description="Optional. Defaults to the generated hostname."
+                  >
+                    <input
+                      value={form.serverName}
+                      onChange={(event) =>
+                        setFormValue('serverName', event.target.value)
+                      }
+                      placeholder={previewHostLabel}
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+                    />
+                  </Field>
+                  <Field
+                    label="Nameserver label"
+                    description="Optional. Defaults to the client slug."
+                  >
+                    <input
+                      value={form.nameserverLabel}
+                      onChange={(event) =>
+                        setFormValue('nameserverLabel', event.target.value)
+                      }
+                      placeholder="acme"
+                      className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
+                    />
+                  </Field>
+                </div>
+
+                <Field
+                  label="Product"
+                  description="Product IDs are validated against the live Contabo catalogue during preflight."
+                >
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {CONTABO_MAIL_SERVER_PRODUCTS.map((productId) => {
+                      const option = CONTABO_PRODUCT_DETAILS[productId]
+                      const selected = form.productId === productId
+                      return (
+                        <OptionCard
+                          key={productId}
+                          selected={selected}
+                          accent={CONTABO_GREEN}
+                          onClick={() => setFormValue('productId', productId)}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {option.name}
+                              </p>
+                              <p className="mt-1 text-sm text-muted-foreground">
+                                {option.description}
+                              </p>
+                            </div>
+                            {selected && (
+                              <Check
+                                className="h-4 w-4 shrink-0"
+                                style={{ color: CONTABO_GREEN }}
+                              />
+                            )}
+                          </div>
+                          <div className="mt-4 grid grid-cols-4 gap-2 text-sm">
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {option.vcpu}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                vCPU
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {option.ram}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                RAM
+                              </p>
+                            </div>
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {option.disk}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                {option.diskLabel}
+                              </p>
+                            </div>
+                            <div>
+                              <p
+                                className="font-semibold"
+                                style={{ color: CONTABO_GREEN }}
+                              >
+                                {option.priceLabel}
+                              </p>
+                              <p className="text-xs text-muted-foreground">
+                                Server
+                              </p>
+                            </div>
+                          </div>
+                        </OptionCard>
+                      )
+                    })}
+                  </div>
+                </Field>
+
+                <Field
+                  label="Region"
+                  description="Pick the Contabo region closest to the client's recipients."
+                >
+                  <div className="grid gap-3 md:grid-cols-2">
+                    {CONTABO_REGIONS.map((regionId) => {
+                      const region = CONTABO_REGION_DETAILS[regionId]
+                      const selected = form.region === regionId
+                      return (
+                        <OptionCard
+                          key={regionId}
+                          selected={selected}
+                          accent={CONTABO_GREEN}
+                          onClick={() => setFormValue('region', regionId)}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <p className="font-semibold text-foreground">
+                                {region.name}
+                              </p>
+                              <p className="mt-1 text-sm text-muted-foreground">
+                                {region.code}
+                              </p>
+                            </div>
+                            {selected ? (
+                              <Check
+                                className="h-4 w-4 shrink-0"
+                                style={{ color: CONTABO_GREEN }}
+                              />
+                            ) : null}
+                          </div>
+                          <p className="mt-3 text-xs text-muted-foreground">
+                            {region.region}
+                          </p>
+                        </OptionCard>
+                      )
+                    })}
+                  </div>
+                </Field>
+
+                <Field
+                  label="Contract term"
+                  description="Longer terms have a lower monthly rate but a larger non-refundable commitment."
+                >
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {CONTABO_CONTRACT_PERIODS.map((period) => {
+                      const selected = form.period === period
+                      return (
+                        <OptionCard
+                          key={period}
+                          selected={selected}
+                          accent={CONTABO_GREEN}
+                          onClick={() => setFormValue('period', period)}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="font-semibold text-foreground">
+                              {period} month{period === 1 ? '' : 's'}
+                            </p>
+                            {selected ? (
+                              <Check
+                                className="h-4 w-4 shrink-0"
+                                style={{ color: CONTABO_GREEN }}
+                              />
+                            ) : null}
+                          </div>
+                          <p className="mt-2 text-xs text-muted-foreground">
+                            {period === 1
+                              ? 'Smallest commitment'
+                              : 'Lower monthly rate'}
+                          </p>
+                        </OptionCard>
+                      )
+                    })}
+                  </div>
+                </Field>
+
+                <Field
+                  label="SSH secret IDs"
+                  description="Optional. Leave blank to use CONTABO_DEFAULT_SSH_KEY_IDS from env."
+                >
                   <input
-                    type="text"
-                    value={form.serverName}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        serverName: event.target.value,
-                      }))
-                    }
-                    placeholder="Defaults to the generated hostname"
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    Product
-                  </span>
-                  <select
-                    value={form.productId}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        productId: event.target
-                          .value as ContaboMailServerProduct,
-                      }))
-                    }
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    {CONTABO_MAIL_SERVER_PRODUCTS.map((productId) => (
-                      <option key={productId} value={productId}>
-                        {CONTABO_PRODUCT_DETAILS[productId].name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {selectedProduct.specs}
-                  </span>
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    <Globe2 className="mr-1 inline h-3 w-3" />
-                    Region
-                  </span>
-                  <select
-                    value={form.region}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        region: event.target.value as ContaboRegion,
-                      }))
-                    }
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    {CONTABO_REGIONS.map((region) => (
-                      <option key={region} value={region}>
-                        {CONTABO_REGION_DETAILS[region].name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    Contract term
-                  </span>
-                  <select
-                    value={form.period}
-                    onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        period: Number(
-                          event.target.value,
-                        ) as ContaboContractPeriod,
-                      }))
-                    }
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    {CONTABO_CONTRACT_PERIODS.map((period) => (
-                      <option key={period} value={period}>
-                        {period} month{period === 1 ? '' : 's'}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    Longer terms have a lower monthly rate but a larger
-                    non-refundable commitment.
-                  </span>
-                </label>
-
-                <label className="block">
-                  <span className="mb-1 block text-sm font-medium text-foreground">
-                    <KeyRound className="mr-1 inline h-3 w-3" />
-                    SSH secret IDs
-                  </span>
-                  <input
-                    type="text"
                     value={form.sshKeyIds}
                     onChange={(event) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        sshKeyIds: event.target.value,
-                      }))
+                      setFormValue('sshKeyIds', event.target.value)
                     }
-                    placeholder="Comma separated, or leave blank for env default"
-                    className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                    placeholder="1, 2"
+                    className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
                   />
+                </Field>
+
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={form.provisionNameservers}
+                    onChange={(event) =>
+                      setFormValue('provisionNameservers', event.target.checked)
+                    }
+                    className="mt-0.5"
+                  />
+                  <span className="text-foreground">
+                    Provision dedicated nameservers
+                    <span className="block text-xs text-muted-foreground">
+                      Requires an active Porkbun provider for registrar glue.
+                    </span>
+                  </span>
+                </label>
+
+                <div className="rounded-lg border border-border p-4">
+                  <p className="mb-3 font-semibold text-foreground">
+                    Locked Provisioning
+                  </p>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {[
+                      selectedRegion.name,
+                      'Ubuntu 24.04',
+                      'IPv4 and IPv6 enabled',
+                      'Key-only SSH',
+                      'ufw host firewall',
+                      'PowerDNS authoritative DNS',
+                    ].map((item) => (
+                      <div
+                        key={item}
+                        className="flex items-center gap-2 rounded-md bg-muted px-3 py-2 text-sm text-foreground"
+                      >
+                        <Check className="h-3.5 w-3.5 text-green-600" />
+                        {item}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <label
+                  className={cn(
+                    'flex items-start gap-2 rounded-lg border p-3 text-sm',
+                    form.acknowledgePurchase
+                      ? 'border-border'
+                      : 'border-amber-300 bg-amber-50/50',
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={form.acknowledgePurchase}
+                    onChange={(event) =>
+                      setFormValue('acknowledgePurchase', event.target.checked)
+                    }
+                    className="mt-0.5"
+                  />
+                  <span className="text-foreground">
+                    I understand this immediately purchases a {form.period}-month
+                    prepaid Contabo instance and is not refundable.
+                  </span>
                 </label>
               </div>
 
-              <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={form.provisionNameservers}
-                  onChange={(event) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      provisionNameservers: event.target.checked,
-                    }))
-                  }
-                  className="mt-0.5"
-                />
-                <span className="text-foreground">
-                  Provision dedicated nameservers
-                  <span className="block text-xs text-muted-foreground">
-                    Requires an active Porkbun provider for registrar glue.
-                  </span>
-                </span>
-              </label>
+              <aside className="space-y-4">
+                <div className="rounded-lg border border-border p-4">
+                  <p className="mb-3 font-semibold text-foreground">Preview</p>
+                  <SummaryRow label="Name" value={previewServerName} />
+                  <SummaryRow label="Product" value={selectedProduct.name} />
+                  <SummaryRow label="Region" value={selectedRegion.name} />
+                  <SummaryRow label="Hostname" value={previewHostname} />
+                  <SummaryRow label="IPv4" value="Dedicated" />
+                  <SummaryRow label="IPv6" value="If assigned" />
+                  <SummaryRow
+                    label="Term"
+                    value={`${form.period} month${form.period === 1 ? '' : 's'} prepaid`}
+                    strong
+                  />
+                </div>
 
-              <label
-                className={cn(
-                  'flex items-start gap-2 rounded-lg border p-3 text-sm',
-                  form.acknowledgePurchase
-                    ? 'border-border'
-                    : 'border-amber-300 bg-amber-50/50',
-                )}
-              >
-                <input
-                  type="checkbox"
-                  checked={form.acknowledgePurchase}
-                  onChange={(event) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      acknowledgePurchase: event.target.checked,
-                    }))
-                  }
-                  className="mt-0.5"
-                  required
-                />
-                <span className="text-foreground">
-                  I understand this immediately purchases a {form.period}-month
-                  prepaid Contabo instance and is not refundable.
-                </span>
-              </label>
+                <div className="rounded-lg border border-border p-4">
+                  <div className="mb-3 flex items-center gap-2">
+                    <Globe2 className="h-4 w-4 text-muted-foreground" />
+                    <p className="font-semibold text-foreground">Nameservers</p>
+                  </div>
+                  <div className="space-y-2">
+                    {previewNameservers.map((nameserver) => (
+                      <div
+                        key={nameserver}
+                        className="rounded-md bg-muted px-3 py-2 font-mono text-xs text-foreground"
+                      >
+                        {nameserver}
+                      </div>
+                    ))}
+                  </div>
+                </div>
 
-              <div className="flex justify-end gap-2 border-t border-border pt-4">
-                <button
-                  type="button"
-                  onClick={handleClose}
-                  className="rounded-md border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-muted"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={provision.isPending || !form.acknowledgePurchase}
-                  className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {provision.isPending
-                    ? 'Queueing…'
-                    : `Purchase and launch (${form.period} mo)`}
-                </button>
-              </div>
-            </form>
+                <div className="rounded-lg border border-border p-4">
+                  <p className="mb-3 font-semibold text-foreground">Firewall</p>
+                  <div className="space-y-2">
+                    {FIREWALL_RULES.map((rule) => (
+                      <div
+                        key={rule}
+                        className="flex items-center gap-2 text-sm text-muted-foreground"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-green-600" />
+                        {rule}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border p-4">
+                  <p className="mb-3 font-semibold text-foreground">Services</p>
+                  <div className="flex flex-wrap gap-2">
+                    {REQUIRED_SERVICES.map((service) => (
+                      <span
+                        key={service}
+                        className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-foreground"
+                      >
+                        {service}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </aside>
+            </div>
           )}
         </div>
+
+        {!activeJobId && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border px-5 py-4">
+            <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <MapPin className="h-3.5 w-3.5" />
+                {selectedRegion.code}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Cpu className="h-3.5 w-3.5" />
+                {selectedProduct.name}
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <HardDrive className="h-3.5 w-3.5" />
+                IPv4 + IPv6
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />
+                {form.period} mo prepaid
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <KeyRound className="h-3.5 w-3.5" />
+                {providersLoading
+                  ? 'Checking provider…'
+                  : providerReady
+                    ? 'Contabo ready'
+                    : 'Contabo not configured'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleSubmit}
+              disabled={
+                providersLoading ||
+                provision.isPending ||
+                !form.clientId ||
+                !form.acknowledgePurchase
+              }
+              className="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+              style={{ backgroundColor: CONTABO_GREEN }}
+            >
+              <Server className="h-4 w-4" />
+              {provision.isPending
+                ? 'Launching...'
+                : `Purchase and launch (${form.period} mo)`}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   )

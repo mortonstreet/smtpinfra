@@ -39,7 +39,11 @@ import {
   useTestServerProvisioning,
   type ServerProvisioningResult,
 } from '@/hooks/api/useServers'
-import { ProgressStage } from '@/components/servers/ProgressStage'
+import {
+  Field,
+  ProgressStage,
+  SummaryRow,
+} from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
 
 type ServerTypeId = HetznerMailServerType
@@ -262,52 +266,6 @@ const wait = (ms: number) =>
   new Promise((resolve) => {
     window.setTimeout(resolve, ms)
   })
-
-function Field({
-  label,
-  description,
-  children,
-}: {
-  label: string
-  description?: string
-  children: ReactNode
-}) {
-  return (
-    <div>
-      <label className="mb-1 block text-sm font-medium text-foreground">
-        {label}
-      </label>
-      {children}
-      {description && (
-        <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-      )}
-    </div>
-  )
-}
-
-function SummaryRow({
-  label,
-  value,
-  strong,
-}: {
-  label: string
-  value: ReactNode
-  strong?: boolean
-}) {
-  return (
-    <div className="flex items-start justify-between gap-4 border-b border-border py-2 text-sm last:border-b-0">
-      <span className="text-muted-foreground">{label}</span>
-      <span
-        className={cn(
-          'text-right text-foreground',
-          strong ? 'font-semibold' : 'font-medium',
-        )}
-      >
-        {value}
-      </span>
-    </div>
-  )
-}
 
 function StatusPill({
   state,

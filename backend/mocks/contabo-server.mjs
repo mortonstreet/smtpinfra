@@ -148,13 +148,32 @@ const server = createServer(async (req, res) => {
   }
 
   if (path === '/v1/compute/images') {
+    // Deliberately includes distractors so name resolution is actually tested
+    // rather than trivially matching a single entry.
     return json(
       res,
       200,
       envelope([
         {
-          imageId: 'db1409d2-ed92-4f2f-978e-07b1b05a5b7c',
+          imageId: '66abf39a-ba8b-425e-a385-8eb347ceac10',
+          name: 'ubuntu-22.04',
+          osType: 'Linux',
+          version: '22.04',
+          standardImage: true,
+        },
+        {
+          imageId: 'afecbb85-e2fc-46f0-9684-b46b1faf00bb',
           name: 'ubuntu-24.04',
+          osType: 'Linux',
+          version: '24.04',
+          standardImage: true,
+        },
+        {
+          imageId: '2d3b1a6f-0c11-4a2e-9d54-9f0f7a1b2c3d',
+          name: 'debian-12',
+          osType: 'Linux',
+          version: '12',
+          standardImage: true,
         },
       ]),
     )

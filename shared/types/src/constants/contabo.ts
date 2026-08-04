@@ -16,7 +16,11 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     ram: string
     disk: string
     diskLabel: string
-    /** Contabo advertises the 24-month rate; shorter terms cost more. */
+    /**
+     * Indicative only. Contabo advertises the 24-month rate, and short terms
+     * cost more, so this must not be presented as the price of the selected
+     * term. Verify at checkout.
+     */
     priceLabel: string
   }
 > = {
@@ -28,7 +32,7 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     ram: '8 GB',
     disk: '100 GB',
     diskLabel: 'SSD',
-    priceLabel: '€5.50/mo',
+    priceLabel: 'from €5.50/mo*',
   },
   V159: {
     id: 'V159',
@@ -38,7 +42,7 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     ram: '8 GB',
     disk: '100 GB',
     diskLabel: 'NVMe',
-    priceLabel: 'Plus rate',
+    priceLabel: 'see Contabo*',
   },
 }
 
@@ -83,9 +87,13 @@ export const CONTABO_DEFAULT_PERIOD: ContaboContractPeriod = 1
 export const CONTABO_DEFAULT_REGION: ContaboRegion = 'US-east'
 export const CONTABO_DEFAULT_PRODUCT: ContaboMailServerProduct = 'V153'
 
-// Ubuntu 24.04 LTS. Overridable via CONTABO_DEFAULT_IMAGE_ID; validated against
-// `GET /v1/compute/images` during preflight.
-export const CONTABO_DEFAULT_IMAGE_ID = 'db1409d2-ed92-4f2f-978e-07b1b05a5b7c'
+/**
+ * Image is resolved by NAME against `GET /v1/compute/images` at preflight, not
+ * hardcoded as a UUID. Image IDs are account- and catalogue-specific, so a
+ * baked-in ID would either fail after the (non-refundable) purchase or install
+ * the wrong OS. Set CONTABO_DEFAULT_IMAGE_ID to pin a specific ID instead.
+ */
+export const CONTABO_DEFAULT_IMAGE_NAME = 'ubuntu-24.04'
 
 export function isContaboMailServerProduct(
   value: string,

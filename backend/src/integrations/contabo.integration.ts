@@ -216,20 +216,136 @@ export async function verifyCredentials(
   }
 }
 
-export async function listProducts(credentials: ContaboCredentials) {
-  const response = await apiRequest<ContaboEnvelope<Record<string, unknown>>>(
+export interface ContaboProduct {
+  productId?: string
+  name?: string
+  [key: string]: unknown
+}
+
+export interface ContaboImage {
+  imageId?: string
+  name?: string
+  osType?: string
+  version?: string
+  standardImage?: boolean
+  [key: string]: unknown
+}
+
+export async function listProducts(
+  credentials: ContaboCredentials,
+): Promise<ContaboProduct[]> {
+  const response = await apiRequest<ContaboEnvelope<ContaboProduct>>(
     credentials,
     '/v1/compute/products?size=100',
   )
   return response.data ?? []
 }
 
-export async function listImages(credentials: ContaboCredentials) {
-  const response = await apiRequest<ContaboEnvelope<Record<string, unknown>>>(
-    credentials,
+/**
+ * Standard (Contabo-provided) images are a different listing from custom
+ * images, so both are fetched and merged. Either call failing alone is
+ * tolerated — the caller decides whether an empty catalogue is fatal.
+ */
+export async function listImages(
+  credentials: ContaboCredentials,
+): Promise<ContaboImage[]> {
+  const collected: ContaboImage[] = []
+
+  for (const path of [
+    '/v1/compute/images?size=100&standardImage=true',
     '/v1/compute/images?size=100',
+  ]) {
+    try {
+      const response = await apiRequest<ContaboEnvelope<ContaboImage>>(
+        credentials,
+        path,
+      )
+      for (const image of response.data ?? []) {
+        if (!collected.some((item) => item.imageId === image.imageId)) {
+          collected.push(image)
+        }
+      }
+    } catch (error) {
+      logger.warn({ path, error }, 'Contabo image listing failed')
+    }
+  }
+
+  return collected
+}
+
+const describeImage = (image: ContaboImage) =>
+  `${image.name ?? ''} ${image.osType ?? ''} ${image.version ?? ''}`
+    .toLowerCase()
+    .trim()
+
+/**
+ * Resolves an image to a concrete ID. Accepts either an explicit ID (validated
+ * against the catalogue) or a name fragment such as "ubuntu-24.04". Throws with
+ * the available options rather than letting a bad ID reach a paid purchase.
+ */
+export async function resolveImageId(
+  credentials: ContaboCredentials,
+  requested: string,
+): Promise<{ imageId: string; name: string }> {
+  const images = await listImages(credentials)
+  if (images.length === 0) {
+    throw new Error(
+      'Could not list Contabo images to validate the requested image',
+    )
+  }
+
+  const exact = images.find((image) => image.imageId === requested)
+  if (exact?.imageId) {
+    return { imageId: exact.imageId, name: exact.name ?? requested }
+  }
+
+  // Match "ubuntu-24.04" against names like "ubuntu 24.04" / osType+version.
+  const needles = requested.toLowerCase().split(/[-\s_]+/).filter(Boolean)
+  const byName = images.find((image) => {
+    const haystack = describeImage(image)
+    return needles.every((needle) => haystack.includes(needle))
+  })
+
+  if (byName?.imageId) {
+    return { imageId: byName.imageId, name: byName.name ?? requested }
+  }
+
+  const available = images
+    .map((image) => image.name)
+    .filter(Boolean)
+    .slice(0, 12)
+    .join(', ')
+
+  throw new Error(
+    `Contabo image "${requested}" was not found. Available images include: ${available}`,
   )
-  return response.data ?? []
+}
+
+/** Confirms the product exists in this account's catalogue before purchase. */
+export async function assertProductAvailable(
+  credentials: ContaboCredentials,
+  productId: string,
+): Promise<void> {
+  const products = await listProducts(credentials)
+  if (products.length === 0) {
+    logger.warn(
+      { productId },
+      'Contabo product catalogue was empty; skipping product validation',
+    )
+    return
+  }
+
+  if (products.some((product) => product.productId === productId)) return
+
+  const available = products
+    .map((product) => product.productId)
+    .filter(Boolean)
+    .slice(0, 20)
+    .join(', ')
+
+  throw new Error(
+    `Contabo product "${productId}" is not available on this account. Available product IDs: ${available}`,
+  )
 }
 
 export async function listSecrets(

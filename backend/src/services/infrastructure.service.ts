@@ -36,7 +36,7 @@ import {
   normalizeHetznerLocationForServerType,
   HETZNER_LOCATION_DETAILS,
   HETZNER_MAIL_SERVER_TYPES,
-  CONTABO_DEFAULT_IMAGE_ID,
+  CONTABO_DEFAULT_IMAGE_NAME,
   CONTABO_DEFAULT_PRODUCT,
   normalizeContaboPeriod,
   normalizeContaboRegion,
@@ -2458,7 +2458,7 @@ const resolveContaboProvisionSettings = (
   const imageId =
     data.imageId ||
     parseString(providerConfig.defaultImageId) ||
-    CONTABO_DEFAULT_IMAGE_ID
+    CONTABO_DEFAULT_IMAGE_NAME
 
   const period = normalizeContaboPeriod(
     data.period ?? parseNumber(providerConfig.defaultPeriod),
@@ -2528,7 +2528,13 @@ async function assertContaboMailServerPreflight({
     )
   }
 
-  return { publicKeys }
+  // Validate the product and image against this account's live catalogue. Both
+  // are account-specific, and getting either wrong is only discovered after the
+  // instance has been bought — which is not refundable.
+  await contabo.assertProductAvailable(credentials, settings.productId)
+  const image = await contabo.resolveImageId(credentials, settings.imageId)
+
+  return { publicKeys, imageId: image.imageId, imageName: image.name }
 }
 
 /**
@@ -2692,13 +2698,16 @@ export const runContaboMailServerProvisioningJob = async (
     )
 
     await updateJob({ currentStep: 'preflight' })
-    const { publicKeys } = await assertContaboMailServerPreflight({
-      organizationId,
-      provisionNameservers,
-      credentials,
-      settings,
-      hostname,
-    })
+    // Returns the image ID resolved from the live catalogue — the request may
+    // have carried a name like "ubuntu-24.04" rather than a UUID.
+    const { publicKeys, imageId, imageName } =
+      await assertContaboMailServerPreflight({
+        organizationId,
+        provisionNameservers,
+        credentials,
+        settings,
+        hostname,
+      })
 
     const namespace = await ensureClientDnsNamespace(organizationId, clientId)
     const { secretIds } = await contabo.getSshKeyPublicKeys(
@@ -2715,7 +2724,8 @@ export const runContaboMailServerProvisioningJob = async (
     const instance = await contabo.createInstance(credentials, {
       productId: settings.productId,
       region: settings.region,
-      imageId: settings.imageId,
+      // Resolved and validated during preflight, never the raw request value.
+      imageId,
       period: settings.period,
       displayName: serverName,
       sshKeys: secretIds,
@@ -2731,6 +2741,8 @@ export const runContaboMailServerProvisioningJob = async (
         period: settings.period,
         productId: settings.productId,
         region: settings.region,
+        imageId,
+        imageName,
       },
     })
 

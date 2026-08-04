@@ -11,6 +11,7 @@ import type {
   ListProvisioningJobsRequest,
   ProvisionHetznerMailServerRequest,
   ProvisionContaboMailServerRequest,
+  ReinstallContaboMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
   VerifyInfrastructureProviderRequest,
@@ -167,6 +168,25 @@ export const provisionContaboMailServerController: AuthRequestHandler<
     // Hetzner because passing them is what makes the purchase safe.
     if (error instanceof Error) {
       return res.status(422).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const reinstallContaboMailServerController: AuthRequestHandler<
+  ReinstallContaboMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.reinstallContaboMailServer(
+      req.validated,
+    )
+    // 202: the worker performs the reinstall. No charge — the instance is
+    // already paid for.
+    return res.status(202).json(result)
+  } catch (error) {
+    if (error instanceof Error) {
+      const notFound = error.message === 'Provisioning job not found'
+      return res.status(notFound ? 404 : 422).json({ error: error.message })
     }
     throw error
   }

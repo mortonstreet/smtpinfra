@@ -82,6 +82,13 @@ export type ProvisionContaboMailServerData = {
   provisionNameservers?: boolean
 }
 
+export type ReinstallContaboMailServerData = {
+  /** The failed provisioning job to retry. */
+  jobId: string
+  /** Must be true — reinstalling erases everything on the instance. */
+  acknowledgeDataLoss: true
+}
+
 export type DeprovisionContaboMailServerData = {
   serverId: string
   /** Must be true — cancellation takes effect at the end of the paid term. */
@@ -164,6 +171,12 @@ type DeprovisionContaboMailServerResponse =
       job: ProvisioningJob
       error: string
     }
+
+type ReinstallContaboMailServerResponse = {
+  job: ProvisioningJob
+  queued: boolean
+  instanceId: number
+}
 
 const compactFilters = (filters?: {
   clientId?: string
@@ -312,6 +325,32 @@ export function useProvisionContaboMailServer() {
       })
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.dashboardInfrastructure(orgId),
+      })
+    },
+  })
+}
+
+/**
+ * Retries a provision that failed after purchase by reinstalling the existing
+ * instance. Free — no second instance is bought.
+ */
+export function useReinstallContaboMailServer() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (data: ReinstallContaboMailServerData) => {
+      if (!orgId) throw new Error('No active organization')
+      return await post<ReinstallContaboMailServerResponse>(
+        ENDPOINTS.INFRASTRUCTURE.REINSTALL_CONTABO_MAIL_SERVER(orgId),
+        data,
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.provisioningJobs(orgId),
       })
     },
   })

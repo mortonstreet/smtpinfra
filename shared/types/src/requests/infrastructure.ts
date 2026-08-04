@@ -186,6 +186,21 @@ export const ProvisionContaboMailServerRequestSchema = z.object({
   provisionNameservers: z.boolean().default(false),
 })
 
+/**
+ * Retries a provision that failed AFTER the instance was purchased, by
+ * reinstalling the existing (already paid for) instance rather than buying a
+ * replacement. Free, but it wipes the instance, hence the acknowledgement.
+ */
+export const ReinstallContaboMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  /** The failed provisioning job to retry. */
+  jobId: z.string(),
+  acknowledgeDataLoss: z.literal(true, {
+    message:
+      'You must acknowledge that reinstalling erases everything on the instance',
+  }),
+})
+
 export const DeprovisionContaboMailServerRequestSchema = z.object({
   organizationId: z.string(),
   serverId: z.string(),
@@ -255,6 +270,9 @@ export type ProvisionContaboMailServerRequest = z.infer<
 >
 export type DeprovisionContaboMailServerRequest = z.infer<
   typeof DeprovisionContaboMailServerRequestSchema
+>
+export type ReinstallContaboMailServerRequest = z.infer<
+  typeof ReinstallContaboMailServerRequestSchema
 >
 export type GetProvisioningJobRequest = z.infer<
   typeof GetProvisioningJobRequestSchema

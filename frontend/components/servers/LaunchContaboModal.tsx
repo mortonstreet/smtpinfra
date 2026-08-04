@@ -10,6 +10,7 @@ import {
   HardDrive,
   KeyRound,
   MapPin,
+  RefreshCw,
   Server,
   ShieldCheck,
   X,
@@ -30,6 +31,7 @@ import {
 import {
   useInfrastructureProviders,
   useProvisionContaboMailServer,
+  useReinstallContaboMailServer,
   useProvisioningJobs,
   type ProvisioningJob,
 } from '@/hooks/api/useInfrastructure'
@@ -160,6 +162,7 @@ export default function LaunchContaboModal({
   const { data: providers, isLoading: providersLoading } =
     useInfrastructureProviders()
   const provision = useProvisionContaboMailServer()
+  const reinstall = useReinstallContaboMailServer()
 
   // Poll while a job is in flight — the worker, not this request, does the work.
   // Note both hooks unwrap to plain arrays, not { providers } / { jobs }.
@@ -220,6 +223,12 @@ export default function LaunchContaboModal({
   const warnings = Array.isArray(jobResult.warnings)
     ? (jobResult.warnings as string[])
     : []
+  // Present only when the failure happened after the instance was purchased.
+  const purchasedInstanceId =
+    typeof jobResult.contaboInstanceId === 'number'
+      ? jobResult.contaboInstanceId
+      : null
+
   const isRunning =
     Boolean(activeJobId) &&
     activeJob?.status !== 'completed' &&
@@ -231,6 +240,25 @@ export default function LaunchContaboModal({
     setForm(initialForm(clientId))
     setActiveJobId(null)
     onClose()
+  }
+
+  const handleReinstall = async () => {
+    if (!activeJobId) return
+    try {
+      const result = await reinstall.mutateAsync({
+        jobId: activeJobId,
+        acknowledgeDataLoss: true,
+      })
+      // Follow the new job so the stage tracker keeps updating.
+      setActiveJobId(result.job.id)
+      toast.success(
+        `Reinstalling instance ${result.instanceId} — no new charge`,
+      )
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to start the reinstall',
+      )
+    }
   }
 
   const handleSubmit = async () => {
@@ -336,6 +364,36 @@ export default function LaunchContaboModal({
                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
                   <p className="font-semibold">Provisioning failed</p>
                   <p className="mt-1">{activeJob.errorMessage}</p>
+
+                  {/*
+                    If the instance was already bought, retrying must reinstall
+                    it rather than launch again — a second launch is a second
+                    non-refundable charge.
+                  */}
+                  {purchasedInstanceId ? (
+                    <div className="mt-3 rounded-md border border-border bg-card p-3 text-foreground">
+                      <p className="text-sm font-medium">
+                        Instance {purchasedInstanceId} is already paid for
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Reinstalling reuses it at no extra cost and re-runs
+                        provisioning from the start. It erases everything on the
+                        instance. Launching again would be charged again.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleReinstall}
+                        disabled={reinstall.isPending}
+                        className="mt-3 inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-white transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                        style={{ backgroundColor: CONTABO_GREEN }}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {reinstall.isPending
+                          ? 'Reinstalling…'
+                          : 'Reinstall and retry (free)'}
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 

@@ -27,6 +27,7 @@ import type {
   DeprovisionContaboMailServerRequest,
   ProvisionHetznerMailServerRequest,
   ProvisionContaboMailServerRequest,
+  ReinstallContaboMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
 } from '@shared/types/src/requests/infrastructure'
@@ -2715,23 +2716,56 @@ export const runContaboMailServerProvisioningJob = async (
       settings.sshKeyIds,
     )
 
-    // ---- Everything past this line costs money ----
-    await updateJob({
-      currentStep: 'creating_contabo_instance',
-      result: { ...parseRecord(job.result), purchaseAttemptedAt: new Date() },
-    })
+    const cloudInit = buildMailServerCloudInit(hostname, publicKeys)
 
-    const instance = await contabo.createInstance(credentials, {
-      productId: settings.productId,
-      region: settings.region,
-      // Resolved and validated during preflight, never the raw request value.
-      imageId,
-      period: settings.period,
-      displayName: serverName,
-      sshKeys: secretIds,
-      defaultUser: 'root',
-      userData: buildMailServerCloudInit(hostname, publicKeys),
-    })
+    // A retry of a failed provision reuses the instance that was already paid
+    // for. Reinstalling is free; buying a replacement is not.
+    const reinstallInstanceId = parseNumber(input.reinstallInstanceId)
+
+    let instance: contabo.ContaboInstance
+    if (reinstallInstanceId) {
+      await updateJob({
+        currentStep: 'creating_contabo_instance',
+        result: { ...parseRecord(job.result), reinstallInstanceId },
+      })
+
+      const reinstalled = await contabo.reinstallInstance(
+        credentials,
+        reinstallInstanceId,
+        {
+          imageId,
+          sshKeys: secretIds,
+          userData: cloudInit,
+          defaultUser: 'root',
+        },
+      )
+      instance =
+        reinstalled ??
+        (await contabo.getInstance(credentials, reinstallInstanceId))!
+      if (!instance) {
+        throw new Error(
+          `Contabo instance ${reinstallInstanceId} could not be reinstalled`,
+        )
+      }
+    } else {
+      // ---- Everything past this line costs money ----
+      await updateJob({
+        currentStep: 'creating_contabo_instance',
+        result: { ...parseRecord(job.result), purchaseAttemptedAt: new Date() },
+      })
+
+      instance = await contabo.createInstance(credentials, {
+        productId: settings.productId,
+        region: settings.region,
+        // Resolved and validated during preflight, never the raw request value.
+        imageId,
+        period: settings.period,
+        displayName: serverName,
+        sshKeys: secretIds,
+        defaultUser: 'root',
+        userData: cloudInit,
+      })
+    }
     contaboInstanceId = instance.instanceId
 
     await updateJob({
@@ -2990,6 +3024,86 @@ export const runContaboMailServerProvisioningJob = async (
       error: message,
     }
   }
+}
+
+/**
+ * Retries a provision that failed after the instance was bought, by
+ * reinstalling that instance instead of purchasing another. Queues a fresh job
+ * carrying the original input plus the instance ID, so the worker runs the
+ * identical pipeline with the purchase step swapped for a reinstall.
+ */
+export const reinstallContaboMailServer = async (
+  data: ReinstallContaboMailServerRequest,
+) => {
+  const failedJob = await infrastructureRepository.findProvisioningJob(
+    data.organizationId,
+    data.jobId,
+  )
+  if (!failedJob) {
+    throw new Error('Provisioning job not found')
+  }
+  if (failedJob.type !== 'contabo_mail_server') {
+    throw new Error('Only Contabo provisioning jobs can be reinstalled')
+  }
+  if (failedJob.status !== 'failed') {
+    throw new Error('Only a failed provisioning job can be retried')
+  }
+
+  const result = parseRecord(failedJob.result)
+  const instanceId = parseNumber(result.contaboInstanceId)
+  if (!instanceId) {
+    throw new Error(
+      'This job failed before an instance was purchased, so there is nothing to reinstall. Launch again instead.',
+    )
+  }
+
+  // Guard against reinstalling a box that is already serving mail.
+  const existingServer = await serverRepository.findById(
+    data.organizationId,
+    failedJob.serverId ?? '',
+  )
+  if (existingServer) {
+    throw new Error(
+      'This job already produced a server in inventory. Deprovision it instead of reinstalling.',
+    )
+  }
+
+  const input = parseRecord(failedJob.input)
+  const job = await infrastructureRepository.createProvisioningJob({
+    organizationId: data.organizationId,
+    clientId: failedJob.clientId,
+    infrastructureProviderId: failedJob.infrastructureProviderId,
+    serverId: null,
+    type: 'contabo_mail_server',
+    status: 'running',
+    currentStep: 'queued',
+    input: {
+      ...input,
+      // Presence of this switches the worker from purchase to reinstall.
+      reinstallInstanceId: instanceId,
+      retryOfJobId: failedJob.id,
+    },
+    result: {},
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+  })
+
+  await addContaboMailServerProvision(data.organizationId, job.id)
+
+  await createLog({
+    organizationId: data.organizationId,
+    level: 'info',
+    category: 'server',
+    message: `Retrying Contabo provisioning by reinstalling instance ${instanceId}`,
+    metadata: {
+      contaboInstanceId: instanceId,
+      retryOfJobId: failedJob.id,
+      jobId: job.id,
+    },
+  })
+
+  return { job: mapProvisioningJob(job), queued: true, instanceId }
 }
 
 /**

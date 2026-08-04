@@ -16,6 +16,7 @@ import {
   ListProvisioningJobsRequestSchema,
   ProvisionHetznerMailServerRequestSchema,
   ProvisionContaboMailServerRequestSchema,
+  ReinstallContaboMailServerRequestSchema,
   UpsertDnsTargetRequestSchema,
   UpsertInfrastructureProviderRequestSchema,
   VerifyInfrastructureProviderRequestSchema,
@@ -31,6 +32,7 @@ import {
   listProvisioningJobsController,
   provisionHetznerMailServerController,
   provisionContaboMailServerController,
+  reinstallContaboMailServerController,
   upsertDnsTargetController,
   upsertInfrastructureProviderController,
   verifyInfrastructureProviderController,
@@ -108,6 +110,14 @@ router.post(
   validateAndMerge(ProvisionContaboMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(provisionContaboMailServerController),
+)
+
+router.post(
+  '/:organizationId/reinstall/contabo-mail-server',
+  withBetterAuth,
+  validateAndMerge(ReinstallContaboMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reinstallContaboMailServerController),
 )
 
 router.post(

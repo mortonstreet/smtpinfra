@@ -23,6 +23,9 @@
 - [x] Deprovision with cancel-at-term-end semantics
 - [x] Exhaustive preflight *before* the purchase call
 - [x] Post-purchase failures keep the instance and surface reinstall-not-relaunch guidance
+- [x] Free retry: `POST .../reinstall/contabo-mail-server` reinstalls the already
+      paid-for instance and re-runs the identical pipeline, with a "Reinstall and
+      retry (free)" action on the failed job in the wizard
 - [x] Launch wizard with a purchase acknowledgement gate
 - [x] Local mock Contabo API for testing without spending money
 
@@ -149,6 +152,10 @@ Retries are disabled on the queue job (`attempts: 1`) — a retried job would pu
 second non-refundable instance.
 
 Worker steps, written to `ProvisioningJob.currentStep`:
+
+A retry carries `reinstallInstanceId` on the job input; the worker then calls
+`reinstallInstance` in place of `createInstance` and runs everything else
+unchanged, so no second instance is ever bought.
 
 ```
 queued → preflight → creating_contabo_instance → waiting_for_instance

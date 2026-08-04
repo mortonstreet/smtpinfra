@@ -26,13 +26,30 @@
 - [x] Launch wizard with a purchase acknowledgement gate
 - [x] Local mock Contabo API for testing without spending money
 
+### Verified against the live API (read-only, 2026-08-04)
+- [x] Four-value OAuth2 password grant is required — `client_credentials` is disabled
+      on the account ("Client not enabled to retrieve service account")
+- [x] IPv6 **is** assigned by default (live instance carries a `/64`)
+- [x] `V153` is valid — a live instance reports `productName: "Cloud VPS 4 (2026) (no setup)"`
+- [x] `V153` specs confirmed: 4 vCPU, 8192 MB RAM, 102400 MB SSD
+- [x] Real Ubuntu 24.04 image is `d64d5c6c-9dda-4e38-8174-0ee282474d8a`
+- [x] `GET /v1/firewalls` exists (returns an empty list on a fresh account)
+
+### Confirmed API gaps
+- [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,
+      so a product ID cannot be validated before purchase — only the purchase
+      call itself rejects a bad one.
+- [x] **Contabo exposes no reverse DNS API.** `/v1/dns/ptr`, `/v1/dns/records`,
+      `/v1/compute/instances/{id}/rdns`, `/v1/reverse-dns` and `/v1/ips` all 404,
+      and the instance detail carries no PTR field. Unlike Hetzner's
+      `change_dns_ptr`, **PTR must be set by hand in the Customer Control Panel.**
+      The provisioning job completes with a warning naming the IPs and hostname.
+
 ### Remaining
-- [ ] Verify the PTR request body against the live API — the public spec documents the
-      paths but not the payload. Current guess is `{ "ptr": "<hostname>" }` with a
-      PUT→POST fallback.
-- [ ] Confirm whether the chosen product assigns a routable IPv6 by default
-- [ ] Resolve real product IDs from `GET /v1/compute/products` rather than the curated list
-- [ ] End-to-end live launch: boot, key-only SSH, `smtpinfra-mail-health`, `dig -x`, test send
+- [ ] Create an SSH secret on the account — `GET /v1/secrets?type=ssh` returns 0,
+      so `CONTABO_DEFAULT_SSH_KEY_IDS` has nothing valid to point at yet
+- [ ] End-to-end live launch: boot, key-only SSH, `smtpinfra-mail-health`, manual PTR, test send
+- [ ] Setup fee and 1-month pricing — only visible at checkout
 - [ ] Optional: Contabo cloud firewall support (currently host-level ufw only)
 
 ### Key Files

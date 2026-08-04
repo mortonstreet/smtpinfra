@@ -231,14 +231,27 @@ export interface ContaboImage {
   [key: string]: unknown
 }
 
+/**
+ * NOTE: verified against the live API — `/v1/compute/products` returns 404.
+ * Contabo does not appear to expose a product catalogue, so this returns an
+ * empty list rather than throwing, and product validation degrades to a no-op.
+ * Kept in case the endpoint appears later.
+ */
 export async function listProducts(
   credentials: ContaboCredentials,
 ): Promise<ContaboProduct[]> {
-  const response = await apiRequest<ContaboEnvelope<ContaboProduct>>(
-    credentials,
-    '/v1/compute/products?size=100',
-  )
-  return response.data ?? []
+  try {
+    const response = await apiRequest<ContaboEnvelope<ContaboProduct>>(
+      credentials,
+      '/v1/compute/products?size=100',
+    )
+    return response.data ?? []
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    if (status === 404) return []
+    logger.warn({ error }, 'Contabo product listing failed')
+    return []
+  }
 }
 
 /**
@@ -294,20 +307,45 @@ export async function resolveImageId(
     )
   }
 
-  const exact = images.find((image) => image.imageId === requested)
-  if (exact?.imageId) {
-    return { imageId: exact.imageId, name: exact.name ?? requested }
+  const exactId = images.find((image) => image.imageId === requested)
+  if (exactId?.imageId) {
+    return { imageId: exactId.imageId, name: exactId.name ?? requested }
   }
 
-  // Match "ubuntu-24.04" against names like "ubuntu 24.04" / osType+version.
-  const needles = requested.toLowerCase().split(/[-\s_]+/).filter(Boolean)
-  const byName = images.find((image) => {
-    const haystack = describeImage(image)
-    return needles.every((needle) => haystack.includes(needle))
-  })
+  const wanted = requested.trim().toLowerCase()
 
-  if (byName?.imageId) {
-    return { imageId: byName.imageId, name: byName.name ?? requested }
+  // An exact NAME match must win. Contabo ships variants that all contain the
+  // base name — ubuntu-24.04, ubuntu-24.04-cpanel, ubuntu-24.04-plesk,
+  // ubuntu-24.04-cuda — so a substring match cheerfully returns the cPanel
+  // build, which will not run our mail stack. Verified against the live
+  // catalogue: substring matching picked ubuntu-24.04-cpanel over ubuntu-24.04.
+  const exactName = images.find(
+    (image) => (image.name ?? '').trim().toLowerCase() === wanted,
+  )
+  if (exactName?.imageId) {
+    return { imageId: exactName.imageId, name: exactName.name ?? requested }
+  }
+
+  const needles = wanted.split(/[-\s_]+/).filter(Boolean)
+  const fuzzy = images
+    .filter((image) => {
+      const haystack = describeImage(image)
+      return needles.every((needle) => haystack.includes(needle))
+    })
+    // Prefer the plainest candidate (shortest name), so a bare distribution
+    // image beats a bundled variant when no exact match exists.
+    .sort((a, b) => (a.name ?? '').length - (b.name ?? '').length)
+
+  if (fuzzy[0]?.imageId) {
+    logger.warn(
+      {
+        requested,
+        chose: fuzzy[0].name,
+        alternatives: fuzzy.map((image) => image.name),
+      },
+      'Contabo image matched by fuzzy name; confirm this is the intended image',
+    )
+    return { imageId: fuzzy[0].imageId, name: fuzzy[0].name ?? requested }
   }
 
   const available = images
@@ -321,7 +359,11 @@ export async function resolveImageId(
   )
 }
 
-/** Confirms the product exists in this account's catalogue before purchase. */
+/**
+ * Confirms the product exists before purchase — when Contabo lets us. The
+ * catalogue endpoint 404s on the live API, so in practice this is a no-op and
+ * an invalid product is only caught by the purchase call itself.
+ */
 export async function assertProductAvailable(
   credentials: ContaboCredentials,
   productId: string,
@@ -330,7 +372,7 @@ export async function assertProductAvailable(
   if (products.length === 0) {
     logger.warn(
       { productId },
-      'Contabo product catalogue was empty; skipping product validation',
+      'Contabo product catalogue unavailable; product cannot be validated before purchase',
     )
     return
   }
@@ -528,36 +570,68 @@ export async function findInstanceByIpv4(
  * instance has already been paid for and losing it over a PTR retry would be
  * worse than surfacing a warning.
  */
+export const CONTABO_MANUAL_PTR_MESSAGE =
+  'Contabo does not expose reverse DNS through its API. Set the PTR record for this IP manually in the Contabo Customer Control Panel before sending — mail is rejected without it.'
+
+/**
+ * Attempts to set reverse DNS, which Contabo very likely does not support.
+ *
+ * Verified against the live API: /v1/dns/ptr, /v1/dns/records,
+ * /v1/compute/instances/{id}/rdns, /v1/reverse-dns and /v1/ips all return 404,
+ * and the instance detail carries no PTR field. Unlike Hetzner's
+ * `change_dns_ptr` action, there appears to be no programmatic equivalent.
+ *
+ * The call is still attempted in case the endpoint is added or differs by
+ * account, but a 404 is reported as `manualRequired` rather than a failure, so
+ * the caller can surface a clear instruction instead of a confusing error.
+ * Never throws — by the time this runs the instance is already paid for.
+ */
 export async function setPtrRecord(
   credentials: ContaboCredentials,
   ipAddress: string,
   hostname: string,
-): Promise<{ success: boolean; method?: 'PUT' | 'POST'; error?: string }> {
+): Promise<{
+  success: boolean
+  manualRequired?: boolean
+  method?: 'PUT' | 'POST'
+  error?: string
+}> {
   const body = JSON.stringify({ ptr: hostname })
   const path = `/v1/dns/ptr/${encodeURIComponent(ipAddress)}`
+  const attempts: Array<'PUT' | 'POST'> = ['PUT', 'POST']
+  const errors: string[] = []
+  let sawNotFound = false
 
-  try {
-    await apiRequest<unknown>(credentials, path, { method: 'PUT', body })
-    return { success: true, method: 'PUT' }
-  } catch (putError) {
-    const putMessage =
-      putError instanceof Error ? putError.message : String(putError)
+  for (const method of attempts) {
     try {
-      await apiRequest<unknown>(credentials, path, { method: 'POST', body })
-      return { success: true, method: 'POST' }
-    } catch (postError) {
-      const postMessage =
-        postError instanceof Error ? postError.message : String(postError)
-      logger.warn(
-        { ipAddress, hostname, putMessage, postMessage },
-        'Contabo PTR record could not be set',
+      await apiRequest<unknown>(credentials, path, { method, body })
+      return { success: true, method }
+    } catch (error) {
+      const status = (error as { status?: number }).status
+      if (status === 404) sawNotFound = true
+      errors.push(
+        `${method}: ${error instanceof Error ? error.message : String(error)}`,
       )
-      return {
-        success: false,
-        error: `PUT failed (${putMessage}); POST failed (${postMessage})`,
-      }
     }
   }
+
+  if (sawNotFound) {
+    logger.warn(
+      { ipAddress, hostname },
+      'Contabo reverse DNS API is unavailable; PTR must be set manually',
+    )
+    return {
+      success: false,
+      manualRequired: true,
+      error: CONTABO_MANUAL_PTR_MESSAGE,
+    }
+  }
+
+  logger.warn(
+    { ipAddress, hostname, errors },
+    'Contabo PTR record could not be set',
+  )
+  return { success: false, error: errors.join('; ') }
 }
 
 export function getPrimaryIpv4(instance: ContaboInstance): string | null {

@@ -136,43 +136,57 @@ const server = createServer(async (req, res) => {
   }
 
   // ---- Products / images (preflight lookups) ----
+  // The live API 404s this endpoint — mirrored so the code path that tolerates
+  // a missing product catalogue is exercised rather than assumed.
   if (path === '/v1/compute/products') {
-    return json(
-      res,
-      200,
-      envelope([
-        { productId: 'V153', name: 'Cloud VPS 4' },
-        { productId: 'V159', name: 'Cloud VPS Plus 4' },
-      ]),
-    )
+    return json(res, 404, {
+      message: 'Cannot GET /v1/compute/products',
+      statusCode: 404,
+    })
   }
 
   if (path === '/v1/compute/images') {
-    // Deliberately includes distractors so name resolution is actually tested
-    // rather than trivially matching a single entry.
+    // Real IDs and ordering taken from the live catalogue. The variant images
+    // come FIRST on purpose: a naive substring match returns ubuntu-24.04-cpanel
+    // instead of ubuntu-24.04, which would install cPanel onto a paid instance
+    // and break the mail stack. This ordering keeps that regression covered.
     return json(
       res,
       200,
       envelope([
         {
-          imageId: '66abf39a-ba8b-425e-a385-8eb347ceac10',
-          name: 'ubuntu-22.04',
+          imageId: 'c0200107-cc26-4776-9775-1942841a473c',
+          name: 'ubuntu-24.04-cpanel',
           osType: 'Linux',
-          version: '22.04',
+          version: '24.04-cpanel',
           standardImage: true,
         },
         {
-          imageId: 'afecbb85-e2fc-46f0-9684-b46b1faf00bb',
+          imageId: 'ab0751ce-49ff-4fd0-b919-2479b7c71fdb',
+          name: 'ubuntu-24.04-plesk',
+          osType: 'Linux',
+          version: '24.04-plesk',
+          standardImage: true,
+        },
+        {
+          imageId: 'f04f4944-156e-49fb-af07-420bce3ea51c',
+          name: 'ubuntu-24.04-cuda',
+          osType: 'Linux',
+          version: '24.04-cuda',
+          standardImage: true,
+        },
+        {
+          imageId: 'd64d5c6c-9dda-4e38-8174-0ee282474d8a',
           name: 'ubuntu-24.04',
           osType: 'Linux',
           version: '24.04',
           standardImage: true,
         },
         {
-          imageId: '2d3b1a6f-0c11-4a2e-9d54-9f0f7a1b2c3d',
-          name: 'debian-12',
+          imageId: 'afecbb85-e2fc-46f0-9684-b46b1faf00bb',
+          name: 'ubuntu-22.04',
           osType: 'Linux',
-          version: '12',
+          version: '22.04',
           standardImage: true,
         },
       ]),
@@ -252,6 +266,12 @@ const server = createServer(async (req, res) => {
   }
 
   // ---- PTR records ----
+  // The live API 404s every reverse-DNS path, so the default mirrors that.
+  // Set MOCK_CONTABO_PTR_SUPPORTED=true to exercise the success branch.
+  if (path.startsWith('/v1/dns/ptr') && process.env.MOCK_CONTABO_PTR_SUPPORTED !== 'true') {
+    return json(res, 404, { message: `Cannot ${method} ${path}`, statusCode: 404 })
+  }
+
   const ptrMatch = path.match(/^\/v1\/dns\/ptr\/(.+)$/)
   if (ptrMatch) {
     const ip = decodeURIComponent(ptrMatch[1])

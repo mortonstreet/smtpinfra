@@ -17,3 +17,5 @@ __pycache__/
 *.local.md
 .cursor/rules/nx-rules.mdc
 .github/instructions/nx.instructions.md
+contabo-verify.mjs
+contabo-probe.mjs

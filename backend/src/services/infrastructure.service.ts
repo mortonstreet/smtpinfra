@@ -2784,15 +2784,27 @@ export const runContaboMailServerProvisioningJob = async (
 
     await updateJob({ currentStep: 'configuring_rdns' })
     const ptrV4 = await contabo.setPtrRecord(credentials, publicIp, hostname)
-    if (!ptrV4.success) {
-      warnings.push(
-        `IPv4 PTR could not be set automatically (${ptrV4.error}). Set it manually before sending — mail will be rejected without it.`,
-      )
-    }
     let ptrV6: Awaited<ReturnType<typeof contabo.setPtrRecord>> | null = null
     if (publicIpv6) {
       ptrV6 = await contabo.setPtrRecord(credentials, publicIpv6, hostname)
-      if (!ptrV6.success) {
+    }
+
+    // Contabo has no reverse DNS API, so this is an expected manual step rather
+    // than a failure. Say so once, with the exact values, instead of emitting
+    // two confusing per-IP errors.
+    if (ptrV4.manualRequired || ptrV6?.manualRequired) {
+      warnings.push(
+        `${contabo.CONTABO_MANUAL_PTR_MESSAGE} Set ${publicIp}${
+          publicIpv6 ? ` and ${publicIpv6}` : ''
+        } to ${hostname}.`,
+      )
+    } else {
+      if (!ptrV4.success) {
+        warnings.push(
+          `IPv4 PTR could not be set automatically (${ptrV4.error}). Set it manually before sending — mail will be rejected without it.`,
+        )
+      }
+      if (ptrV6 && !ptrV6.success) {
         warnings.push(
           `IPv6 PTR could not be set automatically (${ptrV6.error}).`,
         )

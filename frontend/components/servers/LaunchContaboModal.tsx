@@ -727,7 +727,7 @@ export default function LaunchContaboModal({
                   label="Contract term"
                   description="Longer terms have a lower monthly rate but a larger non-refundable commitment."
                 >
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 sm:grid-cols-4">
                     {CONTABO_CONTRACT_PERIODS.map((period) => {
                       const selected = form.period === period
                       return (

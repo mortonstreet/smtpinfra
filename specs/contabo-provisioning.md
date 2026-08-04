@@ -43,6 +43,12 @@
 - [x] `V153` specs confirmed: 4 vCPU, 8192 MB RAM, 102400 MB SSD
 - [x] Real Ubuntu 24.04 image is `d64d5c6c-9dda-4e38-8174-0ee282474d8a`
 - [x] `GET /v1/firewalls` exists (returns an empty list on a fresh account)
+- [x] **Contract periods are 1, 3, 6 and 12 months** per the cntb spec. The web
+      documentation claims 1, 12 and 24 — 24 does not exist and 3 and 6 are
+      missing there. Another case of the web docs disagreeing with the spec.
+- [x] `userData` has no documented size limit in the spec. The mail-stack
+      cloud-init is ~27.8 KB raw (~37 KB base64), which is under Hetzner's 32 KB
+      cap but **unverified against Contabo** — only a real launch settles it.
 
 ### Confirmed API gaps
 - [x] **`GET /v1/compute/products` returns 404.** There is no product catalogue,

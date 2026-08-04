@@ -177,7 +177,7 @@ export const ProvisionContaboMailServerRequestSchema = z.object({
   sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
   // A Contabo instance is prepaid for this many months and is not refundable.
   period: z
-    .union([z.literal(1), z.literal(12), z.literal(24)])
+    .union([z.literal(1), z.literal(3), z.literal(6), z.literal(12)])
     .default(CONTABO_CONTRACT_PERIODS[0]),
   // Guards against an accidental paid launch: the caller must explicitly opt in.
   acknowledgePurchase: z.literal(true, {

@@ -17,7 +17,7 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     disk: string
     diskLabel: string
     /**
-     * Indicative only. Contabo advertises the 24-month rate, and short terms
+     * Indicative only. Contabo advertises the longest-term rate, and short terms
      * cost more, so this must not be presented as the price of the selected
      * term. Verify at checkout.
      */
@@ -80,7 +80,12 @@ export const CONTABO_REGION_DETAILS: Record<
 
 // Contabo instances are prepaid for a fixed term. Unlike Hetzner's hourly billing,
 // cancelling stops billing only at the end of the term — there is no refund.
-export const CONTABO_CONTRACT_PERIODS = [1, 12, 24] as const
+//
+// Values taken from Contabo's own OpenAPI spec (contabo/cntb,
+// CreateInstanceRequest: "Available periods are: 1, 3, 6 and 12 months").
+// The web documentation at api.contabo.com claims 1, 12 and 24 — 24 does not
+// exist, and 3 and 6 are missing there. Trust the spec, not the web docs.
+export const CONTABO_CONTRACT_PERIODS = [1, 3, 6, 12] as const
 export type ContaboContractPeriod = (typeof CONTABO_CONTRACT_PERIODS)[number]
 
 export const CONTABO_DEFAULT_PERIOD: ContaboContractPeriod = 1

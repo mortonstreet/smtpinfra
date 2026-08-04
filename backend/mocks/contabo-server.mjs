@@ -113,15 +113,23 @@ const server = createServer(async (req, res) => {
   }
 
   // ---- Secrets ----
+  // The live LIST endpoint omits `value` — only the detail endpoint returns the
+  // public key. Mirrored so the code that re-fetches each secret stays covered.
   if (path === '/v1/secrets' && method === 'GET') {
     const type = url.searchParams.get('type')
+    const rows = type ? state.secrets.filter((s) => s.type === type) : state.secrets
     return json(
       res,
       200,
-      envelope(
-        type ? state.secrets.filter((s) => s.type === type) : state.secrets,
-      ),
+      envelope(rows.map(({ value: _omitted, ...rest }) => rest)),
     )
+  }
+
+  const secretMatch = path.match(/^\/v1\/secrets\/(\d+)$/)
+  if (secretMatch && method === 'GET') {
+    const secret = state.secrets.find((s) => s.secretId === Number(secretMatch[1]))
+    if (!secret) return json(res, 404, { message: 'Secret not found' })
+    return json(res, 200, envelope(secret))
   }
 
   if (path === '/v1/secrets' && method === 'POST') {
@@ -272,9 +280,15 @@ const server = createServer(async (req, res) => {
     return json(res, 404, { message: `Cannot ${method} ${path}`, statusCode: 404 })
   }
 
-  const ptrMatch = path.match(/^\/v1\/dns\/ptr\/(.+)$/)
-  if (ptrMatch) {
-    const ip = decodeURIComponent(ptrMatch[1])
+  // Accepts both the documented ?ip= query form and the legacy path form.
+  const ptrPathMatch = path.match(/^\/v1\/dns\/ptr\/(.+)$/)
+  const ptrIp = ptrPathMatch
+    ? decodeURIComponent(ptrPathMatch[1])
+    : path === '/v1/dns/ptr'
+      ? url.searchParams.get('ip')
+      : null
+  if (ptrIp) {
+    const ip = ptrIp
     if (method === 'PUT' || method === 'POST') {
       state.ptrRecords.set(ip, body.ptr)
       console.log(`[mock-contabo] PTR ${ip} -> ${body.ptr}`)

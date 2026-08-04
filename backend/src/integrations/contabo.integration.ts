@@ -401,6 +401,22 @@ export async function listSecrets(
   return response.data ?? []
 }
 
+/**
+ * Fetches one secret. Required because the LIST endpoint omits `value` — only
+ * the detail endpoint returns the public key, and cloud-init needs the key
+ * itself, not just its ID. Verified against the live API.
+ */
+export async function getSecret(
+  credentials: ContaboCredentials,
+  secretId: number,
+): Promise<ContaboSecret | null> {
+  const response = await apiRequest<ContaboEnvelope<ContaboSecret>>(
+    credentials,
+    `/v1/secrets/${secretId}`,
+  )
+  return unwrapFirst(response)
+}
+
 export async function createSecret(
   credentials: ContaboCredentials,
   name: string,
@@ -454,9 +470,26 @@ export async function getSshKeyPublicKeys(
     throw new Error(`Contabo SSH secret not found: ${missing.join(', ')}`)
   }
 
-  const publicKeys = matched
-    .map((secret) => secret.value?.trim())
-    .filter((value): value is string => Boolean(value))
+  // The list endpoint returns secrets without their `value`, so each match is
+  // re-fetched individually to get the actual public key. Without this the key
+  // list comes back empty and nothing can be baked into cloud-init.
+  const publicKeys: string[] = []
+  for (const secret of matched) {
+    const value = secret.value?.trim()
+    if (value) {
+      publicKeys.push(value)
+      continue
+    }
+
+    const detail = await getSecret(credentials, secret.secretId)
+    const detailValue = detail?.value?.trim()
+    if (!detailValue) {
+      throw new Error(
+        `Contabo SSH secret ${secret.secretId} (${secret.name}) has no public key value`,
+      )
+    }
+    publicKeys.push(detailValue)
+  }
 
   return {
     secretIds: matched.map((secret) => secret.secretId),
@@ -602,7 +635,10 @@ export async function setPtrRecord(
   error?: string
 }> {
   const body = JSON.stringify({ ptr: hostname })
-  const path = `/v1/dns/ptr/${encodeURIComponent(ipAddress)}`
+  // Contabo documents the IP as a QUERY parameter on /v1/dns/ptr, not as a path
+  // segment. Neither form routes today, but this matches the published spec so
+  // it is the right shape if the service is brought up.
+  const path = `/v1/dns/ptr?ip=${encodeURIComponent(ipAddress)}`
   const attempts: Array<'PUT' | 'POST'> = ['PUT', 'POST']
   const errors: string[] = []
   let apiUnavailable = false

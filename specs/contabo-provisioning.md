@@ -45,6 +45,7 @@
 
       ```
       404  /v1/dns/ptr            (bare, ?ip=, ?ipAddress=, and /{ip} forms)
+                                     — the ?ip= query form is the documented one
       404  /v1/dns/audits
       500  /v1/dns/zones          "Internal Server Error, retry or contact support"
       500  /v1/dns/records/audits
@@ -59,8 +60,9 @@
       and will start succeeding automatically if the API becomes available.
 
 ### Remaining
-- [ ] Create an SSH secret on the account — `GET /v1/secrets?type=ssh` returns 0,
-      so `CONTABO_DEFAULT_SSH_KEY_IDS` has nothing valid to point at yet
+- [x] SSH secret created — `secretId=439897` ("dev"), holding the provisioning
+      public key. Note the LIST endpoint omits `value`; only
+      `GET /v1/secrets/{id}` returns the key, so each secret is re-fetched.
 - [ ] End-to-end live launch: boot, key-only SSH, `smtpinfra-mail-health`, manual PTR, test send
 - [ ] Setup fee and 1-month pricing — only visible at checkout
 - [ ] Optional: Contabo cloud firewall support (currently host-level ufw only)

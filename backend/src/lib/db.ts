@@ -2,8 +2,10 @@ import { Pool } from 'pg'
 import { DB } from '@shared/db/src'
 import { Kysely, PostgresDialect } from 'kysely'
 import { config } from '@/config'
-import { PrismaClient } from '@prisma/client'
+import prismaClientPkg from '@prisma/client'
 import logger from '@/lib/logger'
+
+const { PrismaClient } = prismaClientPkg
 
 const dialect = new PostgresDialect({
   pool: new Pool({

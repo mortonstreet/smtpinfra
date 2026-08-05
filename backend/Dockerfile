@@ -59,8 +59,9 @@ COPY shared/db/prisma ./prisma
 
 # Set environment
 ENV NODE_ENV=production
-ENV PORT=8000
 
+# The app listens on process.env.PORT when the platform provides it.
+# 8000 is only the local/default port from backend config.
 EXPOSE 8000
 
 CMD ["node", "scripts/start-production.mjs"]

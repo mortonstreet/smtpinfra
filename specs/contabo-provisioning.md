@@ -45,9 +45,18 @@ remaining unknown is the purchase call itself, which has never been executed.
 - [x] `V153` specs confirmed: 4 vCPU, 8192 MB RAM, 102400 MB SSD
 - [x] Real Ubuntu 24.04 image is `d64d5c6c-9dda-4e38-8174-0ee282474d8a`
 - [x] `GET /v1/firewalls` exists (returns an empty list on a fresh account)
-- [x] **Contract periods are 1, 3, 6 and 12 months** per the cntb spec. The web
-      documentation claims 1, 12 and 24 — 24 does not exist and 3 and 6 are
-      missing there. Another case of the web docs disagreeing with the spec.
+- [x] **The API and the web store offer different contract terms.** This was
+      previously recorded here as the web docs being wrong and "24 does not
+      exist". That was itself wrong — both are accurate for their own channel:
+
+      | Channel | Terms |
+      |---|---|
+      | API (`cntb` spec) | 1, 3, 6, 12 |
+      | Web store checkout | 1, 12, 24 |
+
+      So 3 and 6 are API-only, and 24 months is real but cannot be bought
+      through this app. api.contabo.com documents the store's terms, which is
+      why they looked like an error when checked against the spec.
 - [x] `userData` has no documented size limit in the spec. The mail-stack
       cloud-init is ~27.8 KB raw (~37 KB base64), which is under Hetzner's 32 KB
       cap but **unverified against Contabo** — only a real launch settles it.
@@ -534,9 +543,26 @@ the guest to finish booting and installing before running the checks above.
 
 ## Notes
 
-**Cost.** The advertised monthly price is the 24-month rate; a 1-month term costs more, and
-Contabo charges a one-time setup fee that is larger on short terms. Budget roughly €15–25
-for a throwaway one-month test, and confirm the exact figure at checkout.
+**Cost.** Read off Contabo's own checkout for Cloud VPS Plus 4 (V159):
+
+| Term | Rate |
+|---|---|
+| 1 month | €13.50/mo |
+| 12 months | €11.48/mo (−15%) |
+| 24 months | €10.80/mo (−20%) |
+
+**There is no setup fee** — the checkout shows "No Setup Fee" on every term. An
+earlier note here claimed a one-time setup fee that is larger on short terms;
+that was wrong, and it inflated the budget estimate.
+
+The advertised "from" figure is the **24-month** rate, so a 1-month order costs
+about 25% more per month than the headline. V153's 1-month price has not been
+seen — only its "from €5.50/mo" marketing figure, which by this pattern is also
+a 24-month rate. Budget for roughly €7–14 for a throwaway one-month V153 and
+confirm at checkout.
+
+Also from that screen, correcting the product table: **V159 carries 150 GB NVMe,
+not 100 GB**, with 4 vCPU AMD EPYC, 8 GB RAM, 5 snapshots and a 500 Mbit/s port.
 
 **Local mock.** `pnpm --filter backend mock:contabo` starts a stand-in on port 877 that
 implements the token endpoint, instance create/get/reinstall/cancel, secrets and PTR. It

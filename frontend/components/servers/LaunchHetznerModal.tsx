@@ -45,6 +45,7 @@ import {
   SummaryRow,
 } from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
+import { env } from '@/lib/config'
 
 type ServerTypeId = HetznerMailServerType
 
@@ -93,7 +94,9 @@ type VerificationState = {
 }
 
 const HETZNER_RED = '#d50c2d'
-const PLATFORM_ZONE = 'smtpinfra.com'
+// Must track the backend's PLATFORM_DNS_ZONE; hardcoding it made the
+// previewed hostname wrong on any deployment not using smtpinfra.com.
+const PLATFORM_ZONE = env.PLATFORM_DNS_ZONE
 const IPV4_PRICE = 0.6
 
 const SERVER_TYPES: Array<{
@@ -455,7 +458,7 @@ function ProvisioningSummary({
           <SummaryRow label="Firewall" value="Managed mail rules enforced" />
           <SummaryRow
             label="Porkbun glue"
-            value="Requested for smtpinfra.com"
+            value={`Requested for ${PLATFORM_ZONE}`}
           />
         </div>
       </div>

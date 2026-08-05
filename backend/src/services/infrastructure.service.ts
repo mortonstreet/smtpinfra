@@ -2453,22 +2453,24 @@ export const deprovisionHetznerMailServer = async (
     }
 
     await updateJob({ currentStep: 'removing_platform_dns' })
-    const platformDnsSteps = await deletePlatformRecords(data.organizationId, [
-      { name: normalizeHost(server.hostname), type: 'A' },
-      ...(publicIpv6
-        ? [{ name: normalizeHost(server.hostname), type: 'AAAA' }]
-        : []),
-      ...nameservers.flatMap((nameserver) => [
-        { name: normalizeHost(nameserver.host), type: 'A' as const },
-        ...(nameserver.ipv6
-          ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+    const platformDnsSteps = await deletePlatformRecords(
+      data.organizationId,
+      [
+        { name: normalizeHost(server.hostname), type: 'A' },
+        ...(publicIpv6
+          ? [{ name: normalizeHost(server.hostname), type: 'AAAA' }]
           : []),
-      ]),
-    ],
-    // The zone this server was provisioned into, not whatever the platform
-    // zone is set to now.
-    platformZoneForHostname(server.hostname),
-  )
+        ...nameservers.flatMap((nameserver) => [
+          { name: normalizeHost(nameserver.host), type: 'A' as const },
+          ...(nameserver.ipv6
+            ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+            : []),
+        ]),
+      ],
+      // The zone this server was provisioned into, not whatever the platform
+      // zone is set to now.
+      platformZoneForHostname(server.hostname),
+    )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
       throw new Error(
@@ -3590,22 +3592,24 @@ export const deprovisionContaboMailServer = async (
     }
 
     await updateJob({ currentStep: 'removing_platform_dns' })
-    const platformDnsSteps = await deletePlatformRecords(data.organizationId, [
-      { name: normalizeHost(server.hostname), type: 'A' },
-      ...(publicIpv6
-        ? [{ name: normalizeHost(server.hostname), type: 'AAAA' as const }]
-        : []),
-      ...nameservers.flatMap((nameserver) => [
-        { name: normalizeHost(nameserver.host), type: 'A' as const },
-        ...(nameserver.ipv6
-          ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+    const platformDnsSteps = await deletePlatformRecords(
+      data.organizationId,
+      [
+        { name: normalizeHost(server.hostname), type: 'A' },
+        ...(publicIpv6
+          ? [{ name: normalizeHost(server.hostname), type: 'AAAA' as const }]
           : []),
-      ]),
-    ],
-    // The zone this server was provisioned into, not whatever the platform
-    // zone is set to now.
-    platformZoneForHostname(server.hostname),
-  )
+        ...nameservers.flatMap((nameserver) => [
+          { name: normalizeHost(nameserver.host), type: 'A' as const },
+          ...(nameserver.ipv6
+            ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+            : []),
+        ]),
+      ],
+      // The zone this server was provisioned into, not whatever the platform
+      // zone is set to now.
+      platformZoneForHostname(server.hostname),
+    )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
       throw new Error(

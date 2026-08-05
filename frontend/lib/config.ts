@@ -23,6 +23,13 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((val) => val === 'true'),
+  /**
+   * Must match the backend's PLATFORM_DNS_ZONE. The launch wizards preview the
+   * hostname a server will get, and both previously hardcoded 'smtpinfra.com' —
+   * so on any deployment using a different zone the wizard confidently showed a
+   * hostname that would never be created.
+   */
+  PLATFORM_DNS_ZONE: z.string().default('smtpinfra.com'),
 })
 
 export const env = envSchema.parse({
@@ -35,6 +42,7 @@ export const env = envSchema.parse({
   PUSHER_PORT: process.env.NEXT_PUBLIC_PUSHER_PORT,
   PUSHER_USE_TLS: process.env.NEXT_PUBLIC_PUSHER_USE_TLS,
   POSTHOG_ENABLED: process.env.NEXT_PUBLIC_POSTHOG_ENABLED,
+  PLATFORM_DNS_ZONE: process.env.NEXT_PUBLIC_PLATFORM_DNS_ZONE,
 })
 
 export const ENDPOINTS = {

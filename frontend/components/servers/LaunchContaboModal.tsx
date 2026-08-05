@@ -47,6 +47,7 @@ import {
   SummaryRow,
 } from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
+import { env } from '@/lib/config'
 
 interface LaunchContaboModalProps {
   isOpen: boolean
@@ -62,14 +63,15 @@ type FormState = {
   region: ContaboRegion
   period: ContaboContractPeriod
   sshKeyIds: string
-  provisionNameservers: boolean
   acknowledgePurchase: boolean
 }
 
 // Approximation of Contabo's brand green, mirroring how the Hetzner modal
 // accents with HETZNER_RED.
 const CONTABO_GREEN = '#0a9d4f'
-const PLATFORM_ZONE = 'smtpinfra.com'
+// Must track the backend's PLATFORM_DNS_ZONE; hardcoding it made the
+// previewed hostname wrong on any deployment not using smtpinfra.com.
+const PLATFORM_ZONE = env.PLATFORM_DNS_ZONE
 
 const REQUIRED_SERVICES = [
   'Postfix',
@@ -156,7 +158,6 @@ const initialForm = (clientId?: string): FormState => ({
   region: 'US-east',
   period: 1,
   sshKeyIds: '',
-  provisionNameservers: false,
   acknowledgePurchase: false,
 })
 
@@ -320,7 +321,13 @@ export default function LaunchContaboModal({
         region: form.region,
         period: form.period,
         sshKeyIds,
-        provisionNameservers: form.provisionNameservers,
+        // Always on, matching LaunchHetznerModal, which hardcodes this and
+        // offers no toggle. There is no useful launch without it: skipping it
+        // writes no public DNS records, so the hostname never resolves, the TLS
+        // certificate cannot be issued and mail from the box is rejected. It
+        // was a checkbox defaulting to OFF, which made the broken configuration
+        // the default one.
+        provisionNameservers: true,
         acknowledgePurchase: true,
       })
       setActiveJobId(result.job.id)
@@ -787,44 +794,6 @@ export default function LaunchContaboModal({
                     className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm focus:border-transparent focus:ring-2 focus:ring-primary"
                   />
                 </Field>
-
-                <label className="flex items-start gap-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={form.provisionNameservers}
-                    onChange={(event) =>
-                      setFormValue('provisionNameservers', event.target.checked)
-                    }
-                    className="mt-0.5"
-                  />
-                  <span className="text-foreground">
-                    Provision dedicated nameservers
-                    <span className="block text-xs text-muted-foreground">
-                      Publishes the hostname and its nameservers to Cloudflare,
-                      and registers registrar glue where Porkbun holds the
-                      platform domain. Porkbun is optional — glue is skipped
-                      with a note when it is absent.
-                    </span>
-                  </span>
-                </label>
-
-                {/*
-                  Unchecked, provisionNameserverAutomation never runs — so no
-                  Cloudflare records are written and the generated hostname does
-                  not resolve on the internet. The box still boots and mail
-                  still starts, which makes the failure quiet: it surfaces later
-                  as a failed TLS certificate and rejected mail. Worth saying
-                  out loud on a screen that is about to spend money.
-                */}
-                {!form.provisionNameservers && (
-                  <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground">
-                    Without this, no public DNS records are created and{' '}
-                    <strong>the generated hostname will not resolve</strong>.
-                    The server still boots, but its TLS certificate cannot be
-                    issued and mail from it will be rejected. Leave this off only
-                    if you are pointing DNS at the server yourself.
-                  </p>
-                )}
 
                 <div className="rounded-lg border border-border p-4">
                   <p className="mb-3 font-semibold text-foreground">

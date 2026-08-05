@@ -194,9 +194,21 @@ closed. Treat `testServerProvisioning` as the readiness gate, not job completion
   to exercise the cloud-init and `userData` size questions than buying another.
 
 **Config before going live**
-- [x] `PLATFORM_DNS_ZONE` was `smtpinfra.com`, which this account cannot manage,
-      so every generated hostname was unresolvable. Now `evilracks.us`, which is
-      on Cloudflare and delegated in the `.us` registry.
+- [x] `PLATFORM_DNS_ZONE` was `smtpinfra.com` — which belongs to Fox and cannot
+      be managed from this account — so every generated hostname was
+      unresolvable. Now `evilracks.us`, owned by this account, on Cloudflare and
+      delegated in the `.us` registry.
+
+      **This is not a value that can be changed later.** The zone name is
+      written into the box's hostname, `/etc/mailname`, postfix `myhostname`,
+      its TLS certificate and its PTR at the provider; none of those follow a
+      change to the env var, so switching zones means reinstalling the server.
+      Worse, it is embedded in every customer domain's delegation — their NS
+      records point at `ns1.<host>.<platform zone>` — so a change forces every
+      customer to re-delegate at their own registrar. It is a per-deployment
+      constant. A deployment should use a zone its operator controls rather
+      than sharing one, since server hostnames and customer delegations all
+      depend on being able to administer it.
 - [x] **Cloudflare, not the PowerDNS platform zone, is what makes a provisioned
       hostname publicly resolvable.** This is the single most important thing
       missing from these docs. `publishPlatformRecords` writes into a PowerDNS

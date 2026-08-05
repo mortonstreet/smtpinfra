@@ -873,21 +873,6 @@ const resolvePowerDnsTargetsForPlatform = async (
   }))
 }
 
-/**
- * Porkbun credentials for the org, or null when no Porkbun provider is active.
- *
- * Exported for the domain provisioning flow, which needs them to set a domain's
- * registry delegation. Returns null rather than throwing because a domain
- * registered elsewhere is an ordinary case, not an error.
- */
-export const getPorkbunCredentials = async (
-  organizationId: string,
-): Promise<porkbun.PorkbunCredentials | null> => {
-  const provider = await resolveActiveProvider(organizationId, 'porkbun')
-  if (!provider) return null
-  return decryptPorkbunCredentials(provider)
-}
-
 export const getAdvertisedNameservers = async (
   organizationId: string,
   clientId?: string | null,

@@ -25,9 +25,9 @@ import { shutdownCli } from './shutdown'
  *   deprovision  removes the zone, keys and Postfix entries
  *
  * The zone lands on the server's own PowerDNS when the server was launched with
- * dedicated nameservers. Nothing resolves until the domain's registry
- * delegation points at those nameservers — `provision` reports whether it could
- * set that automatically (Porkbun) or whether it must be done at the registrar.
+ * dedicated nameservers. Nothing resolves until the domain's nameservers are
+ * pointed at those hosts at the domain's own registrar — that is the customer's
+ * step, not the platform's, so `plan` prints the exact values to hand them.
  */
 
 type Command = 'plan' | 'provision' | 'deprovision'
@@ -97,7 +97,7 @@ async function runPlan() {
         : 'the shared PowerDNS targets',
     delegationRequired: nameservers,
     note: nameservers.length
-      ? `Nothing resolves until ${domain} delegates to ${nameservers.join(', ')} at its registrar. provision reports whether it could set that automatically.`
+      ? `Nothing resolves until ${domain} delegates to ${nameservers.join(', ')} at its own registrar. That is a customer action; the platform does not change registry nameservers.`
       : 'This server advertises no dedicated nameservers; the zone goes to the shared targets.',
   })
 }
@@ -121,7 +121,10 @@ async function runProvision() {
     server: { id: server.id, hostname: server.hostname },
     success: result.success,
     dkim: result.dkimPublicKey
-      ? { selector: result.dkimSelector, host: `${result.dkimSelector}._domainkey.${domain}` }
+      ? {
+          selector: result.dkimSelector,
+          host: `${result.dkimSelector}._domainkey.${domain}`,
+        }
       : null,
     steps: result.steps,
     dnsRecords: result.dnsRecords,

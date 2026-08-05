@@ -44,7 +44,9 @@ import {
   Field,
   OptionCard,
   ProgressStage,
+  StatusPill,
   SummaryRow,
+  type StatusPillState,
 } from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
 import { env } from '@/lib/config'
@@ -202,7 +204,27 @@ export default function LaunchContaboModal({
       providers?.find((item) => item.provider === 'contabo'),
     [providers],
   )
-  const providerReady = Boolean(provider)
+  // Matches the Hetzner modal's gating: an active provider row is not enough,
+  // it has to actually carry a key.
+  const providerReady = Boolean(provider?.isActive && provider?.hasApiKey)
+
+  const cloudflareProvider = useMemo(
+    () => providers?.find((item) => item.provider === 'cloudflare'),
+    [providers],
+  )
+  const porkbunProvider = useMemo(
+    () => providers?.find((item) => item.provider === 'porkbun'),
+    [providers],
+  )
+  const cloudflareReady = Boolean(
+    cloudflareProvider?.isActive && cloudflareProvider?.hasApiKey,
+  )
+  const porkbunReady = Boolean(
+    porkbunProvider?.isActive && porkbunProvider?.hasApiKey,
+  )
+
+  const pillState = (ready: boolean): StatusPillState =>
+    providersLoading ? 'loading' : ready ? 'ready' : 'missing'
 
   const activeJob: ProvisioningJob | undefined = useMemo(() => {
     if (!activeJobId) return undefined
@@ -545,6 +567,60 @@ export default function LaunchContaboModal({
           ) : (
             <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
               <div className="space-y-5">
+                {/*
+                  Credential pre-checks, mirroring the Hetzner modal — but with
+                  the weighting corrected for what each one actually does.
+
+                  Cloudflare is what publishes the public A/AAAA, so without it
+                  the hostname never resolves; Hetzner labels it merely
+                  "optional", which understates it. Porkbun only writes registrar
+                  glue, which is skipped with a note when absent and does not
+                  affect resolution here, so it is genuinely optional — Hetzner
+                  blocks submission on it, which overstates it.
+
+                  These are advisory. The authoritative check is the backend
+                  preflight, which runs again inside the worker before spending
+                  anything.
+                */}
+                <div className="rounded-lg border border-border p-4">
+                  <div className="flex flex-wrap gap-2">
+                    <StatusPill
+                      state={pillState(providerReady)}
+                      label="Contabo API"
+                    />
+                    <StatusPill
+                      state={pillState(cloudflareReady)}
+                      label="Cloudflare public DNS"
+                    />
+                    <StatusPill
+                      state={pillState(porkbunReady)}
+                      label="Porkbun glue"
+                      optional
+                    />
+                  </div>
+                  {!providersLoading && !providerReady && (
+                    <p className="mt-3 text-xs text-amber-800">
+                      Contabo credentials are missing or inactive. Add them in
+                      Settings — the launch will fail preflight without them.
+                    </p>
+                  )}
+                  {!providersLoading && providerReady && !cloudflareReady && (
+                    <p className="mt-3 text-xs text-amber-800">
+                      Without Cloudflare, no public DNS records are written:{' '}
+                      <strong>{previewHostname} will not resolve</strong>, its
+                      TLS certificate cannot be issued and mail from it will be
+                      rejected. The instance is still bought and billed.
+                    </p>
+                  )}
+                  {!providersLoading && !porkbunReady && (
+                    <p className="mt-2 text-xs text-muted-foreground">
+                      Porkbun is optional. Registrar glue is skipped with a note;
+                      delegation still resolves because the nameservers live in
+                      the platform zone.
+                    </p>
+                  )}
+                </div>
+
                 {/*
                   The purchase warning is a hard gate, not decoration: unlike
                   Hetzner's hourly billing, this charge cannot be undone.
@@ -941,6 +1017,11 @@ export default function LaunchContaboModal({
               onClick={handleSubmit}
               disabled={
                 providersLoading ||
+                // Blocks on Contabo only. Cloudflare and Porkbun are warned
+                // about above rather than gated: a launch without Cloudflare is
+                // a bad idea but a legitimate choice when DNS is handled
+                // elsewhere, and Porkbun genuinely does not matter here.
+                !providerReady ||
                 provision.isPending ||
                 !form.clientId ||
                 !form.acknowledgePurchase

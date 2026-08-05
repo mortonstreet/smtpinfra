@@ -132,3 +132,49 @@ export function OptionCard({
     </button>
   )
 }
+
+export type StatusPillState = 'ready' | 'missing' | 'loading' | 'error'
+
+/**
+ * Credential readiness indicator for the launch wizards.
+ *
+ * `optional` softens the wording for a dependency whose absence degrades the
+ * result without preventing it — the launch still succeeds, and something else
+ * has to be done by hand. Saying "Missing" for those reads as a blocker and
+ * trains people to ignore the row.
+ */
+export function StatusPill({
+  state,
+  label,
+  optional = false,
+}: {
+  state: StatusPillState
+  label: string
+  optional?: boolean
+}) {
+  const copy =
+    state === 'ready'
+      ? 'Ready'
+      : state === 'loading'
+        ? 'Loading'
+        : state === 'error'
+          ? 'Unavailable'
+          : optional
+            ? 'Not set'
+            : 'Missing'
+
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
+        state === 'ready' && 'bg-green-100 text-green-700',
+        state === 'missing' && !optional && 'bg-amber-100 text-amber-800',
+        state === 'missing' && optional && 'bg-slate-100 text-slate-600',
+        state === 'loading' && 'bg-slate-100 text-slate-700',
+        state === 'error' && 'bg-red-100 text-red-700',
+      )}
+    >
+      {copy}: {label}
+    </span>
+  )
+}

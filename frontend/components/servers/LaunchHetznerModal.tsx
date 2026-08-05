@@ -42,6 +42,7 @@ import {
 import {
   Field,
   ProgressStage,
+  StatusPill,
   SummaryRow,
 } from '@/components/servers/LaunchPrimitives'
 import { cn } from '@/lib/utils'
@@ -269,37 +270,6 @@ const wait = (ms: number) =>
   new Promise((resolve) => {
     window.setTimeout(resolve, ms)
   })
-
-function StatusPill({
-  state,
-  label,
-}: {
-  state: 'ready' | 'missing' | 'loading' | 'error'
-  label: string
-}) {
-  const copy =
-    state === 'ready'
-      ? 'Ready'
-      : state === 'loading'
-        ? 'Loading'
-        : state === 'error'
-          ? 'Unavailable'
-          : 'Missing'
-
-  return (
-    <span
-      className={cn(
-        'inline-flex items-center rounded-full px-2 py-1 text-xs font-medium',
-        state === 'ready' && 'bg-green-100 text-green-700',
-        state === 'missing' && 'bg-amber-100 text-amber-800',
-        state === 'loading' && 'bg-slate-100 text-slate-700',
-        state === 'error' && 'bg-red-100 text-red-700',
-      )}
-    >
-      {copy}: {label}
-    </span>
-  )
-}
 
 function LaunchProgress({
   currentStep,

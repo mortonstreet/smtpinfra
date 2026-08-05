@@ -201,6 +201,24 @@ const server = createServer(async (req, res) => {
 
   // ---- Instances ----
   if (path === '/v1/compute/instances' && method === 'POST') {
+    // The live API restricts displayName to letters, numbers, spaces and
+    // hyphens. This mock used to echo whatever it was given, so it happily
+    // accepted the generated hostname — which always contains dots — and every
+    // mock run passed while every real purchase was rejected with
+    // 400 "Only numbers, letters, spaces and - allowed."
+    //
+    // A mock that is more permissive than the thing it stands in for does not
+    // just fail to catch bugs, it actively certifies them. Mirror the rule.
+    if (body.displayName && !/^[A-Za-z0-9 -]+$/.test(body.displayName)) {
+      console.log(
+        `[mock-contabo] REJECTED create: invalid displayName ${JSON.stringify(body.displayName)}`,
+      )
+      return json(res, 400, {
+        statusCode: 400,
+        message: 'Only numbers, letters, spaces and - allowed.',
+      })
+    }
+
     const instanceId = state.nextInstanceId++
     const instance = {
       instanceId,

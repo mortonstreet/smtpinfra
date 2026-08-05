@@ -450,6 +450,28 @@ export async function getSshKeyPublicKeys(
 }
 
 /**
+ * Contabo restricts `displayName` to letters, numbers, spaces and hyphens, and
+ * rejects anything else with 400 "Only numbers, letters, spaces and - allowed."
+ *
+ * The display name defaults to the server name, which defaults to the generated
+ * hostname — and a hostname always contains dots. So every purchase failed
+ * validation, and because the display name is purely cosmetic in Contabo's
+ * panel, the whole flow was blocked by a label nothing depends on.
+ *
+ * Dots become hyphens rather than being stripped, so acme10.evilinfra.tech
+ * stays readable as acme10-evilinfra-tech.
+ */
+export function sanitizeInstanceDisplayName(value: string): string {
+  return (
+    value
+      .replace(/[^A-Za-z0-9 -]+/g, '-')
+      .replace(/-{2,}/g, '-')
+      .replace(/^[-\s]+|[-\s]+$/g, '')
+      .slice(0, 255) || 'mail-server'
+  )
+}
+
+/**
  * Purchases a new instance. This is billed for `period` months and is NOT
  * refundable — callers must complete every preflight check before calling this.
  */
@@ -462,7 +484,14 @@ export async function createInstance(
     '/v1/compute/instances',
     {
       method: 'POST',
-      body: JSON.stringify(payload),
+      // Sanitised here rather than at the call site so no caller can reintroduce
+      // a name that fails validation after the preflight has passed.
+      body: JSON.stringify({
+        ...payload,
+        ...(payload.displayName
+          ? { displayName: sanitizeInstanceDisplayName(payload.displayName) }
+          : {}),
+      }),
     },
   )
 

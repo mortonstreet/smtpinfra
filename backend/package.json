@@ -21,6 +21,7 @@
     "cli:live-hetzner-provision": "tsx cli/live-hetzner-provision.ts",
     "cli:live-hetzner-deprovision": "tsx cli/live-hetzner-deprovision.ts",
     "cli:live-contabo-provision": "tsx cli/live-contabo-provision.ts",
+    "cli:live-provision-domain": "tsx cli/live-provision-domain.ts",
     "cli:live-contabo-deprovision": "tsx cli/live-contabo-deprovision.ts",
     "cli:sync-ip-statuses": "tsx cli/sync-ip-statuses.ts"
   },

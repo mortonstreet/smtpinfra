@@ -4,8 +4,10 @@ import * as powerdns from '@/integrations/powerdns.integration'
 import { config } from '@/config'
 import {
   getAdvertisedNameservers,
+  getPorkbunCredentials,
   resolveDbPowerDnsTargets,
 } from '@/services/infrastructure.service'
+import * as porkbun from '@/integrations/porkbun.integration'
 import {
   DEFAULT_PLATFORM_NAMESERVERS,
   resolveMailServerNameserverHosts,
@@ -509,16 +511,21 @@ async function generateDkimKeys(
  *     "p=MIIBIjANBgk..." )
  */
 function extractDkimPublicKey(txtFileContent: string): string | null {
-  // Remove all quotes, parentheses, whitespace around them
-  const cleaned = txtFileContent
-    .replace(/\(/g, '')
-    .replace(/\)/g, '')
-    .replace(/"/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
+  // A TXT string cannot exceed 255 characters, so opendkim-genkey splits a
+  // 2048-bit key across several ADJACENT QUOTED STRINGS. DNS concatenates those
+  // with no separator at all.
+  //
+  // Joining them on whitespace instead truncates the key at the first chunk
+  // boundary: `p=<255 chars> <rest>` matched against [A-Za-z0-9+/=]+ stops at
+  // the space. The result looks like a plausible key, publishes without
+  // complaint, and then fails every signature verification — visible only to
+  // receivers. So concatenate the quoted parts directly.
+  const quoted = txtFileContent.match(/"[^"]*"/g)
+  const joined = quoted
+    ? quoted.map((chunk) => chunk.slice(1, -1)).join('')
+    : txtFileContent.replace(/[()"]/g, '').replace(/\s+/g, ' ').trim()
 
-  // Find p= value
-  const match = cleaned.match(/p=([A-Za-z0-9+/=]+)/)
+  const match = joined.match(/p=([A-Za-z0-9+/=]+)/)
   return match?.[1] ?? null
 }
 
@@ -899,6 +906,61 @@ export async function provisionDomain(
     })
   }
 
+  // Delegation. Everything above made this server AUTHORITATIVE for the domain,
+  // but authority is worthless until the registry points at it — otherwise the
+  // zone sits there and no resolver ever asks. Glue records do not do this: they
+  // publish the address of a nameserver host, not the delegation of a domain.
+  //
+  // Non-fatal. A domain registered away from Porkbun cannot be delegated from
+  // here, and that is an ordinary case — it is reported with the exact
+  // nameservers to set rather than failing a provision that otherwise worked.
+  await (async () => {
+    if (advertisedNameservers.length === 0) {
+      steps.push({
+        step: 'registry_delegation',
+        success: true,
+        detail: 'No advertised nameservers to delegate to; skipped',
+      })
+      return
+    }
+
+    const credentials = await getPorkbunCredentials(organizationId)
+    if (!credentials) {
+      steps.push({
+        step: 'registry_delegation',
+        success: true,
+        detail: `No active Porkbun provider, so delegation was not changed. Point ${domainName} at ${advertisedNameservers.join(
+          ', ',
+        )} at its registrar, or mail will not authenticate.`,
+      })
+      return
+    }
+
+    try {
+      const result = await porkbun.ensureNameservers(
+        credentials,
+        domainName,
+        advertisedNameservers,
+      )
+      steps.push({
+        step: 'registry_delegation',
+        success: true,
+        detail:
+          result.action === 'skipped'
+            ? result.reason
+            : `Registry delegation ${result.action}: ${domainName} -> ${advertisedNameservers.join(', ')}`,
+      })
+    } catch (error) {
+      steps.push({
+        step: 'registry_delegation',
+        success: false,
+        error: `Could not set registry delegation for ${domainName} (${
+          error instanceof Error ? error.message : 'unknown error'
+        }). Set its nameservers to ${advertisedNameservers.join(', ')} manually — DKIM and SPF will not be visible until you do.`,
+      })
+    }
+  })()
+
   const allSucceeded = steps.every((s) => s.success)
   const spfValue = buildSpfValue(ips)
   const ipv6Addresses = ips.filter((ip) => ip.includes(':'))
@@ -975,6 +1037,52 @@ export async function deprovisionDomain(
   }
 
   const { target } = serverInfo
+
+  // Refuse to tear down a zone the registry still delegates here. Deleting it
+  // while the delegation stands takes the domain fully dark: its nameservers
+  // would answer for nothing at all, which is worse than pointing at stale
+  // records. This mirrors the server-level guard that refuses to deprovision
+  // while domains or inboxes remain.
+  //
+  // Only applicable because provisionDomain now sets delegation; a domain
+  // delegated by hand elsewhere is still caught, which is the point.
+  const serverNameservers = await resolveAdvertisedNameservers(
+    organizationId,
+    serverInfo.clientId,
+    serverInfo,
+  )
+  if (serverNameservers.length > 0) {
+    const porkbunCredentials = await getPorkbunCredentials(organizationId)
+    if (porkbunCredentials) {
+      try {
+        const registryNs = await porkbun.getNameservers(
+          porkbunCredentials,
+          domainName,
+        )
+        const normalize = (host: string) =>
+          host.trim().toLowerCase().replace(/\.+$/, '')
+        const stillDelegated = registryNs
+          .map(normalize)
+          .some((host) => serverNameservers.map(normalize).includes(host))
+
+        if (stillDelegated) {
+          return [
+            {
+              step: 'registry_delegation',
+              success: false,
+              error: `${domainName} is still delegated to this server (${registryNs.join(
+                ', ',
+              )}). Repoint its nameservers at the registrar before deprovisioning, or the domain will stop resolving entirely.`,
+            },
+          ]
+        }
+      } catch {
+        // Not readable from Porkbun — almost certainly registered elsewhere,
+        // so there is no delegation of ours to strand. Continue.
+      }
+    }
+  }
+
   const selector = 'default'
   const powerDnsTargets = await resolvePowerDnsTargets(
     organizationId,

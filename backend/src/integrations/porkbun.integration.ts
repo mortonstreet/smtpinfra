@@ -11,6 +11,10 @@ interface PorkbunPingResponse extends PorkbunBasicResponse {
   credentialsValid?: boolean
 }
 
+interface PorkbunNsResponse extends PorkbunBasicResponse {
+  ns?: string[]
+}
+
 interface PorkbunGlueResponse extends PorkbunBasicResponse {
   hosts?: Array<
     [
@@ -66,6 +70,122 @@ export async function verifyCredentials(credentials: PorkbunCredentials) {
     message: 'Porkbun API credentials verified',
     ip: result.yourIp,
   }
+}
+
+/**
+ * Reads the authoritative nameservers recorded at the registry for a domain.
+ *
+ * This is the delegation itself, not a glue record. Glue only publishes the
+ * ADDRESS of a nameserver host (ns1.example.com -> 1.2.3.4); it does not point
+ * any domain at that host. Without the delegation below, a zone provisioned on
+ * a mail server's PowerDNS is authoritative for nothing, because no resolver is
+ * ever told to ask it.
+ */
+export async function getNameservers(
+  credentials: PorkbunCredentials,
+  domain: string,
+): Promise<string[]> {
+  const result = await apiRequest<PorkbunNsResponse>(
+    `/domain/getNs/${encodeURIComponent(domain)}`,
+    authBody(credentials),
+  )
+
+  return result.ns ?? []
+}
+
+/**
+ * Points a domain's registry delegation at the given nameservers.
+ *
+ * `dryRun` validates ownership and permissions and reports what would happen
+ * without mutating anything, which makes it safe to call from a preflight. Order
+ * is significant, so the array is sent as given.
+ */
+export async function updateNameservers(
+  credentials: PorkbunCredentials,
+  domain: string,
+  nameservers: string[],
+  options?: { dryRun?: boolean },
+) {
+  const hosts = nameservers
+    .map((host) => host.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter(Boolean)
+
+  if (hosts.length === 0) {
+    throw new Error(
+      `Refusing to update nameservers for ${domain} with an empty list — that would remove its delegation entirely`,
+    )
+  }
+
+  await apiRequest<PorkbunBasicResponse>(
+    `/domain/updateNs/${encodeURIComponent(domain)}`,
+    {
+      ...authBody(credentials),
+      ns: hosts,
+      ...(options?.dryRun ? { dryRun: true } : {}),
+    },
+  )
+
+  return {
+    action: options?.dryRun ? ('validated' as const) : ('updated' as const),
+    domain,
+    nameservers: hosts,
+  }
+}
+
+/**
+ * Sets the delegation only when it does not already match, so re-running a
+ * provision is a no-op rather than a redundant registry write. Returns what it
+ * found either way, and never throws when the domain is simply not in this
+ * Porkbun account — that is a normal case worth reporting, not a failure.
+ */
+export async function ensureNameservers(
+  credentials: PorkbunCredentials,
+  domain: string,
+  nameservers: string[],
+): Promise<
+  | { action: 'unchanged' | 'updated'; domain: string; nameservers: string[] }
+  | { action: 'skipped'; domain: string; reason: string }
+> {
+  const desired = nameservers
+    .map((host) => host.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter(Boolean)
+
+  if (desired.length === 0) {
+    return {
+      action: 'skipped',
+      domain,
+      reason: 'No nameservers were supplied to delegate to',
+    }
+  }
+
+  let current: string[]
+  try {
+    current = await getNameservers(credentials, domain)
+  } catch (error) {
+    return {
+      action: 'skipped',
+      domain,
+      reason: `Could not read nameservers from Porkbun (${
+        error instanceof Error ? error.message : 'unknown error'
+      }). The domain is probably registered elsewhere; set its delegation to ${desired.join(
+        ', ',
+      )} at its own registrar.`,
+    }
+  }
+
+  const normalizedCurrent = current
+    .map((host) => host.trim().toLowerCase().replace(/\.+$/, ''))
+    .filter(Boolean)
+  const matches =
+    normalizedCurrent.length === desired.length &&
+    desired.every((host) => normalizedCurrent.includes(host))
+
+  if (matches) {
+    return { action: 'unchanged', domain, nameservers: normalizedCurrent }
+  }
+
+  await updateNameservers(credentials, domain, desired)
+  return { action: 'updated', domain, nameservers: desired }
 }
 
 export async function getGlueRecords(

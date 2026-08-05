@@ -155,13 +155,25 @@ async function apiRequest<T>(
   options: RequestInit = {},
 ): Promise<T> {
   const token = await getAccessToken(credentials)
+
+  // Declare JSON only when something is actually being sent. Contabo rejects a
+  // request that advertises a JSON body and then sends nothing:
+  //
+  //   400 Body cannot be empty when content-type is set to 'application/json'
+  //
+  // which is exactly the shape of the bodyless POST to /cancel. Setting the
+  // header unconditionally made every cancel fail. The mock never caught it
+  // because it matches on path and ignores headers, so this only surfaced
+  // against the live API.
+  const hasBody = options.body !== undefined && options.body !== null
+
   const response = await fetch(
     `${config.infrastructureProviders.contabo.apiBaseUrl}${path}`,
     {
       ...options,
       headers: {
         Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
+        ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
         'x-request-id': randomUUID(),
         ...(options.headers || {}),
       },
@@ -500,17 +512,39 @@ export async function reinstallInstance(
 
 /**
  * Cancels an instance. Billing stops at the END of the paid term — this is not
- * an immediate delete and there is no refund.
+ * an immediate delete and there is no refund. A cancelled instance keeps
+ * running until its term expires and reports a `cancelDate`.
+ *
+ * Idempotent: cancelling something already cancelled returns 422 "Cannot cancel
+ * instance as it has already been canceled", which is reported rather than
+ * thrown. The desired state is already true, and treating it as an error made a
+ * partially-failed deprovision impossible to retry — the teardown aborts at the
+ * first step, so DNS records and the inventory row are stranded forever with no
+ * way to finish through the app.
  */
 export async function cancelInstance(
   credentials: ContaboCredentials,
   instanceId: number,
-): Promise<void> {
-  await apiRequest<unknown>(
-    credentials,
-    `/v1/compute/instances/${instanceId}/cancel`,
-    { method: 'POST' },
-  )
+): Promise<{ alreadyCancelled: boolean }> {
+  try {
+    await apiRequest<unknown>(
+      credentials,
+      `/v1/compute/instances/${instanceId}/cancel`,
+      { method: 'POST' },
+    )
+    return { alreadyCancelled: false }
+  } catch (error) {
+    const status = (error as { status?: number }).status
+    const message = error instanceof Error ? error.message : ''
+    if (status === 422 && /already been cancel/i.test(message)) {
+      logger.info(
+        { instanceId },
+        'Contabo instance was already cancelled; continuing teardown',
+      )
+      return { alreadyCancelled: true }
+    }
+    throw error
+  }
 }
 
 export async function findInstanceByIpv4(

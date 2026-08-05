@@ -175,6 +175,25 @@ const compactRecord = (record: Record<string, unknown>) =>
     }),
   ) as Record<string, unknown>
 
+/**
+ * The platform zone a server was provisioned into, taken from its own hostname
+ * rather than from current config.
+ *
+ * Provisioned hostnames are always `<label>.<platform zone>`, so dropping the
+ * first label recovers the zone. This matters on teardown: PLATFORM_DNS_ZONE is
+ * a per-deployment constant in principle, but if it has been changed then every
+ * server provisioned before the change still has its records in the old zone,
+ * and cleaning up against the current one silently targets the wrong place.
+ *
+ * Falls back to the configured zone for a hostname with no dot.
+ */
+function platformZoneForHostname(hostname: string) {
+  const normalized = normalizeHost(hostname)
+  const firstDot = normalized.indexOf('.')
+  if (firstDot < 0) return config.platformDns.zone
+  return normalized.slice(firstDot + 1)
+}
+
 function assertProvisioningHostnameInPlatformZone(hostname: string) {
   if (!hostname.endsWith(platformZoneSuffix)) {
     throw new Error(
@@ -958,9 +977,23 @@ const publishPlatformRecords = async (
   return steps
 }
 
+/**
+ * Removes platform records for a server being torn down.
+ *
+ * `zoneName` defaults to the CURRENT platform zone, but callers tearing down an
+ * existing server should pass the zone that server was provisioned into — see
+ * platformZoneForHostname. The two differ whenever PLATFORM_DNS_ZONE has been
+ * changed since, and using the current one then 404s against a zone that never
+ * held the records while leaving the real ones in place.
+ *
+ * A 404 is treated as success. It means the zone or record is already gone,
+ * which is the state this function exists to produce; failing on it would make
+ * a partially-completed teardown impossible to retry.
+ */
 const deletePlatformRecords = async (
   organizationId: string,
   rrsets: Array<Pick<powerdns.PdnsRRSet, 'name' | 'type'>>,
+  zoneNameOverride?: string,
 ) => {
   const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (targets.length === 0) {
@@ -974,7 +1007,7 @@ const deletePlatformRecords = async (
     ]
   }
 
-  const zoneName = config.platformDns.zone
+  const zoneName = zoneNameOverride ?? config.platformDns.zone
   const steps = []
 
   for (const dnsTarget of targets) {
@@ -997,11 +1030,22 @@ const deletePlatformRecords = async (
       )
       steps.push({ success: true, target: dnsTarget.label })
     } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Unknown DNS cleanup error'
+
+      if (/\(404\)/.test(message)) {
+        steps.push({
+          success: true,
+          target: dnsTarget.label,
+          detail: `Zone ${zoneName} holds no such records on this target; nothing to remove`,
+        })
+        continue
+      }
+
       steps.push({
         success: false,
         target: dnsTarget.label,
-        error:
-          error instanceof Error ? error.message : 'Unknown DNS cleanup error',
+        error: message,
       })
     }
   }
@@ -2420,7 +2464,11 @@ export const deprovisionHetznerMailServer = async (
           ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
           : []),
       ]),
-    ])
+    ],
+    // The zone this server was provisioned into, not whatever the platform
+    // zone is set to now.
+    platformZoneForHostname(server.hostname),
+  )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
       throw new Error(
@@ -3511,9 +3559,14 @@ export const deprovisionContaboMailServer = async (
     )
     if (instance) {
       contaboInstanceId = instance.instanceId
-      await contabo.cancelInstance(credentials, instance.instanceId)
+      const { alreadyCancelled } = await contabo.cancelInstance(
+        credentials,
+        instance.instanceId,
+      )
       warnings.push(
-        `Contabo instance ${instance.instanceId} is cancelled; billing stops at the end of the paid term and no refund is issued.`,
+        alreadyCancelled
+          ? `Contabo instance ${instance.instanceId} was already cancelled (in the Contabo panel, or by an earlier deprovision attempt); continuing with DNS and inventory cleanup.`
+          : `Contabo instance ${instance.instanceId} is cancelled; billing stops at the end of the paid term and no refund is issued.`,
       )
     } else {
       warnings.push(
@@ -3548,7 +3601,11 @@ export const deprovisionContaboMailServer = async (
           ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
           : []),
       ]),
-    ])
+    ],
+    // The zone this server was provisioned into, not whatever the platform
+    // zone is set to now.
+    platformZoneForHostname(server.hostname),
+  )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
       throw new Error(

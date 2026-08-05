@@ -17,11 +17,17 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     disk: string
     diskLabel: string
     /**
-     * Indicative only. Contabo advertises the longest-term rate, and short terms
-     * cost more, so this must not be presented as the price of the selected
-     * term. Verify at checkout.
+     * The term this rate applies to must be stated, because it is never the
+     * term being bought by default. Contabo advertises its longest-term rate
+     * (12 months); a 1-month order costs more per month AND carries a larger
+     * one-time setup fee. Previously this read "from €5.50/mo*" with an
+     * asterisk that nothing in the UI ever explained, next to a period selector
+     * defaulting to 1 month — so the most prominent number on the screen was
+     * the price of something the user was not buying.
      */
     priceLabel: string
+    /** True where the specs have been seen on a live instance of this product. */
+    specsVerified: boolean
   }
 > = {
   V153: {
@@ -32,7 +38,9 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     ram: '8 GB',
     disk: '100 GB',
     diskLabel: 'SSD',
-    priceLabel: 'from €5.50/mo*',
+    priceLabel: '€5.50/mo at 12 months',
+    // Confirmed against live instance 203485857: 4 vCPU, 8192 MB, 102400 MB.
+    specsVerified: true,
   },
   V159: {
     id: 'V159',
@@ -42,9 +50,20 @@ export const CONTABO_PRODUCT_DETAILS: Record<
     ram: '8 GB',
     disk: '100 GB',
     diskLabel: 'NVMe',
-    priceLabel: 'see Contabo*',
+    priceLabel: 'Not published',
+    // No V159 has ever been inspected; these figures come from Contabo's
+    // marketing pages, not from the API.
+    specsVerified: false,
   },
 }
+
+/**
+ * Shown once beneath the product grid. Both the per-month rate and the setup
+ * fee vary with the contract term, and neither is exposed by any API — the
+ * only authoritative figure appears at Contabo's checkout.
+ */
+export const CONTABO_PRICING_NOTE =
+  'Rates shown are Contabo’s 12-month pricing. A shorter term costs more per month and adds a larger one-time setup fee. Contabo publishes no pricing API, so the amount you are charged is confirmed only at checkout.'
 
 export const CONTABO_REGIONS = [
   'EU',

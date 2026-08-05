@@ -21,6 +21,7 @@ import {
   buildDedicatedMailServerNameserverHosts,
   CONTABO_CONTRACT_PERIODS,
   CONTABO_MAIL_SERVER_PRODUCTS,
+  CONTABO_PRICING_NOTE,
   CONTABO_PRODUCT_DETAILS,
   CONTABO_REGIONS,
   CONTABO_REGION_DETAILS,
@@ -115,14 +116,19 @@ const JOB_STAGES = [
     detail: 'Setting reverse DNS to the generated hostname.',
   },
   {
+    // Named for the glue records, but glue is the lesser half. The Cloudflare
+    // A/AAAA written here are what make the hostname resolve on the internet at
+    // all; glue only registers the nameserver names at the registry, and is
+    // non-fatal. Labelling this "Porkbun glue records" hid the load-bearing part.
     id: 'configuring_nameservers',
-    label: 'Porkbun glue records',
-    detail: 'Creating registrar glue for the dedicated nameservers.',
+    label: 'Public DNS records',
+    detail:
+      'Publishing hostname and nameserver A/AAAA to Cloudflare, plus registrar glue.',
   },
   {
     id: 'publishing_platform_dns',
     label: 'PowerDNS records',
-    detail: 'Publishing hostname and nameserver A/AAAA records.',
+    detail: 'Publishing the same records to the platform PowerDNS targets.',
   },
   {
     id: 'creating_server_inventory',
@@ -677,10 +683,19 @@ export default function LaunchContaboModal({
                               </p>
                             </div>
                           </div>
+                          {!option.specsVerified && (
+                            <p className="mt-3 text-xs text-muted-foreground">
+                              Specs from Contabo’s marketing pages; no instance
+                              of this product has been inspected.
+                            </p>
+                          )}
                         </OptionCard>
                       )
                     })}
                   </div>
+                  <p className="mt-3 text-xs text-muted-foreground">
+                    {CONTABO_PRICING_NOTE}
+                  </p>
                 </Field>
 
                 <Field
@@ -785,10 +800,31 @@ export default function LaunchContaboModal({
                   <span className="text-foreground">
                     Provision dedicated nameservers
                     <span className="block text-xs text-muted-foreground">
-                      Requires an active Porkbun provider for registrar glue.
+                      Publishes the hostname and its nameservers to Cloudflare,
+                      and registers registrar glue where Porkbun holds the
+                      platform domain. Porkbun is optional — glue is skipped
+                      with a note when it is absent.
                     </span>
                   </span>
                 </label>
+
+                {/*
+                  Unchecked, provisionNameserverAutomation never runs — so no
+                  Cloudflare records are written and the generated hostname does
+                  not resolve on the internet. The box still boots and mail
+                  still starts, which makes the failure quiet: it surfaces later
+                  as a failed TLS certificate and rejected mail. Worth saying
+                  out loud on a screen that is about to spend money.
+                */}
+                {!form.provisionNameservers && (
+                  <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-foreground">
+                    Without this, no public DNS records are created and{' '}
+                    <strong>the generated hostname will not resolve</strong>.
+                    The server still boots, but its TLS certificate cannot be
+                    issued and mail from it will be rejected. Leave this off only
+                    if you are pointing DNS at the server yourself.
+                  </p>
+                )}
 
                 <div className="rounded-lg border border-border p-4">
                   <p className="mb-3 font-semibold text-foreground">

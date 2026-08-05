@@ -1339,6 +1339,8 @@ async function provisionNameserverAutomation({
     | { skipped: true; reason: string }
     | {
         domain: string
+        failed?: true
+        error?: string
         glueRecords: Array<Awaited<ReturnType<typeof porkbun.ensureGlueRecord>>>
       }
 
@@ -1353,18 +1355,44 @@ async function provisionNameserverAutomation({
       Boolean(ip),
     )
 
-    for (const nameserver of nameservers) {
-      glueRecords.push(
-        await porkbun.ensureGlueRecord(
-          porkbunCredentials,
-          porkbunDomain,
-          nameserver.host,
-          glueIps,
-        ),
-      )
-    }
+    // Non-fatal, unlike the Cloudflare block above. Cloudflare is load-bearing —
+    // without those A/AAAA the hostname does not resolve and the server cannot
+    // work, so failing the job is right. Glue is not: it registers host objects
+    // for the nameserver names, and delegation to them is out-of-bailiwick
+    // (they live in the platform zone, not in the domain they serve), so it
+    // resolves without glue.
+    //
+    // Failing on glue is actively harmful here. On Contabo this step runs AFTER
+    // the instance has been bought and is not refundable, so a registrar hiccup
+    // — or a platform domain registered somewhere other than Porkbun — would
+    // discard an otherwise complete, paid-for provision over a record nothing
+    // is currently resolving through.
+    try {
+      for (const nameserver of nameservers) {
+        glueRecords.push(
+          await porkbun.ensureGlueRecord(
+            porkbunCredentials,
+            porkbunDomain,
+            nameserver.host,
+            glueIps,
+          ),
+        )
+      }
 
-    porkbunResult = { domain: porkbunDomain, glueRecords }
+      porkbunResult = { domain: porkbunDomain, glueRecords }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      logger.warn(
+        { porkbunDomain, hostname, error },
+        'Porkbun glue records could not be created; continuing without them',
+      )
+      porkbunResult = {
+        domain: porkbunDomain,
+        failed: true,
+        error: `Registrar glue records could not be created for ${porkbunDomain} (${message}). Delegation still resolves without them because the nameservers live in the platform zone, but create them by hand if a registry requires host objects.`,
+        glueRecords,
+      }
+    }
   } else {
     porkbunResult = {
       skipped: true,
@@ -1465,6 +1493,8 @@ async function deprovisionNameserverAutomation({
     | { skipped: true; reason: string }
     | {
         domain: string
+        failed?: true
+        error?: string
         glueRecords: Array<
           Awaited<ReturnType<typeof porkbun.deleteGlueRecordIfPresent>>
         >
@@ -1478,17 +1508,35 @@ async function deprovisionNameserverAutomation({
     const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
     const glueRecords = []
 
-    for (const nameserver of nameservers) {
-      glueRecords.push(
-        await porkbun.deleteGlueRecordIfPresent(
-          porkbunCredentials,
-          porkbunDomain,
-          nameserver.host,
-        ),
-      )
-    }
+    // Non-fatal for the same reason as the provision side, and more urgently:
+    // the instance is already cancelled by the time this runs, so throwing
+    // would strand the server row and its DNS records half torn down over a
+    // leftover glue record — which is cosmetic once the nameservers are gone.
+    try {
+      for (const nameserver of nameservers) {
+        glueRecords.push(
+          await porkbun.deleteGlueRecordIfPresent(
+            porkbunCredentials,
+            porkbunDomain,
+            nameserver.host,
+          ),
+        )
+      }
 
-    porkbunResult = { domain: porkbunDomain, glueRecords }
+      porkbunResult = { domain: porkbunDomain, glueRecords }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      logger.warn(
+        { porkbunDomain, hostname, error },
+        'Porkbun glue records could not be removed; continuing with teardown',
+      )
+      porkbunResult = {
+        domain: porkbunDomain,
+        failed: true,
+        error: `Registrar glue records could not be removed for ${porkbunDomain} (${message}). Remove them by hand; they point at an address that is no longer serving DNS.`,
+        glueRecords,
+      }
+    }
   } else {
     porkbunResult = {
       skipped: true,
@@ -2971,6 +3019,15 @@ export const runContaboMailServerProvisioningJob = async (
         publicIpv6: publicIpv6 ?? undefined,
         nameservers: mailServerNameservers,
       })
+
+      // Glue is non-fatal, so surface it as a job warning rather than leaving
+      // it buried in the result blob where nobody reads it.
+      const porkbunOutcome = nameserverAutomation.porkbun
+      if ('failed' in porkbunOutcome && porkbunOutcome.failed) {
+        warnings.push(
+          porkbunOutcome.error ?? 'Registrar glue records could not be created',
+        )
+      }
     }
 
     await updateJob({ currentStep: 'publishing_platform_dns' })

@@ -196,8 +196,9 @@ closed. Treat `testServerProvisioning` as the readiness gate, not job completion
 **Config before going live**
 - [x] `PLATFORM_DNS_ZONE` was `smtpinfra.com` — which belongs to Fox and cannot
       be managed from this account — so every generated hostname was
-      unresolvable. Now `evilracks.us`, owned by this account, on Cloudflare and
-      delegated in the `.us` registry.
+      unresolvable. Now `evilinfra.tech`, standing in for it: registered at
+      Porkbun — which is what makes registrar glue possible, mirroring
+      production — with DNS delegated to Cloudflare.
 
       **This is not a value that can be changed later.** The zone name is
       written into the box's hostname, `/etc/mailname`, postfix `myhostname`,

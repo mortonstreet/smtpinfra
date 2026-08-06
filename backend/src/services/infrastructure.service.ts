@@ -3015,8 +3015,7 @@ export const deprovisionHetznerMailServer = async (
           nameservers,
         })
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'unknown error'
+        const message = error instanceof Error ? error.message : 'unknown error'
         warnings.push(`Nameserver automation cleanup failed: ${message}`)
         logger.warn(
           {
@@ -3256,8 +3255,7 @@ export const deprovisionVultrMailServer = async (
           nameservers,
         })
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'unknown error'
+        const message = error instanceof Error ? error.message : 'unknown error'
         warnings.push(`Nameserver automation cleanup failed: ${message}`)
         logger.warn(
           {
@@ -4103,8 +4101,7 @@ export const deprovisionContaboMailServer = async (
           nameservers,
         })
       } catch (error) {
-        const message =
-          error instanceof Error ? error.message : 'unknown error'
+        const message = error instanceof Error ? error.message : 'unknown error'
         warnings.push(`Nameserver automation cleanup failed: ${message}`)
         logger.warn(
           {

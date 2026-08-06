@@ -1,6 +1,7 @@
 import {
   reputationQueue,
   scheduleRecurringScoreCalculation,
+  scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,
   scheduleRecurringSmartleadMailboxSync,
   removeScheduledReputationJobs,
@@ -62,6 +63,10 @@ export const startWorker = async () => {
       // Schedule recurring Smartlead mailbox source-of-truth sync (hourly)
       await scheduleRecurringSmartleadMailboxSync()
       logger.info('Scheduled recurring Smartlead mailbox sync (hourly)')
+
+      // Schedule daily full RBL monitor scan and Slack digest
+      await scheduleDailyRblReputationDigest()
+      logger.info('Scheduled daily RBL reputation Slack digest')
     } catch (error) {
       logger.error('Failed to schedule reputation jobs:', error)
     }

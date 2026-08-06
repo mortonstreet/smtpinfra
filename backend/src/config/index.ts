@@ -56,6 +56,9 @@ const envSchema = z.object({
   SMARTLEAD_API_KEY: z.string().optional(),
   MCP_API_KEY: z.string().default(''),
   RBL_MONITOR_URL: z.string().url().default('http://localhost:8001'),
+  RBL_DAILY_DIGEST_CRON: z.string().default('0 13 * * *'),
+  REPUTATION_SLACK_WEBHOOK_URL: z.string().optional(),
+  SLACK_WEBHOOK_URL: z.string().optional(),
   PDNS_API_KEY: z.string().optional(),
   PDNS_NAMESERVERS: z.string().default('ns1.smtpinfra.com,ns2.smtpinfra.com'),
   PDNS_TARGETS: z.string().optional(),
@@ -451,6 +454,13 @@ export const config = {
   },
   rblMonitor: {
     url: env.RBL_MONITOR_URL,
+  },
+  reputation: {
+    dailyDigestCron: env.RBL_DAILY_DIGEST_CRON,
+    slackWebhookUrl: firstNonBlank(
+      env.REPUTATION_SLACK_WEBHOOK_URL,
+      env.SLACK_WEBHOOK_URL,
+    ),
   },
   pusher: {
     enabled: env.PUSHER_ENABLED,

@@ -44,6 +44,7 @@ export enum ReputationEventType {
   SYNC_ALL_SMARTLEAD_MAILBOXES = 'syncAllSmartleadMailboxes',
   REGISTER_SMARTLEAD_INBOXES = 'registerSmartleadInboxes',
   CALCULATE_REPUTATION_SCORES = 'calculateReputationScores',
+  DAILY_RBL_REPUTATION_DIGEST = 'dailyRblReputationDigest',
 }
 
 export interface CheckAllBlacklistsEvent {
@@ -104,6 +105,11 @@ export interface CalculateReputationScoresEvent {
   organizationId?: string
 }
 
+export interface DailyRblReputationDigestEvent {
+  type: ReputationEventType.DAILY_RBL_REPUTATION_DIGEST
+  organizationId?: string
+}
+
 export type ReputationEvent =
   | CheckAllBlacklistsEvent
   | CheckIpBlacklistEvent
@@ -114,6 +120,7 @@ export type ReputationEvent =
   | SyncAllSmartleadMailboxesEvent
   | RegisterSmartleadInboxesEvent
   | CalculateReputationScoresEvent
+  | DailyRblReputationDigestEvent
 
 // IMAP Sync Events
 export enum ImapSyncEventType {

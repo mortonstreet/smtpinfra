@@ -23,8 +23,21 @@ type OrganizationIpTarget = {
   value: string
   label: string
   serverId: string
+  type: 'ip'
   source: 'ip_address' | 'server'
 }
+
+type OrganizationDomainTarget = {
+  value: string
+  label: string
+  serverId: string
+  domainId: string
+  clientId?: string | null
+  type: 'domain'
+  source: 'domain'
+}
+
+type OrganizationRblTarget = OrganizationIpTarget | OrganizationDomainTarget
 
 const RBL_CHECK_CACHE_MS = 24 * 60 * 60 * 1000
 
@@ -156,6 +169,12 @@ const monitorRequest = async <T>(
 
 const normalizeIp = (value: string | null | undefined) => value?.trim() ?? ''
 
+const normalizeDomain = (value: string | null | undefined) =>
+  value?.trim().toLowerCase().replace(/\.$/, '') ?? ''
+
+const targetKey = (target: { type: 'ip' | 'domain'; value: string }) =>
+  `${target.type}:${target.value}`
+
 const getOrganizationIpTargets = async (
   organizationId: string,
 ): Promise<OrganizationIpTarget[]> => {
@@ -190,11 +209,10 @@ const getOrganizationIpTargets = async (
       value,
       label: `${row.serverName || row.serverHostname || 'Server'} (${row.type || 'IP'})`,
       serverId: row.serverId,
+      type: 'ip',
       source: 'ip_address',
     })
   }
-
-  if (targets.size > 0) return [...targets.values()]
 
   for (const row of serverRows) {
     const value = normalizeIp(row.ipAddress)
@@ -204,11 +222,151 @@ const getOrganizationIpTargets = async (
       value,
       label: `${row.name || row.hostname || 'Server'} (primary IP)`,
       serverId: row.id,
+      type: 'ip',
       source: 'server',
     })
   }
 
   return [...targets.values()]
+}
+
+const getOrganizationDomainTargets = async (
+  organizationId: string,
+): Promise<OrganizationDomainTarget[]> => {
+  const rows = await db
+    .selectFrom('domain')
+    .innerJoin('server', 'server.id', 'domain.serverId')
+    .leftJoin('client', 'client.id', 'domain.clientId')
+    .where('domain.organizationId', '=', organizationId)
+    .select([
+      'domain.id as domainId',
+      'domain.name as domainName',
+      'domain.serverId',
+      'domain.clientId',
+      'server.name as serverName',
+      'server.hostname as serverHostname',
+      'client.name as clientName',
+    ])
+    .execute()
+
+  const targets = new Map<string, OrganizationDomainTarget>()
+
+  for (const row of rows) {
+    const value = normalizeDomain(row.domainName)
+    if (!value || targets.has(value)) continue
+
+    const owner = row.clientName
+      ? `${row.clientName} / ${row.serverName || row.serverHostname || 'Server'}`
+      : row.serverName || row.serverHostname || 'Server'
+
+    targets.set(value, {
+      value,
+      label: `${value} (${owner})`,
+      serverId: row.serverId,
+      domainId: row.domainId,
+      clientId: row.clientId,
+      type: 'domain',
+      source: 'domain',
+    })
+  }
+
+  return [...targets.values()]
+}
+
+const getOrganizationRblTargets = async (
+  organizationId: string,
+): Promise<OrganizationRblTarget[]> => {
+  const [serverIps, domains] = await Promise.all([
+    getOrganizationIpTargets(organizationId),
+    getOrganizationDomainTargets(organizationId),
+  ])
+
+  return [...serverIps, ...domains]
+}
+
+const isAutoDiscoveredSource = (
+  target: RblTarget,
+  sources: Set<OrganizationRblTarget['source']>,
+) => {
+  const metadata = target.metadata ?? {}
+  return (
+    metadata.auto_discovered === true &&
+    typeof metadata.source === 'string' &&
+    sources.has(metadata.source as OrganizationRblTarget['source'])
+  )
+}
+
+const syncOrganizationMonitorTargets = async (
+  organizationId: string,
+  targets: OrganizationRblTarget[],
+  autoSources: Set<OrganizationRblTarget['source']>,
+) => {
+  const current = await monitorRequest<{ data: RblTarget[] }>('/targets', {
+    search: { organization_id: organizationId },
+    timeoutMs: 10000,
+  })
+
+  const existingActiveTargets = new Set(
+    current.data
+      .filter((target) => target.active)
+      .map((target) => targetKey({ type: target.type, value: target.value })),
+  )
+  const desiredTargets = new Set(targets.map(targetKey))
+  const missingTargets = targets.filter(
+    (target) => !existingActiveTargets.has(targetKey(target)),
+  )
+  const staleTargets = current.data.filter(
+    (target) =>
+      target.active &&
+      target.organization_id === organizationId &&
+      isAutoDiscoveredSource(target, autoSources) &&
+      !desiredTargets.has(
+        targetKey({ type: target.type, value: target.value }),
+      ),
+  )
+
+  await Promise.all([
+    ...missingTargets.map((target) =>
+      monitorRequest<{ data: RblTarget }>('/targets', {
+        method: 'POST',
+        body: {
+          value: target.value,
+          type: target.type,
+          label: target.label,
+          organization_id: organizationId,
+          client_id: target.type === 'domain' ? target.clientId : undefined,
+          metadata: {
+            auto_discovered: true,
+            source: target.source,
+            server_id: target.serverId,
+            ...(target.type === 'domain' && {
+              domain_id: target.domainId,
+            }),
+          },
+        },
+        timeoutMs: 10000,
+      }),
+    ),
+    ...staleTargets.map((target) =>
+      monitorRequest(`/targets/${encodeURIComponent(target.value)}`, {
+        method: 'DELETE',
+        search: { organization_id: organizationId },
+        timeoutMs: 10000,
+      }),
+    ),
+  ])
+
+  if (missingTargets.length > 0 || staleTargets.length > 0) {
+    logger.info(
+      {
+        organizationId,
+        insertedTargets: missingTargets.length,
+        deactivatedTargets: staleTargets.length,
+        discoveredTargets: targets.length,
+      },
+      'Synced organization RBL monitor targets',
+    )
+  }
 }
 
 export const syncOrganizationIpTargets = async (
@@ -218,47 +376,48 @@ export const syncOrganizationIpTargets = async (
   const serverIps = targets ?? (await getOrganizationIpTargets(organizationId))
   if (serverIps.length === 0) return []
 
-  const current = await monitorRequest<{ data: RblTarget[] }>('/targets', {
-    search: { organization_id: organizationId },
-    timeoutMs: 10000,
-  })
-  const existingTargets = new Set(current.data.map((target) => target.value))
-  const missingTargets = serverIps.filter(
-    (target) => !existingTargets.has(target.value),
+  await syncOrganizationMonitorTargets(
+    organizationId,
+    serverIps,
+    new Set(['ip_address', 'server']),
   )
-
-  await Promise.all(
-    missingTargets.map((target) =>
-      monitorRequest<{ data: RblTarget }>('/targets', {
-        method: 'POST',
-        body: {
-          value: target.value,
-          type: 'ip',
-          label: target.label,
-          organization_id: organizationId,
-          metadata: {
-            auto_discovered: true,
-            source: target.source,
-            server_id: target.serverId,
-          },
-        },
-        timeoutMs: 10000,
-      }),
-    ),
-  )
-
-  if (missingTargets.length > 0) {
-    logger.info(
-      {
-        organizationId,
-        insertedTargets: missingTargets.length,
-        discoveredTargets: serverIps.length,
-      },
-      'Synced server IPs into RBL monitor targets',
-    )
-  }
 
   return serverIps
+}
+
+export const syncOrganizationDomainTargets = async (
+  organizationId: string,
+  targets?: OrganizationDomainTarget[],
+): Promise<OrganizationDomainTarget[]> => {
+  const domains =
+    targets ?? (await getOrganizationDomainTargets(organizationId))
+  if (domains.length === 0) return []
+
+  await syncOrganizationMonitorTargets(
+    organizationId,
+    domains,
+    new Set(['domain']),
+  )
+
+  return domains
+}
+
+export const syncOrganizationRblTargets = async (
+  organizationId: string,
+  targets?: OrganizationRblTarget[],
+): Promise<OrganizationRblTarget[]> => {
+  const organizationTargets =
+    targets ?? (await getOrganizationRblTargets(organizationId))
+
+  if (organizationTargets.length === 0) return []
+
+  await syncOrganizationMonitorTargets(
+    organizationId,
+    organizationTargets,
+    new Set(['ip_address', 'server', 'domain']),
+  )
+
+  return organizationTargets
 }
 
 const isStaleTarget = (lastChecked: string | null | undefined) => {
@@ -302,15 +461,15 @@ const getLatestCheckedAt = (
 }
 
 const buildPendingStatus = (
-  targets: OrganizationIpTarget[],
+  targets: OrganizationRblTarget[],
   monitorError: string,
 ): RblMonitorStatus => ({
   summary: {
     ips_clean: 0,
-    ips_total: targets.length,
+    ips_total: targets.filter((target) => target.type === 'ip').length,
     ips_listed: 0,
     domains_clean: 0,
-    domains_total: 0,
+    domains_total: targets.filter((target) => target.type === 'domain').length,
     domains_listed: 0,
     active_listings: 0,
     last_checked: null,
@@ -322,7 +481,7 @@ const buildPendingStatus = (
   listings: [],
   targets: targets.map((target) => ({
     value: target.value,
-    type: 'ip',
+    type: target.type,
     label: target.label,
     listed_on: [],
     listed_count: 0,
@@ -333,16 +492,18 @@ const buildPendingStatus = (
   monitor_error: monitorError,
 })
 
-const filterStatusToServerIps = (
+const filterStatusToOrganizationTargets = (
   status: RblMonitorStatus,
-  serverIps: OrganizationIpTarget[],
+  organizationTargets: OrganizationRblTarget[],
 ): RblMonitorStatus => {
-  const serverIpValues = new Set(serverIps.map((target) => target.value))
-  const targets = status.targets.filter(
-    (target) => target.type === 'ip' && serverIpValues.has(target.value),
+  const organizationTargetKeys = new Set(organizationTargets.map(targetKey))
+  const targets = status.targets.filter((target) =>
+    organizationTargetKeys.has(targetKey(target)),
   )
-  const listings = status.listings.filter(
-    (listing) => listing.type === 'ip' && serverIpValues.has(listing.target),
+  const listings = status.listings.filter((listing) =>
+    organizationTargetKeys.has(
+      targetKey({ type: listing.type, value: listing.target }),
+    ),
   )
 
   return {
@@ -352,13 +513,26 @@ const filterStatusToServerIps = (
     summary: {
       ...status.summary,
       ips_clean: targets.filter(
-        (target) => target.last_checked && target.listed_count === 0,
+        (target) =>
+          target.type === 'ip' &&
+          target.last_checked &&
+          target.listed_count === 0,
       ).length,
-      ips_total: targets.length,
-      ips_listed: targets.filter((target) => target.listed_count > 0).length,
-      domains_clean: 0,
-      domains_total: 0,
-      domains_listed: 0,
+      ips_total: targets.filter((target) => target.type === 'ip').length,
+      ips_listed: targets.filter(
+        (target) => target.type === 'ip' && target.listed_count > 0,
+      ).length,
+      domains_clean: targets.filter(
+        (target) =>
+          target.type === 'domain' &&
+          target.last_checked &&
+          target.listed_count === 0,
+      ).length,
+      domains_total: targets.filter((target) => target.type === 'domain')
+        .length,
+      domains_listed: targets.filter(
+        (target) => target.type === 'domain' && target.listed_count > 0,
+      ).length,
       active_listings: listings.length,
       last_checked: getLatestCheckedAt(targets),
     },
@@ -376,16 +550,280 @@ const runMonitorTargetCheck = async (
   })
 }
 
-const refreshStaleServerIpTargets = async (
+const postSlackMessage = async (text: string) => {
+  const webhookUrl = config.reputation.slackWebhookUrl
+
+  if (!webhookUrl) {
+    logger.warn(
+      'Skipping reputation Slack digest; webhook URL is not configured',
+    )
+    return false
+  }
+
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+
+  try {
+    const response = await fetch(webhookUrl, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    })
+
+    if (!response.ok) {
+      throw new Error(`Slack webhook returned HTTP ${response.status}`)
+    }
+
+    return true
+  } catch (error) {
+    logger.warn({ err: error }, 'Failed to post reputation Slack digest')
+    return false
+  } finally {
+    clearTimeout(timeout)
+  }
+}
+
+const getOrganizationRowsForDigest = async (organizationId?: string) => {
+  let query = db.selectFrom('organization').select(['id', 'name', 'slug'])
+
+  if (organizationId) {
+    query = query.where('id', '=', organizationId)
+  }
+
+  return query.execute()
+}
+
+const getOrganizationDigestInventory = async (organizationId: string) => {
+  const [servers, domains, inboxes] = await Promise.all([
+    db
+      .selectFrom('server')
+      .where('organizationId', '=', organizationId)
+      .select(['id', 'name', 'hostname', 'ipAddress'])
+      .orderBy('name')
+      .execute(),
+    db
+      .selectFrom('domain')
+      .where('organizationId', '=', organizationId)
+      .select(['id', 'name', 'serverId'])
+      .execute(),
+    db
+      .selectFrom('inbox')
+      .where('organizationId', '=', organizationId)
+      .where('status', '=', 'active')
+      .select(['id', 'serverId', 'domainId'])
+      .execute(),
+  ])
+
+  return { servers, domains, inboxes }
+}
+
+const groupIdsBy = <T extends { id: string }>(
+  items: T[],
+  keyFn: (item: T) => string,
+) => {
+  const grouped = new Map<string, Set<string>>()
+
+  for (const item of items) {
+    const key = keyFn(item)
+    const set = grouped.get(key) ?? new Set<string>()
+    set.add(item.id)
+    grouped.set(key, set)
+  }
+
+  return grouped
+}
+
+const formatListedTarget = (target: RblTargetSummary) => {
+  const sources = target.listed_on.slice(0, 2).join(', ')
+  const remainder =
+    target.listed_on.length > 2 ? ` +${target.listed_on.length - 2}` : ''
+  return `${target.value} on ${sources}${remainder}`
+}
+
+const buildOrganizationDigestMessage = (
+  organization: { id: string; name: string; slug: string },
+  status: RblMonitorStatus,
+  checkSummary: RblCheckSummary,
+  inventory: Awaited<ReturnType<typeof getOrganizationDigestInventory>>,
+  organizationTargets: OrganizationRblTarget[],
+) => {
+  const statusByTarget = new Map(
+    status.targets.map((target) => [targetKey(target), target]),
+  )
+  const inboxIdsByServer = groupIdsBy(
+    inventory.inboxes,
+    (inbox) => inbox.serverId,
+  )
+  const inboxIdsByDomain = groupIdsBy(
+    inventory.inboxes,
+    (inbox) => inbox.domainId,
+  )
+  const domainsByServer = new Map<string, typeof inventory.domains>()
+
+  for (const domain of inventory.domains) {
+    const serverDomains = domainsByServer.get(domain.serverId) ?? []
+    serverDomains.push(domain)
+    domainsByServer.set(domain.serverId, serverDomains)
+  }
+
+  const lines = [
+    `*Daily reputation scan* - ${organization.name || organization.slug || organization.id}`,
+    `Checked ${checkSummary.checked_targets} targets / ${checkSummary.checked_rbls} DNS lookups. Listings: ${status.summary.active_listings}. Errors: ${checkSummary.errors}.`,
+    `Coverage: ${status.summary.ips_total} IPs, ${status.summary.domains_total} domains. Scan time: ${new Date().toISOString()}.`,
+  ]
+
+  if (inventory.servers.length === 0) {
+    lines.push('No servers found in inventory.')
+    return lines.join('\n')
+  }
+
+  for (const server of inventory.servers) {
+    const serverInboxIds = inboxIdsByServer.get(server.id) ?? new Set<string>()
+    const harmedInboxIds = new Set<string>()
+
+    const ipTargets = organizationTargets
+      .filter((target) => target.type === 'ip' && target.serverId === server.id)
+      .map((target) => statusByTarget.get(targetKey(target)))
+      .filter((target): target is RblTargetSummary => Boolean(target))
+
+    const domainTargets = (domainsByServer.get(server.id) ?? [])
+      .map((domain) =>
+        statusByTarget.get(
+          targetKey({ type: 'domain', value: normalizeDomain(domain.name) }),
+        ),
+      )
+      .filter((target): target is RblTargetSummary => Boolean(target))
+
+    const listedTargets = [...ipTargets, ...domainTargets].filter(
+      (target) => target.listed_count > 0,
+    )
+    const erroredTargets = [...ipTargets, ...domainTargets].filter(
+      (target) => target.listed_count === 0 && target.error_count > 0,
+    )
+
+    if (ipTargets.some((target) => target.listed_count > 0)) {
+      for (const inboxId of serverInboxIds) {
+        harmedInboxIds.add(inboxId)
+      }
+    }
+
+    for (const domain of domainsByServer.get(server.id) ?? []) {
+      const domainStatus = statusByTarget.get(
+        targetKey({ type: 'domain', value: normalizeDomain(domain.name) }),
+      )
+      if (!domainStatus || domainStatus.listed_count === 0) continue
+
+      for (const inboxId of inboxIdsByDomain.get(domain.id) ?? []) {
+        harmedInboxIds.add(inboxId)
+      }
+    }
+
+    const safeInboxCount = Math.max(
+      0,
+      serverInboxIds.size - harmedInboxIds.size,
+    )
+    const reputationStatus =
+      listedTargets.length > 0
+        ? 'LISTED'
+        : erroredTargets.length > 0
+          ? 'DEGRADED'
+          : 'CLEAN'
+    const icon =
+      reputationStatus === 'LISTED'
+        ? ':rotating_light:'
+        : reputationStatus === 'DEGRADED'
+          ? ':warning:'
+          : ':white_check_mark:'
+    const targetSummary =
+      listedTargets.length > 0
+        ? ` | ${listedTargets.slice(0, 3).map(formatListedTarget).join('; ')}${listedTargets.length > 3 ? ` +${listedTargets.length - 3} targets` : ''}`
+        : erroredTargets.length > 0
+          ? ` | ${erroredTargets.length} target(s) returned lookup errors`
+          : ''
+
+    lines.push(
+      `${icon} ${server.name || server.hostname}: ${reputationStatus} - ${safeInboxCount} inboxes safe / ${harmedInboxIds.size} harmed${targetSummary}`,
+    )
+  }
+
+  return lines.join('\n')
+}
+
+export const runDailyReputationDigest = async (organizationId?: string) => {
+  const organizations = await getOrganizationRowsForDigest(organizationId)
+  let organizationsScanned = 0
+  let slackMessagesSent = 0
+  let targetsChecked = 0
+  let activeListings = 0
+
+  for (const organization of organizations) {
+    const organizationTargets = await getOrganizationRblTargets(organization.id)
+
+    if (organizationTargets.length === 0) {
+      logger.info(
+        { organizationId: organization.id },
+        'Skipping daily reputation digest for organization without targets',
+      )
+      continue
+    }
+
+    await syncOrganizationRblTargets(organization.id, organizationTargets)
+
+    const checkSummary = await monitorRequest<RblCheckSummary>(
+      '/check/infrastructure',
+      {
+        method: 'POST',
+        search: { organization_id: organization.id, target_type: 'all' },
+        timeoutMs: 120000,
+      },
+    )
+    const rawStatus = await monitorRequest<RblMonitorStatus>('/status', {
+      search: { organization_id: organization.id },
+      timeoutMs: 10000,
+    })
+    const status = filterStatusToOrganizationTargets(
+      rawStatus,
+      organizationTargets,
+    )
+    const inventory = await getOrganizationDigestInventory(organization.id)
+    const message = buildOrganizationDigestMessage(
+      organization,
+      status,
+      checkSummary,
+      inventory,
+      organizationTargets,
+    )
+
+    if (await postSlackMessage(message)) {
+      slackMessagesSent += 1
+    }
+
+    organizationsScanned += 1
+    targetsChecked += checkSummary.checked_targets
+    activeListings += status.summary.active_listings
+  }
+
+  const result = {
+    organizationsScanned,
+    slackMessagesSent,
+    targetsChecked,
+    activeListings,
+  }
+
+  logger.info(result, 'Daily RBL reputation digest completed')
+  return result
+}
+
+const refreshStaleOrganizationTargets = async (
   organizationId: string,
   status: RblMonitorStatus,
-  serverIps: OrganizationIpTarget[],
+  organizationTargets: OrganizationRblTarget[],
 ) => {
-  const serverIpValues = new Set(serverIps.map((target) => target.value))
+  const organizationTargetKeys = new Set(organizationTargets.map(targetKey))
   const staleTargets = status.targets.filter(
     (target) =>
-      target.type === 'ip' &&
-      serverIpValues.has(target.value) &&
+      organizationTargetKeys.has(targetKey(target)) &&
       (isStaleTarget(target.last_checked) || isAllErrorTarget(status, target)),
   )
 
@@ -397,7 +835,7 @@ const refreshStaleServerIpTargets = async (
       staleTargets: staleTargets.map((target) => target.value),
       cacheHours: RBL_CHECK_CACHE_MS / 60 / 60 / 1000,
     },
-    'Refreshing stale RBL server IP checks',
+    'Refreshing stale RBL organization target checks',
   )
 
   const results = await Promise.allSettled(
@@ -414,7 +852,7 @@ const refreshStaleServerIpTargets = async (
         failedTargets: failures.length,
         targetCount: staleTargets.length,
       },
-      'Some stale RBL server IP checks failed',
+      'Some stale RBL organization target checks failed',
     )
   }
 }
@@ -422,28 +860,32 @@ const refreshStaleServerIpTargets = async (
 export const getStatus = async (
   organizationId: string,
 ): Promise<RblMonitorStatus> => {
-  const serverIps = await getOrganizationIpTargets(organizationId)
+  const organizationTargets = await getOrganizationRblTargets(organizationId)
 
   try {
-    await syncOrganizationIpTargets(organizationId, serverIps)
+    await syncOrganizationRblTargets(organizationId, organizationTargets)
     let status = await monitorRequest<RblMonitorStatus>('/status', {
       search: { organization_id: organizationId },
     })
 
-    await refreshStaleServerIpTargets(organizationId, status, serverIps)
+    await refreshStaleOrganizationTargets(
+      organizationId,
+      status,
+      organizationTargets,
+    )
     status = await monitorRequest<RblMonitorStatus>('/status', {
       search: { organization_id: organizationId },
     })
 
-    return filterStatusToServerIps(status, serverIps)
+    return filterStatusToOrganizationTargets(status, organizationTargets)
   } catch (error) {
     const message =
       error instanceof Error ? error.message : 'RBL monitor is unavailable'
     logger.warn(
       { organizationId, err: error },
-      'Returning pending server IP reputation status',
+      'Returning pending organization reputation status',
     )
-    return buildPendingStatus(serverIps, message)
+    return buildPendingStatus(organizationTargets, message)
   }
 }
 
@@ -476,7 +918,7 @@ export const getEvents = async (
 export const getTargets = async (
   organizationId: string,
 ): Promise<RblTarget[]> => {
-  await syncOrganizationIpTargets(organizationId)
+  await syncOrganizationRblTargets(organizationId)
   const result = await monitorRequest<{ data: RblTarget[] }>('/targets', {
     search: { organization_id: organizationId },
   })
@@ -534,7 +976,7 @@ export const runCheck = async (
   organizationId: string,
   target?: string,
 ): Promise<RblCheckSummary> => {
-  await syncOrganizationIpTargets(organizationId)
+  await syncOrganizationRblTargets(organizationId)
   return runMonitorTargetCheck(organizationId, target)
 }
 
@@ -542,7 +984,7 @@ export const checkInfrastructure = async (
   organizationId: string,
   targetType: 'ip' | 'domain' | 'all' = 'all',
 ): Promise<RblCheckSummary> => {
-  await syncOrganizationIpTargets(organizationId)
+  await syncOrganizationRblTargets(organizationId)
   return monitorRequest<RblCheckSummary>('/check/infrastructure', {
     method: 'POST',
     search: { organization_id: organizationId, target_type: targetType },

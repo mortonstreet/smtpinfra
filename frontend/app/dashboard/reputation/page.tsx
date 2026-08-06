@@ -203,6 +203,8 @@ function FreshnessRail({
   abusixEnabled,
   ipsListed,
   ipsTotal,
+  domainsListed,
+  domainsTotal,
   activeListings,
   isLoading,
 }: {
@@ -214,6 +216,8 @@ function FreshnessRail({
   abusixEnabled: boolean
   ipsListed: number
   ipsTotal: number
+  domainsListed: number
+  domainsTotal: number
   activeListings: number
   isLoading: boolean
 }) {
@@ -235,17 +239,17 @@ function FreshnessRail({
 
   const globalTone: 'ok' | 'listed' | 'error' | 'pending' = monitorDown
     ? 'error'
-    : ipsListed > 0 || activeListings > 0
+    : ipsListed > 0 || domainsListed > 0 || activeListings > 0
       ? 'listed'
-      : ipsTotal === 0
+      : ipsTotal + domainsTotal === 0
         ? 'pending'
         : 'ok'
 
   const globalLabel = monitorDown
     ? 'monitor degraded'
-    : ipsListed > 0 || activeListings > 0
+    : ipsListed > 0 || domainsListed > 0 || activeListings > 0
       ? 'action required'
-      : ipsTotal === 0
+      : ipsTotal + domainsTotal === 0
         ? 'awaiting first scan'
         : 'all clear'
 
@@ -289,7 +293,8 @@ function FreshnessRail({
             ) : (
               'Source coverage loads after the RBL monitor responds.'
             )}{' '}
-            Results are cached for 24 hours; manual re-scans available per IP.
+            Results are cached for 24 hours; row-level re-scans are available
+            per monitored target.
           </p>
         </div>
         <div className="flex flex-col items-start gap-1.5 sm:items-end">
@@ -396,6 +401,9 @@ function MetricStrip({
   ipsClean,
   ipsTotal,
   ipsListed,
+  domainsClean,
+  domainsTotal,
+  domainsListed,
   activeListings,
   sourcesTotal,
   fullSourcesTotal,
@@ -406,6 +414,9 @@ function MetricStrip({
   ipsClean: number
   ipsTotal: number
   ipsListed: number
+  domainsClean: number
+  domainsTotal: number
+  domainsListed: number
   activeListings: number
   sourcesTotal: number
   fullSourcesTotal: number
@@ -413,13 +424,17 @@ function MetricStrip({
   abusixEnabled: boolean
   isLoading: boolean
 }) {
-  const cleanRatio = ipsTotal > 0 ? Math.round((ipsClean / ipsTotal) * 100) : 0
+  const cleanTargets = ipsClean + domainsClean
+  const totalTargets = ipsTotal + domainsTotal
+  const listedTargets = ipsListed + domainsListed
+  const cleanRatio =
+    totalTargets > 0 ? Math.round((cleanTargets / totalTargets) * 100) : 0
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
       <div className="grid grid-cols-2 md:grid-cols-4">
         <MetricTile
-          label="Server IPs monitored"
+          label="Targets monitored"
           value={
             isLoading ? (
               '—'
@@ -427,15 +442,23 @@ function MetricStrip({
               <>
                 <span>{ipsTotal}</span>
                 <span className="text-base font-normal text-muted-foreground">
-                  total
+                  IP
                 </span>
+                {domainsTotal > 0 && (
+                  <>
+                    <span>{domainsTotal}</span>
+                    <span className="text-base font-normal text-muted-foreground">
+                      domains
+                    </span>
+                  </>
+                )}
               </>
             )
           }
           subtext={
-            ipsTotal > 0
-              ? `${cleanRatio}% clean · ${ipsListed} flagged`
-              : 'Connect a server to begin monitoring'
+            totalTargets > 0
+              ? `${cleanRatio}% clean · ${listedTargets} flagged`
+              : 'Connect a server or domain to begin monitoring'
           }
           tone="muted"
         />
@@ -446,29 +469,31 @@ function MetricStrip({
               '—'
             ) : (
               <>
-                <span className={ipsListed > 0 ? 'text-red-600' : undefined}>
-                  {ipsClean}
+                <span
+                  className={listedTargets > 0 ? 'text-red-600' : undefined}
+                >
+                  {cleanTargets}
                 </span>
                 <span className="text-base font-normal text-muted-foreground">
                   /
                 </span>
-                <span>{ipsTotal}</span>
+                <span>{totalTargets}</span>
               </>
             )
           }
           subtext={
-            ipsListed > 0
-              ? `${ipsListed} require attention`
+            listedTargets > 0
+              ? `${listedTargets} require attention`
               : 'No listings detected'
           }
-          tone={ipsListed > 0 ? 'bad' : undefined}
+          tone={listedTargets > 0 ? 'bad' : undefined}
         />
         <MetricTile
           label="Active listings"
           value={isLoading ? '—' : activeListings}
           subtext={
             activeListings > 0
-              ? 'Aggregate across all IPs & sources'
+              ? 'Aggregate across all targets & sources'
               : 'Zero across all sources'
           }
           tone={activeListings > 0 ? 'bad' : undefined}
@@ -513,9 +538,9 @@ function MonitorBanner({ error }: { error: string }) {
             </span>
           </div>
           <div className="text-sm text-red-900">
-            Server IPs were loaded from the database, but the RBL monitor did
-            not respond. Results below may be stale until connectivity is
-            restored.
+            Server IPs and domains were loaded from the database, but the RBL
+            monitor did not respond. Results below may be stale until
+            connectivity is restored.
           </div>
           <div className="font-mono text-[11px] text-red-900/70 break-all">
             {error}
@@ -711,10 +736,10 @@ function IpReputationTable({
           <ShieldCheck className="size-4 text-muted-foreground" />
         </div>
         <div className="mt-3 font-mono text-[12px] uppercase tracking-wider text-muted-foreground">
-          No active IPs yet
+          No active reputation targets yet
         </div>
         <div className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-          Once a server is registered, its primary IP will appear here and
+          Once servers and domains are registered, they will appear here and
           reputation checks will run automatically against every configured
           source.
         </div>
@@ -730,7 +755,7 @@ function IpReputationTable({
             <tr className="border-b border-border bg-muted/30 text-left">
               <th className="w-1 px-0 py-2" aria-hidden />
               <th className="px-5 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-                IP address
+                target
               </th>
               <th className="w-20 px-3 py-3 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
                 type
@@ -911,7 +936,8 @@ function ActiveListingsPanel({ listings }: { listings: RblListing[] }) {
             no active listings
           </div>
           <div className="max-w-xs text-xs text-muted-foreground">
-            All monitored IPs are passing every configured reputation source.
+            All monitored targets are passing every configured reputation
+            source.
           </div>
         </div>
       ) : (
@@ -1127,7 +1153,7 @@ function EventLog({
           </span>
         </div>
         <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          server ips · most recent first
+          monitored targets · most recent first
         </span>
       </div>
 
@@ -1227,18 +1253,14 @@ export default function ReputationPage() {
       }),
     [status?.targets],
   )
-  const targetIpValues = useMemo(
+  const targetValues = useMemo(
     () => new Set(targetRows.map((target) => target.value)),
     [targetRows],
   )
   const activeListings = status?.listings ?? []
-  const serverIpEvents = useMemo(
-    () =>
-      events.filter(
-        (event) =>
-          event.target_type === 'ip' && targetIpValues.has(event.target),
-      ),
-    [events, targetIpValues],
+  const targetEvents = useMemo(
+    () => events.filter((event) => targetValues.has(event.target)),
+    [events, targetValues],
   )
   const selectedSources =
     targetDetail && targetDetail.target === selectedTarget
@@ -1304,6 +1326,8 @@ export default function ReputationPage() {
         abusixEnabled={Boolean(summary?.abusix_enabled)}
         ipsListed={summary?.ips_listed ?? 0}
         ipsTotal={summary?.ips_total ?? 0}
+        domainsListed={summary?.domains_listed ?? 0}
+        domainsTotal={summary?.domains_total ?? 0}
         activeListings={summary?.active_listings ?? 0}
         isLoading={isStatusLoading}
       />
@@ -1314,6 +1338,9 @@ export default function ReputationPage() {
         ipsClean={summary?.ips_clean ?? 0}
         ipsTotal={summary?.ips_total ?? 0}
         ipsListed={summary?.ips_listed ?? 0}
+        domainsClean={summary?.domains_clean ?? 0}
+        domainsTotal={summary?.domains_total ?? 0}
+        domainsListed={summary?.domains_listed ?? 0}
         activeListings={summary?.active_listings ?? 0}
         sourcesTotal={ipSourcesTotal}
         fullSourcesTotal={fullSourcesTotal}
@@ -1325,14 +1352,14 @@ export default function ReputationPage() {
       <section className="space-y-3">
         <div className="flex items-end justify-between gap-3">
           <div className="space-y-1">
-            <MonoLabel>01 · SERVER IPs</MonoLabel>
+            <MonoLabel>01 · SERVER IPs &amp; DOMAINS</MonoLabel>
             <h2 className="font-mono text-lg font-semibold tracking-tight text-foreground">
               Active reputation monitoring
             </h2>
             <p className="max-w-2xl text-sm text-muted-foreground">
-              IPs are loaded directly from your server inventory. Click any row
-              to expand the per-source result table, or rescan to bypass the
-              cache.
+              Server IPs and sending domains are loaded directly from your
+              inventory. Click any row to expand the per-source result table, or
+              rescan to bypass the cache.
             </p>
           </div>
           <div className="text-right">
@@ -1378,7 +1405,7 @@ export default function ReputationPage() {
         <div>
           <MonoLabel>03 · STATE CHANGES</MonoLabel>
         </div>
-        <EventLog events={serverIpEvents} />
+        <EventLog events={targetEvents} />
       </section>
     </div>
   )

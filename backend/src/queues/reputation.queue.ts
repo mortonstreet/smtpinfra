@@ -10,6 +10,7 @@ import {
   SyncSmartleadMailboxesEvent,
   SyncAllSmartleadMailboxesEvent,
   RegisterSmartleadInboxesEvent,
+  DailyRblReputationDigestEvent,
 } from '@/types/queues'
 import { config } from '@/config'
 
@@ -240,6 +241,24 @@ export const scheduleRecurringScoreCalculation = async () => {
       removeOnFail: 5,
     },
   )
+}
+
+/**
+ * Schedule the daily infrastructure RBL scan and Slack reputation digest.
+ */
+export const scheduleDailyRblReputationDigest = async () => {
+  const event: DailyRblReputationDigestEvent = {
+    type: ReputationEventType.DAILY_RBL_REPUTATION_DIGEST,
+  }
+
+  await reputationQueue.add(event.type, event, {
+    repeat: {
+      pattern: config.reputation.dailyDigestCron,
+    },
+    jobId: 'recurring-rbl-reputation-digest',
+    removeOnComplete: 10,
+    removeOnFail: 5,
+  })
 }
 
 /**

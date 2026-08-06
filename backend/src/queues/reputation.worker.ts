@@ -14,6 +14,7 @@ import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as smartleadSyncService from '@/services/smartlead-sync.service'
 import * as serverService from '@/services/server.service'
 import * as settingsService from '@/services/settings.service'
+import * as rblMonitorService from '@/services/rbl-monitor.service'
 import { sql } from 'kysely'
 
 /**
@@ -348,6 +349,12 @@ export class ReputationWorker {
 
               case ReputationEventType.CALCULATE_REPUTATION_SCORES:
                 await processScoreCalculation(job.data.organizationId)
+                break
+
+              case ReputationEventType.DAILY_RBL_REPUTATION_DIGEST:
+                await rblMonitorService.runDailyReputationDigest(
+                  job.data.organizationId,
+                )
                 break
 
               default:

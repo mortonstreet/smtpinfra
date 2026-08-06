@@ -36,8 +36,6 @@ const envSchema = z.object({
   REDIS_URL: z.string().url().default('redis://localhost:6379'),
   BETTERSTACK_TOKEN: z.string(),
   BETTERSTACK_HOST: z.string(),
-  AXIOM_DATASET: z.string(),
-  AXIOM_TOKEN: z.string(),
   SENTRY_DSN: z.string(),
   JWT_SECRET: z.string(),
   WEBHOOK_API_KEY: z.string(),
@@ -243,8 +241,6 @@ export const config = {
   logger: {
     betterstackToken: env.BETTERSTACK_TOKEN,
     betterstackHost: env.BETTERSTACK_HOST,
-    axiomDataset: env.AXIOM_DATASET,
-    axiomToken: env.AXIOM_TOKEN,
   },
   sentry: {
     dsn: env.SENTRY_DSN,

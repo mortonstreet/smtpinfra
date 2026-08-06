@@ -12,6 +12,8 @@
     "build": "pnpm exec nx run-many --target=build",
     "tsc": "pnpm exec nx run-many --target=tsc",
     "lint": "pnpm exec nx run-many --target=lint",
+    "db:generate": "pnpm --filter @shared/db db:generate",
+    "postinstall": "pnpm db:generate",
     "validate": "pnpm format:write && pnpm tsc && pnpm lint && pnpm build",
     "prepare": "husky install"
   },

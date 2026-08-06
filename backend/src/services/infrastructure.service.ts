@@ -693,6 +693,32 @@ function formatHetznerLocationList(locations: readonly HetznerLocationId[]) {
   return locations.map((location) => HETZNER_LOCATION_DETAILS[location].name)
 }
 
+function buildHetznerLocationAttempts(
+  serverType: HetznerMailServerType,
+  primaryLocation: HetznerLocationId,
+) {
+  const allowedLocations = getAllowedHetznerLocationsForServerType(serverType)
+  return [
+    primaryLocation,
+    ...allowedLocations.filter((location) => location !== primaryLocation),
+  ]
+}
+
+function formatHetznerPlacementFailure({
+  serverType,
+  attemptedLocations,
+  errors,
+}: {
+  serverType: HetznerMailServerType
+  attemptedLocations: HetznerLocationId[]
+  errors: string[]
+}) {
+  const locationNames = formatHetznerLocationList(attemptedLocations).join(', ')
+  const providerMessages = errors.length > 0 ? ` ${errors.join(' ')}` : ''
+
+  return `Hetzner could not place ${serverType.toUpperCase()} in the attempted location(s): ${locationNames}. This is Hetzner capacity/placement, not SMTPInfra endpoint wiring. Try CX33 or retry later.${providerMessages}`
+}
+
 function resolveHetznerProvisionLocation(
   serverType: HetznerMailServerType,
   data: ProvisionHetznerMailServerRequest,
@@ -1808,6 +1834,7 @@ export const preflightMailServerProvision = async (
       )
     }
 
+    await vultr.assertProvisioningAccess(apiKey)
     await vultr.assertPlanAvailable(apiKey, plan, region)
     const osId = await vultr.resolveUbuntu2404OsId(apiKey, configuredOsId)
     const derivedProvisionPublicKey = derivePublicSshKeyFromPrivateKey(
@@ -2593,27 +2620,73 @@ export const provisionHetznerMailServer = async (
       data.clientId,
     )
 
-    const createResponse = await hetzner.createServer(apiKey, {
-      name: serverName,
-      server_type: serverType,
-      image,
-      location,
-      ssh_keys: sshKeys,
-      start_after_create: data.startAfterCreate,
-      public_net: {
-        enable_ipv4: true,
-        enable_ipv6: true,
-      },
-      user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
-      labels: {
-        managed_by: 'smtpinfra',
-        purpose: 'mail-server',
-        client: slugifyLabel(client.slug || client.name) || 'client',
-        server_label:
-          slugifyLabel(data.nameserverLabel || client.slug || client.name) ||
-          'client',
-      },
-    })
+    const locationAttempts = buildHetznerLocationAttempts(serverType, location)
+    const placementErrors: string[] = []
+    let provisionedLocation = location
+    let createResponse: hetzner.HetznerCreateServerResponse | null = null
+
+    for (const attemptLocation of locationAttempts) {
+      try {
+        if (attemptLocation !== location) {
+          await updateJob({
+            currentStep: 'creating_hetzner_server',
+            result: {
+              placementFallback: {
+                requestedLocation: location,
+                attemptedLocation: attemptLocation,
+                attemptedLocationName:
+                  HETZNER_LOCATION_DETAILS[attemptLocation].name,
+                serverType,
+              },
+            },
+          })
+        }
+
+        createResponse = await hetzner.createServer(apiKey, {
+          name: serverName,
+          server_type: serverType,
+          image,
+          location: attemptLocation,
+          ssh_keys: sshKeys,
+          start_after_create: data.startAfterCreate,
+          public_net: {
+            enable_ipv4: true,
+            enable_ipv6: true,
+          },
+          user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
+          labels: {
+            managed_by: 'smtpinfra',
+            purpose: 'mail-server',
+            client: slugifyLabel(client.slug || client.name) || 'client',
+            server_label:
+              slugifyLabel(
+                data.nameserverLabel || client.slug || client.name,
+              ) || 'client',
+          },
+        })
+        provisionedLocation = attemptLocation
+        break
+      } catch (error) {
+        if (!hetzner.isPlacementError(error)) {
+          throw error
+        }
+
+        const detail = error instanceof Error ? error.message : String(error)
+        placementErrors.push(
+          `${HETZNER_LOCATION_DETAILS[attemptLocation].name}: ${detail}`,
+        )
+      }
+    }
+
+    if (!createResponse) {
+      throw new Error(
+        formatHetznerPlacementFailure({
+          serverType,
+          attemptedLocations: locationAttempts,
+          errors: placementErrors,
+        }),
+      )
+    }
     createdHetznerServerId = createResponse.server.id
 
     const createActionIds = [
@@ -2627,6 +2700,8 @@ export const provisionHetznerMailServer = async (
         result: {
           hetznerServerId: createResponse.server.id,
           createActionIds,
+          requestedLocation: location,
+          location: provisionedLocation,
         },
       })
       await hetzner.waitForActions(apiKey, createActionIds)
@@ -2669,6 +2744,8 @@ export const provisionHetznerMailServer = async (
         publicIp,
         publicIpv6,
         publicIpv6Network,
+        requestedLocation: location,
+        location: provisionedLocation,
         rootPasswordReturned: Boolean(createResponse.root_password),
       },
     })
@@ -2774,6 +2851,8 @@ export const provisionHetznerMailServer = async (
         mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
         mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
         nameservers: mailServerNameservers,
+        requestedLocation: location,
+        location: provisionedLocation,
       },
       status: 'disconnected',
     })
@@ -2808,6 +2887,8 @@ export const provisionHetznerMailServer = async (
         publicIpv6,
         publicIpv6Network,
         hostname,
+        requestedLocation: location,
+        location: provisionedLocation,
       },
     })
 
@@ -2829,6 +2910,8 @@ export const provisionHetznerMailServer = async (
         firewallRules: hetzner.MAIL_SERVER_FIREWALL_RULES,
         nameserverAutomation,
         budget,
+        requestedLocation: location,
+        location: provisionedLocation,
         platformDnsSteps,
         clientDnsNamespace: namespace,
         rootPasswordReturned: Boolean(createResponse.root_password),
@@ -3075,6 +3158,7 @@ export const provisionVultrMailServer = async (
     const apiKey = decryptSecret(provider.encryptedApiKey)
     vultrApiKey = apiKey
 
+    await vultr.assertProvisioningAccess(apiKey)
     await vultr.assertPlanAvailable(apiKey, plan, region)
     const osId = await vultr.resolveUbuntu2404OsId(apiKey, configuredOsId)
     const derivedProvisionPublicKey = derivePublicSshKeyFromPrivateKey(

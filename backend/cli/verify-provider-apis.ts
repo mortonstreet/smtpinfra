@@ -1,7 +1,4 @@
 import dotenv from 'dotenv'
-import * as ovhcloud from '@/integrations/ovhcloud.integration'
-import * as rarecloud from '@/integrations/rarecloud.integration'
-import * as vultr from '@/integrations/vultr.integration'
 import { derivePublicSshKeyFromPrivateKey } from '@/lib/ssh-keys'
 
 dotenv.config()
@@ -138,6 +135,7 @@ async function verifyLogoDev() {
 }
 
 async function verifyOvhcloud() {
+  const ovhcloud = await import('@/integrations/ovhcloud.integration')
   const credentials = {
     applicationKey: firstNonBlank(
       process.env.OVHCLOUD_APPLICATION_KEY,
@@ -335,6 +333,7 @@ async function main() {
               : 'VULTR_API_KEY or VULTR_API_TOKEN',
           ].filter(Boolean),
           async () => {
+            const vultr = await import('@/integrations/vultr.integration')
             const result = await vultr.verifyApiKey(
               firstNonBlank(
                 process.env.VULTR_API_KEY,
@@ -350,6 +349,7 @@ async function main() {
               process.env.VULTR_API_KEY,
               process.env.VULTR_API_TOKEN,
             )!
+            await vultr.assertProvisioningAccess(apiKey)
             const region = firstNonBlank(
               process.env.VULTR_DEFAULT_REGION,
               'ewr',
@@ -409,6 +409,9 @@ async function main() {
               : 'RARECLOUD_API_KEY or RARECLOUD_API_TOKEN',
           ].filter(Boolean),
           async () => {
+            const rarecloud = await import(
+              '@/integrations/rarecloud.integration'
+            )
             const result = await rarecloud.verifyApiToken(
               firstNonBlank(
                 process.env.RARECLOUD_API_KEY,

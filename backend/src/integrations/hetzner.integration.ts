@@ -211,6 +211,16 @@ function describeFirewallRule(rule: HetznerFirewallRule) {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+export function isPlacementError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+
+  return (
+    message.toLowerCase().includes('error during placement') ||
+    message.toLowerCase().includes('no matching location') ||
+    message.toLowerCase().includes('resource unavailable')
+  )
+}
+
 export function getMissingMailFirewallRules(rules: HetznerFirewallRule[]) {
   return MAIL_SERVER_FIREWALL_RULES.filter(
     (expected) => !hasFirewallRule(rules, expected),

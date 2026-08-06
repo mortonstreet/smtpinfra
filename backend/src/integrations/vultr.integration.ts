@@ -6,6 +6,7 @@ type VultrApiErrorResponse = {
   error?: string
 }
 
+const VULTR_UNAUTHORIZED_IP_PATTERN = /Unauthorized IP address:\s*([^\s,]+)/i
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const VULTR_READ_RETRY_DELAYS_MS = [500, 1500, 3000]
 const VULTR_FIREWALL_RULE_RETRY_DELAYS_MS = [500, 1500, 3000]
@@ -314,6 +315,31 @@ function isRetryableVultrApiError(error: unknown) {
   )
 }
 
+function getUnauthorizedIpAddress(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.match(VULTR_UNAUTHORIZED_IP_PATTERN)?.[1] ?? null
+}
+
+function isVultrAuthError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes(' 401 ') || message.includes(' 403 ')
+}
+
+function formatVultrAuthError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  const unauthorizedIp = getUnauthorizedIpAddress(error)
+
+  if (unauthorizedIp) {
+    return `Vultr API token is IP-restricted. Add ${unauthorizedIp} to the token allowed IP list in Vultr, or remove the token IP restriction, then retry.`
+  }
+
+  if (isVultrAuthError(error)) {
+    return `Vultr API token is unauthorized for provisioning. Confirm the token is active and has access to instances, firewalls, SSH keys, and reverse DNS.`
+  }
+
+  return `Vultr provisioning access check failed: ${message}`
+}
+
 async function apiReadWithRetry<T>(
   apiKey: string,
   path: string,
@@ -355,10 +381,27 @@ export async function verifyApiKey(apiKey: string) {
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    const unauthorizedIp = getUnauthorizedIpAddress(error)
+    if (unauthorizedIp) {
+      return {
+        valid: false,
+        error: `Vultr API token is IP-restricted. Add ${unauthorizedIp} to the token allowed IP list in Vultr, or remove the token IP restriction.`,
+      }
+    }
     if (message.includes('401') || message.includes('403')) {
-      return { valid: false, error: 'Invalid Vultr API token' }
+      return { valid: false, error: 'Invalid or unauthorized Vultr API token' }
     }
     return { valid: false, error: `Vultr verification failed: ${message}` }
+  }
+}
+
+export async function assertProvisioningAccess(apiKey: string) {
+  try {
+    await apiReadWithRetry<unknown>(apiKey, '/account')
+    await apiReadWithRetry<unknown>(apiKey, '/firewalls?per_page=1')
+    await apiReadWithRetry<unknown>(apiKey, '/instances?per_page=1')
+  } catch (error) {
+    throw new Error(formatVultrAuthError(error))
   }
 }
 

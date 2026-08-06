@@ -1,3 +1,5 @@
+import logger from '@/lib/logger'
+
 const VULTR_API_BASE = 'https://api.vultr.com/v2'
 
 type VultrApiErrorResponse = {
@@ -5,6 +7,8 @@ type VultrApiErrorResponse = {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const VULTR_READ_RETRY_DELAYS_MS = [500, 1500, 3000]
+const VULTR_FIREWALL_RULE_RETRY_DELAYS_MS = [500, 1500, 3000]
 
 export interface VultrInstance {
   id: string
@@ -299,9 +303,47 @@ async function apiRequest<T>(
   return (await response.json()) as T
 }
 
+function isRetryableVultrApiError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message.includes(' 429 ') ||
+    message.includes(' 500 ') ||
+    message.includes(' 502 ') ||
+    message.includes(' 503 ') ||
+    message.includes(' 504 ')
+  )
+}
+
+async function apiReadWithRetry<T>(
+  apiKey: string,
+  path: string,
+  options: RequestInit = {},
+): Promise<T> {
+  let lastError: unknown
+
+  for (
+    let attempt = 0;
+    attempt <= VULTR_READ_RETRY_DELAYS_MS.length;
+    attempt += 1
+  ) {
+    try {
+      return await apiRequest<T>(apiKey, path, options)
+    } catch (error) {
+      lastError = error
+      if (!isRetryableVultrApiError(error)) break
+
+      const delay = VULTR_READ_RETRY_DELAYS_MS[attempt]
+      if (!delay) break
+      await sleep(delay)
+    }
+  }
+
+  throw lastError
+}
+
 export async function verifyApiKey(apiKey: string) {
   try {
-    const apiKeys = await apiRequest<{ api_keys?: unknown[] }>(
+    const apiKeys = await apiReadWithRetry<{ api_keys?: unknown[] }>(
       apiKey,
       '/apikeys',
     )
@@ -321,7 +363,7 @@ export async function verifyApiKey(apiKey: string) {
 }
 
 export async function listPlans(apiKey: string) {
-  const response = await apiRequest<{ plans?: VultrPlan[] }>(
+  const response = await apiReadWithRetry<{ plans?: VultrPlan[] }>(
     apiKey,
     '/plans?per_page=500',
   )
@@ -329,7 +371,7 @@ export async function listPlans(apiKey: string) {
 }
 
 export async function listOperatingSystems(apiKey: string) {
-  const response = await apiRequest<{ os?: VultrOperatingSystem[] }>(
+  const response = await apiReadWithRetry<{ os?: VultrOperatingSystem[] }>(
     apiKey,
     '/os?per_page=500',
   )
@@ -381,7 +423,7 @@ export async function getSshKeyPublicKeys(
   const requested = identifiers
     .map((identifier) => String(identifier).trim())
     .filter(Boolean)
-  const response = await apiRequest<{ ssh_keys?: VultrSshKey[] }>(
+  const response = await apiReadWithRetry<{ ssh_keys?: VultrSshKey[] }>(
     apiKey,
     '/ssh-keys?per_page=500',
   )
@@ -446,13 +488,74 @@ export async function createFirewallRule(
   )
 }
 
+function describeFirewallRule(rule: VultrFirewallRule) {
+  const port = rule.port ? `:${rule.port}` : ''
+  const notes = rule.notes ? ` (${rule.notes})` : ''
+  return `${rule.ip_type} ${rule.protocol}${port} ${rule.subnet}/${rule.subnet_size}${notes}`
+}
+
+function isRetryableFirewallRuleError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message.includes(' 429 ') ||
+    message.includes(' 500 ') ||
+    message.includes(' 502 ') ||
+    message.includes(' 503 ') ||
+    message.includes(' 504 ')
+  )
+}
+
+async function createFirewallRuleWithRetry(
+  apiKey: string,
+  firewallGroupId: string,
+  rule: VultrFirewallRule,
+) {
+  let lastError: unknown
+
+  for (
+    let attempt = 0;
+    attempt <= VULTR_FIREWALL_RULE_RETRY_DELAYS_MS.length;
+    attempt += 1
+  ) {
+    try {
+      return await createFirewallRule(apiKey, firewallGroupId, rule)
+    } catch (error) {
+      lastError = error
+      if (!isRetryableFirewallRuleError(error)) break
+
+      const delay = VULTR_FIREWALL_RULE_RETRY_DELAYS_MS[attempt]
+      if (!delay) break
+      await sleep(delay)
+    }
+  }
+
+  throw lastError
+}
+
 export async function createMailFirewall(apiKey: string, description: string) {
   const firewallGroup = await createFirewallGroup(apiKey, description)
   const rules = []
 
   for (const rule of MAIL_SERVER_FIREWALL_RULES) {
-    await createFirewallRule(apiKey, firewallGroup.id, rule)
-    rules.push(rule)
+    try {
+      await createFirewallRuleWithRetry(apiKey, firewallGroup.id, rule)
+      rules.push(rule)
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+
+      try {
+        await deleteFirewallGroup(apiKey, firewallGroup.id)
+      } catch (cleanupError) {
+        logger.warn(
+          { cleanupError, firewallGroupId: firewallGroup.id },
+          'Failed to delete partial Vultr firewall group after rule failure',
+        )
+      }
+
+      throw new Error(
+        `Vultr firewall rule ${describeFirewallRule(rule)} failed: ${detail}`,
+      )
+    }
   }
 
   return {
@@ -482,7 +585,7 @@ export async function createInstance(
 }
 
 export async function getInstance(apiKey: string, instanceId: string) {
-  const response = await apiRequest<VultrInstanceResponse>(
+  const response = await apiReadWithRetry<VultrInstanceResponse>(
     apiKey,
     `/instances/${instanceId}`,
   )
@@ -527,7 +630,7 @@ export async function waitForInstance(
 }
 
 export async function listInstanceIpv6(apiKey: string, instanceId: string) {
-  const response = await apiRequest<{ ipv6s?: VultrIpv6Address[] }>(
+  const response = await apiReadWithRetry<{ ipv6s?: VultrIpv6Address[] }>(
     apiKey,
     `/instances/${instanceId}/ipv6`,
   )
@@ -598,7 +701,10 @@ export async function findInstanceByIpv4(
     const path = cursor
       ? `/instances?per_page=100&cursor=${encodeURIComponent(cursor)}`
       : '/instances?per_page=100'
-    const response = await apiRequest<VultrListInstancesResponse>(apiKey, path)
+    const response = await apiReadWithRetry<VultrListInstancesResponse>(
+      apiKey,
+      path,
+    )
     const match = (response.instances ?? []).find(
       (instance) => instance.main_ip === ipAddress,
     )

@@ -67,6 +67,22 @@ export type DnsProvisionTarget = {
   source: 'shared' | 'db'
 }
 
+type PlatformDnsPublisher =
+  | {
+      type: 'cloudflare'
+      target: string
+    }
+  | {
+      type: 'powerdns'
+      targets: DnsProvisionTarget[]
+    }
+
+type PlatformDnsStep = {
+  success: boolean
+  target: string
+  error?: string
+}
+
 type ClientNameserver = {
   host: string
   ip?: string
@@ -1087,6 +1103,32 @@ const resolvePowerDnsTargetsForPlatform = async (
   }))
 }
 
+const resolveCloudflarePlatformDnsPublisher = async (
+  organizationId: string,
+) => {
+  const provider = await resolveActiveProvider(organizationId, 'cloudflare')
+  if (!provider) return null
+
+  const providerConfig = parseRecord(provider.config)
+  const apiToken = decryptSecret(provider.encryptedApiKey)
+  const zone = await cloudflare.getZone(apiToken, {
+    zoneId: parseString(providerConfig.zoneId),
+    zoneName: parseString(providerConfig.zoneName, config.platformDns.zone),
+    accountId: parseString(providerConfig.accountId),
+  })
+  const ttl =
+    parseNumber(
+      providerConfig.ttl,
+      config.infrastructureProviders.cloudflare.ttl,
+    ) ?? 300
+
+  return {
+    apiToken,
+    zone,
+    ttl,
+  }
+}
+
 export const getAdvertisedNameservers = async (
   organizationId: string,
   clientId?: string | null,
@@ -1119,7 +1161,52 @@ const publishPlatformRecords = async (
   options?: {
     conflictMode?: 'patch' | 'error'
   },
-) => {
+): Promise<PlatformDnsStep[]> => {
+  try {
+    const cloudflarePublisher =
+      await resolveCloudflarePlatformDnsPublisher(organizationId)
+
+    if (cloudflarePublisher) {
+      for (const rrset of rrsets) {
+        const type = rrset.type.toUpperCase()
+        if (type !== 'A' && type !== 'AAAA') continue
+
+        for (const record of rrset.records ?? []) {
+          if (record.disabled) continue
+          await cloudflare.upsertDnsRecord(cloudflarePublisher.apiToken, {
+            zoneId: cloudflarePublisher.zone.id,
+            type,
+            name: normalizeHost(rrset.name),
+            content: record.content,
+            ttl: cloudflarePublisher.ttl,
+            proxied: false,
+            comment: 'Managed by SMTPInfra mail server provisioning',
+            conflictMode:
+              options?.conflictMode === 'error' ? 'error' : 'upsert',
+          })
+        }
+      }
+
+      return [
+        {
+          success: true,
+          target: `cloudflare:${cloudflarePublisher.zone.name}`,
+        },
+      ]
+    }
+  } catch (error) {
+    return [
+      {
+        success: false,
+        target: 'cloudflare',
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Unknown Cloudflare DNS error',
+      },
+    ]
+  }
+
   const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (targets.length === 0) {
     return [
@@ -1176,7 +1263,44 @@ const deletePlatformRecords = async (
   organizationId: string,
   rrsets: Array<Pick<powerdns.PdnsRRSet, 'name' | 'type'>>,
   zoneNameOverride?: string,
-) => {
+): Promise<PlatformDnsStep[]> => {
+  try {
+    const cloudflarePublisher =
+      await resolveCloudflarePlatformDnsPublisher(organizationId)
+
+    if (cloudflarePublisher) {
+      for (const rrset of rrsets) {
+        const type = rrset.type.toUpperCase()
+        if (type !== 'A' && type !== 'AAAA') continue
+
+        await cloudflare.deleteDnsRecordIfPresent(
+          cloudflarePublisher.apiToken,
+          cloudflarePublisher.zone.id,
+          type,
+          normalizeHost(rrset.name),
+        )
+      }
+
+      return [
+        {
+          success: true,
+          target: `cloudflare:${cloudflarePublisher.zone.name}`,
+        },
+      ]
+    }
+  } catch (error) {
+    return [
+      {
+        success: false,
+        target: 'cloudflare',
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Unknown Cloudflare DNS cleanup error',
+      },
+    ]
+  }
+
   const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (targets.length === 0) {
     return [
@@ -1432,15 +1556,33 @@ async function assertManagedMailServerPreflight({
   organizationId: string
   provisionNameservers: boolean
   providerLabel: string
-}): Promise<DnsProvisionTarget[]> {
+}): Promise<PlatformDnsPublisher> {
   if (provisionNameservers) {
     await getRequiredActiveProvider(organizationId, 'porkbun')
+  }
+
+  try {
+    const cloudflarePublisher =
+      await resolveCloudflarePlatformDnsPublisher(organizationId)
+
+    if (cloudflarePublisher) {
+      return {
+        type: 'cloudflare' as const,
+        target: `cloudflare:${cloudflarePublisher.zone.name}`,
+      }
+    }
+  } catch (error) {
+    throw new Error(
+      `${providerLabel} Cloudflare platform DNS preflight failed: ${
+        error instanceof Error ? error.message : 'unknown error'
+      }`,
+    )
   }
 
   const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (dnsTargets.length === 0) {
     throw new Error(
-      `No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a ${providerLabel} mail server.`,
+      `No active platform DNS publisher is configured. Configure Cloudflare for ${config.platformDns.zone}, set PDNS_TARGETS, or add an active DNS target before launching a ${providerLabel} mail server.`,
     )
   }
 
@@ -1467,7 +1609,10 @@ async function assertManagedMailServerPreflight({
     )
   }
 
-  return dnsTargets
+  return {
+    type: 'powerdns' as const,
+    targets: dnsTargets,
+  }
 }
 
 async function assertHetznerMailServerPreflight({
@@ -1476,7 +1621,7 @@ async function assertHetznerMailServerPreflight({
 }: {
   organizationId: string
   provisionNameservers: boolean
-}): Promise<DnsProvisionTarget[]> {
+}): Promise<PlatformDnsPublisher> {
   return await assertManagedMailServerPreflight({
     organizationId,
     provisionNameservers,
@@ -1508,7 +1653,7 @@ export const preflightMailServerProvision = async (
       throw new Error('Selected provider is not Hetzner')
     }
 
-    const dnsTargets = await assertHetznerMailServerPreflight({
+    const platformDnsPublisher = await assertHetznerMailServerPreflight({
       organizationId: data.organizationId,
       provisionNameservers,
     })
@@ -1614,7 +1759,14 @@ export const preflightMailServerProvision = async (
       location,
       image,
       sshKeyCount: publicKeys.length,
-      dnsTargetCount: dnsTargets.length,
+      dnsTargetCount:
+        platformDnsPublisher.type === 'powerdns'
+          ? platformDnsPublisher.targets.length
+          : 0,
+      platformDnsPublisher:
+        platformDnsPublisher.type === 'cloudflare'
+          ? platformDnsPublisher.target
+          : platformDnsPublisher.type,
       provisionNameservers,
       providerVerification,
     }
@@ -1631,7 +1783,7 @@ export const preflightMailServerProvision = async (
       throw new Error('Selected provider is not Vultr')
     }
 
-    const dnsTargets = await assertManagedMailServerPreflight({
+    const platformDnsPublisher = await assertManagedMailServerPreflight({
       organizationId: data.organizationId,
       provisionNameservers,
       providerLabel: 'Vultr',
@@ -1692,7 +1844,14 @@ export const preflightMailServerProvision = async (
       region,
       osId,
       sshKeyCount: publicKeys.length,
-      dnsTargetCount: dnsTargets.length,
+      dnsTargetCount:
+        platformDnsPublisher.type === 'powerdns'
+          ? platformDnsPublisher.targets.length
+          : 0,
+      platformDnsPublisher:
+        platformDnsPublisher.type === 'cloudflare'
+          ? platformDnsPublisher.target
+          : platformDnsPublisher.type,
       provisionNameservers,
       providerVerification,
       build,
@@ -1756,7 +1915,7 @@ async function provisionNameserverAutomation({
           ttl,
           proxied: false,
           comment: 'Managed by SMTPInfra mail server provisioning',
-          conflictMode: 'error',
+          conflictMode: 'upsert',
         }),
       )
       if (publicIpv6) {
@@ -1768,7 +1927,7 @@ async function provisionNameserverAutomation({
             ttl,
             proxied: false,
             comment: 'Managed by SMTPInfra mail server provisioning',
-            conflictMode: 'error',
+            conflictMode: 'upsert',
           }),
         )
       }
@@ -2580,7 +2739,7 @@ export const provisionHetznerMailServer = async (
     const platformDnsSteps = await publishPlatformRecords(
       data.organizationId,
       platformRrsets,
-      { conflictMode: 'error' },
+      { conflictMode: 'patch' },
     )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
@@ -3074,7 +3233,7 @@ export const provisionVultrMailServer = async (
     const platformDnsSteps = await publishPlatformRecords(
       data.organizationId,
       platformRrsets,
-      { conflictMode: 'error' },
+      { conflictMode: 'patch' },
     )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {
@@ -4185,7 +4344,7 @@ export const runContaboMailServerProvisioningJob = async (
     const platformDnsSteps = await publishPlatformRecords(
       organizationId,
       platformRrsets,
-      { conflictMode: 'error' },
+      { conflictMode: 'patch' },
     )
     const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
     if (platformDnsFailures.length > 0) {

@@ -704,19 +704,58 @@ function buildHetznerLocationAttempts(
   ]
 }
 
+function buildHetznerPlacementAttempts(
+  serverType: HetznerMailServerType,
+  primaryLocation: HetznerLocationId,
+) {
+  const attempts = [
+    {
+      serverType,
+      primaryLocation,
+      locationAttempts: buildHetznerLocationAttempts(
+        serverType,
+        primaryLocation,
+      ),
+    },
+  ]
+
+  if (serverType === 'cax11') {
+    const fallbackServerType: HetznerMailServerType = 'cx33'
+    const fallbackLocation =
+      normalizeHetznerLocationForServerType(fallbackServerType)
+
+    attempts.push({
+      serverType: fallbackServerType,
+      primaryLocation: fallbackLocation,
+      locationAttempts: buildHetznerLocationAttempts(
+        fallbackServerType,
+        fallbackLocation,
+      ),
+    })
+  }
+
+  return attempts
+}
+
 function formatHetznerPlacementFailure({
-  serverType,
-  attemptedLocations,
+  attempts,
   errors,
 }: {
-  serverType: HetznerMailServerType
-  attemptedLocations: HetznerLocationId[]
+  attempts: Array<{
+    serverType: HetznerMailServerType
+    locationAttempts: HetznerLocationId[]
+  }>
   errors: string[]
 }) {
-  const locationNames = formatHetznerLocationList(attemptedLocations).join(', ')
+  const attemptedTargets = attempts
+    .map(
+      (attempt) =>
+        `${attempt.serverType.toUpperCase()} in ${formatHetznerLocationList(attempt.locationAttempts).join(', ')}`,
+    )
+    .join('; ')
   const providerMessages = errors.length > 0 ? ` ${errors.join(' ')}` : ''
 
-  return `Hetzner could not place ${serverType.toUpperCase()} in the attempted location(s): ${locationNames}. This is Hetzner capacity/placement, not SMTPInfra endpoint wiring. Try CX33 or retry later.${providerMessages}`
+  return `Hetzner could not place a server after trying ${attemptedTargets}. This is Hetzner capacity/placement, not SMTPInfra endpoint wiring. Retry later.${providerMessages}`
 }
 
 function resolveHetznerProvisionLocation(
@@ -2620,108 +2659,122 @@ export const provisionHetznerMailServer = async (
       data.clientId,
     )
 
-    const locationAttempts = buildHetznerLocationAttempts(serverType, location)
+    const placementAttempts = buildHetznerPlacementAttempts(
+      serverType,
+      location,
+    )
     const placementErrors: string[] = []
     let provisionedLocation = location
+    let provisionedServerType = serverType
     let createResponse: hetzner.HetznerCreateServerResponse | null = null
 
-    for (const attemptLocation of locationAttempts) {
-      let attemptResponse: hetzner.HetznerCreateServerResponse | null = null
+    for (const attempt of placementAttempts) {
+      for (const attemptLocation of attempt.locationAttempts) {
+        let attemptResponse: hetzner.HetznerCreateServerResponse | null = null
 
-      try {
-        if (attemptLocation !== location) {
-          await updateJob({
-            currentStep: 'creating_hetzner_server',
-            result: {
-              placementFallback: {
-                requestedLocation: location,
-                attemptedLocation: attemptLocation,
-                attemptedLocationName:
-                  HETZNER_LOCATION_DETAILS[attemptLocation].name,
-                serverType,
+        try {
+          if (
+            attempt.serverType !== serverType ||
+            attemptLocation !== location
+          ) {
+            await updateJob({
+              currentStep: 'creating_hetzner_server',
+              result: {
+                placementFallback: {
+                  requestedServerType: serverType,
+                  attemptedServerType: attempt.serverType,
+                  requestedLocation: location,
+                  attemptedLocation: attemptLocation,
+                  attemptedLocationName:
+                    HETZNER_LOCATION_DETAILS[attemptLocation].name,
+                },
               },
+            })
+          }
+
+          attemptResponse = await hetzner.createServer(apiKey, {
+            name: serverName,
+            server_type: attempt.serverType,
+            image,
+            location: attemptLocation,
+            ssh_keys: sshKeys,
+            start_after_create: data.startAfterCreate,
+            public_net: {
+              enable_ipv4: true,
+              enable_ipv6: true,
+            },
+            user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
+            labels: {
+              managed_by: 'smtpinfra',
+              purpose: 'mail-server',
+              client: slugifyLabel(client.slug || client.name) || 'client',
+              server_label:
+                slugifyLabel(
+                  data.nameserverLabel || client.slug || client.name,
+                ) || 'client',
             },
           })
-        }
 
-        attemptResponse = await hetzner.createServer(apiKey, {
-          name: serverName,
-          server_type: serverType,
-          image,
-          location: attemptLocation,
-          ssh_keys: sshKeys,
-          start_after_create: data.startAfterCreate,
-          public_net: {
-            enable_ipv4: true,
-            enable_ipv6: true,
-          },
-          user_data: buildMailServerCloudInit(hostname, provisionPublicKeys),
-          labels: {
-            managed_by: 'smtpinfra',
-            purpose: 'mail-server',
-            client: slugifyLabel(client.slug || client.name) || 'client',
-            server_label:
-              slugifyLabel(
-                data.nameserverLabel || client.slug || client.name,
-              ) || 'client',
-          },
-        })
+          const attemptCreateActionIds = [
+            attemptResponse.action?.id,
+            ...(attemptResponse.next_actions ?? []).map((action) => action.id),
+          ].filter((actionId): actionId is number => Number.isFinite(actionId))
 
-        const attemptCreateActionIds = [
-          attemptResponse.action?.id,
-          ...(attemptResponse.next_actions ?? []).map((action) => action.id),
-        ].filter((actionId): actionId is number => Number.isFinite(actionId))
+          if (attemptCreateActionIds.length > 0) {
+            await updateJob({
+              currentStep: 'waiting_for_hetzner_server',
+              result: {
+                hetznerServerId: attemptResponse.server.id,
+                createActionIds: attemptCreateActionIds,
+                requestedServerType: serverType,
+                serverType: attempt.serverType,
+                requestedLocation: location,
+                location: attemptLocation,
+              },
+            })
+            await hetzner.waitForActions(apiKey, attemptCreateActionIds)
+          }
 
-        if (attemptCreateActionIds.length > 0) {
-          await updateJob({
-            currentStep: 'waiting_for_hetzner_server',
-            result: {
-              hetznerServerId: attemptResponse.server.id,
-              createActionIds: attemptCreateActionIds,
-              requestedLocation: location,
-              location: attemptLocation,
-            },
-          })
-          await hetzner.waitForActions(apiKey, attemptCreateActionIds)
-        }
+          createResponse = attemptResponse
+          provisionedServerType = attempt.serverType
+          provisionedLocation = attemptLocation
+          createdHetznerServerId = attemptResponse.server.id
+          break
+        } catch (error) {
+          if (!hetzner.isPlacementError(error)) {
+            throw error
+          }
 
-        createResponse = attemptResponse
-        provisionedLocation = attemptLocation
-        createdHetznerServerId = attemptResponse.server.id
-        break
-      } catch (error) {
-        if (!hetzner.isPlacementError(error)) {
-          throw error
-        }
+          const detail = error instanceof Error ? error.message : String(error)
+          placementErrors.push(
+            `${attempt.serverType.toUpperCase()} ${HETZNER_LOCATION_DETAILS[attemptLocation].name}: ${detail}`,
+          )
 
-        const detail = error instanceof Error ? error.message : String(error)
-        placementErrors.push(
-          `${HETZNER_LOCATION_DETAILS[attemptLocation].name}: ${detail}`,
-        )
-
-        if (attemptResponse?.server?.id) {
-          try {
-            await hetzner.deleteServer(apiKey, attemptResponse.server.id)
-          } catch (deleteError) {
-            const deleteDetail =
-              deleteError instanceof Error
-                ? deleteError.message
-                : String(deleteError)
-            if (!deleteDetail.includes('Hetzner API error 404')) {
-              throw new Error(
-                `Hetzner placement failed for ${attemptResponse.server.id}, and SMTPInfra could not delete that failed server before retrying: ${deleteDetail}. Check the Hetzner project for an orphaned server before launching again.`,
-              )
+          if (attemptResponse?.server?.id) {
+            try {
+              await hetzner.deleteServer(apiKey, attemptResponse.server.id)
+            } catch (deleteError) {
+              const deleteDetail =
+                deleteError instanceof Error
+                  ? deleteError.message
+                  : String(deleteError)
+              if (!deleteDetail.includes('Hetzner API error 404')) {
+                throw new Error(
+                  `Hetzner placement failed for ${attemptResponse.server.id}, and SMTPInfra could not delete that failed server before retrying: ${deleteDetail}. Check the Hetzner project for an orphaned server before launching again.`,
+                )
+              }
             }
           }
         }
       }
+
+      if (createResponse) break
     }
 
     if (!createResponse) {
       throw new Error(
         formatHetznerPlacementFailure({
-          serverType,
-          attemptedLocations: locationAttempts,
+          attempts: placementAttempts,
           errors: placementErrors,
         }),
       )
@@ -2764,6 +2817,8 @@ export const provisionHetznerMailServer = async (
         publicIp,
         publicIpv6,
         publicIpv6Network,
+        requestedServerType: serverType,
+        serverType: provisionedServerType,
         requestedLocation: location,
         location: provisionedLocation,
         rootPasswordReturned: Boolean(createResponse.root_password),
@@ -2871,6 +2926,8 @@ export const provisionHetznerMailServer = async (
         mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
         mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
         nameservers: mailServerNameservers,
+        requestedServerType: serverType,
+        serverType: provisionedServerType,
         requestedLocation: location,
         location: provisionedLocation,
       },
@@ -2907,6 +2964,8 @@ export const provisionHetznerMailServer = async (
         publicIpv6,
         publicIpv6Network,
         hostname,
+        requestedServerType: serverType,
+        serverType: provisionedServerType,
         requestedLocation: location,
         location: provisionedLocation,
       },
@@ -2930,6 +2989,8 @@ export const provisionHetznerMailServer = async (
         firewallRules: hetzner.MAIL_SERVER_FIREWALL_RULES,
         nameserverAutomation,
         budget,
+        requestedServerType: serverType,
+        serverType: provisionedServerType,
         requestedLocation: location,
         location: provisionedLocation,
         platformDnsSteps,

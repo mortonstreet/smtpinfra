@@ -23,6 +23,24 @@ interface PorkbunGlueResponse extends PorkbunBasicResponse {
   >
 }
 
+export interface PorkbunDomain {
+  domain: string
+  status?: string
+  tld?: string
+  createDate?: string
+  expireDate?: string
+  securityLock?: number | string | boolean
+  whoisPrivacy?: number | string | boolean
+  autoRenew?: number | string | boolean
+  apiAccess?: number | string | boolean
+  notLocal?: number | string | boolean
+  labels?: unknown[]
+}
+
+interface PorkbunListDomainsResponse extends PorkbunBasicResponse {
+  domains?: PorkbunDomain[]
+}
+
 export interface PorkbunCredentials {
   apiKey: string
   secretApiKey: string
@@ -78,6 +96,41 @@ export async function getGlueRecords(
   )
 
   return result.hosts ?? []
+}
+
+export async function listDomains(
+  credentials: PorkbunCredentials,
+  options: {
+    search?: string
+    limit?: number
+  } = {},
+) {
+  const limit = Math.min(Math.max(options.limit ?? 1000, 1), 1000)
+  const domains: PorkbunDomain[] = []
+  let start = 0
+
+  while (domains.length < limit) {
+    const result = await apiRequest<PorkbunListDomainsResponse>(
+      '/domain/listAll',
+      {
+        ...authBody(credentials),
+        start,
+        includeLabels: 'yes',
+        sortName: 'domain',
+        sortDirection: 'asc',
+        ...(options.search?.trim()
+          ? { nameContains: options.search.trim() }
+          : {}),
+      },
+    )
+    const chunk = result.domains ?? []
+    domains.push(...chunk)
+
+    if (chunk.length < 1000) break
+    start += chunk.length
+  }
+
+  return domains.slice(0, limit)
 }
 
 export async function createGlueRecord(

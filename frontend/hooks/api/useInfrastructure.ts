@@ -1,6 +1,11 @@
 'use client'
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 import type {
   HetznerLocationId,
   HetznerMailServerType,
@@ -24,6 +29,28 @@ export type InfrastructureProvider = {
   source?: 'settings' | 'environment'
   createdAt: string
   updatedAt: string
+}
+
+export type PorkbunSyncedDomain = {
+  domain: string
+  status?: string | null
+  tld?: string | null
+  createDate?: string | null
+  expireDate?: string | null
+  securityLock?: boolean | null
+  whoisPrivacy?: boolean | null
+  autoRenew?: boolean | null
+  apiAccess?: boolean | null
+  notLocal?: boolean | null
+  labels?: unknown[]
+  imported: boolean
+  importedDomainId?: string | null
+  serverId?: string | null
+  serverName?: string | null
+  serverHostname?: string | null
+  clientId?: string | null
+  clientName?: string | null
+  inboxCount: number
 }
 
 export type ProvisioningJob = {
@@ -194,6 +221,21 @@ const compactFilters = (filters?: {
   return Object.keys(next).length > 0 ? next : undefined
 }
 
+const invalidateQueriesByPrefix = (
+  queryClient: QueryClient,
+  prefix: readonly unknown[],
+) => {
+  queryClient.invalidateQueries({
+    predicate: (query) =>
+      prefix.every((value, index) => query.queryKey[index] === value),
+  })
+}
+
+const invalidateServerLists = (queryClient: QueryClient, orgId?: string) => {
+  if (!orgId) return
+  invalidateQueriesByPrefix(queryClient, ['servers', orgId])
+}
+
 export function useInfrastructureProviders() {
   const { data: activeOrganization } = useActiveOrganization()
   const orgId = activeOrganization?.id
@@ -207,6 +249,35 @@ export function useInfrastructureProviders() {
       return result.providers
     },
     enabled: !!orgId,
+  })
+}
+
+export function usePorkbunDomains(
+  filters?: { search?: string; limit?: number },
+  enabled = true,
+) {
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+  const queryFilters = filters
+    ? {
+        ...(filters.search ? { search: filters.search } : {}),
+        ...(filters.limit ? { limit: filters.limit } : {}),
+      }
+    : undefined
+  const effectiveFilters =
+    queryFilters && Object.keys(queryFilters).length > 0
+      ? queryFilters
+      : undefined
+
+  return useQuery({
+    queryKey: QUERY_KEYS.porkbunDomains(orgId, effectiveFilters),
+    queryFn: async () => {
+      const result = await get<{ domains: PorkbunSyncedDomain[] }>(
+        ENDPOINTS.INFRASTRUCTURE.PORKBUN_DOMAINS(orgId!, effectiveFilters),
+      )
+      return result.domains
+    },
+    enabled: !!orgId && enabled,
   })
 }
 
@@ -269,7 +340,7 @@ export function useProvisionHetznerMailServer() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateServerLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.provisioningJobs(orgId),
       })
@@ -294,7 +365,7 @@ export function useDeprovisionHetznerMailServer() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateServerLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.provisioningJobs(orgId),
       })
@@ -319,7 +390,7 @@ export function useProvisionMailServer() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateServerLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.provisioningJobs(orgId),
       })
@@ -344,7 +415,7 @@ export function useDeprovisionMailServer() {
       )
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      invalidateServerLists(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.provisioningJobs(orgId),
       })

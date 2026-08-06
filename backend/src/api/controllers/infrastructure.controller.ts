@@ -8,6 +8,7 @@ import type {
   GetProvisioningJobRequest,
   ListDnsTargetsRequest,
   ListInfrastructureProvidersRequest,
+  ListPorkbunDomainsRequest,
   ListProvisioningJobsRequest,
   ProvisionHetznerMailServerRequest,
   ProvisionMailServerRequest,
@@ -54,6 +55,29 @@ export const verifyInfrastructureProviderController: AuthRequestHandler<
       error.message === 'Infrastructure provider not found'
     ) {
       return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const listPorkbunDomainsController: AuthRequestHandler<
+  ListPorkbunDomainsRequest
+> = async (req, res) => {
+  try {
+    const domains = await infrastructureService.listPorkbunDomains(
+      req.validated.organizationId,
+      {
+        search: req.validated.search,
+        limit: req.validated.limit,
+      },
+    )
+    return res.json({ domains })
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /porkbun|api|credential|not configured/i.test(error.message)
+    ) {
+      return res.status(400).json({ error: error.message })
     }
     throw error
   }

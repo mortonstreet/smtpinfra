@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   AlertCircle,
   CheckCircle,
+  Cloud,
   Globe,
   MoreVertical,
   Plus,
@@ -17,6 +18,7 @@ import Link from 'next/link'
 import AddDomainModal from '@/components/servers/AddDomainModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
+import PorkbunDomainSyncModal from '@/components/servers/PorkbunDomainSyncModal'
 import {
   getDomainDnsStatusSummary,
   parseDomainDnsStatus,
@@ -262,6 +264,7 @@ function DomainRow({
 export default function DomainsPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
   const [isBulkImportOpen, setIsBulkImportOpen] = useState(false)
+  const [isPorkbunSyncOpen, setIsPorkbunSyncOpen] = useState(false)
   const [domainSearch, setDomainSearch] = useState('')
   const [serverFilterId, setServerFilterId] = useState<string | undefined>()
   const [serverFilterLabel, setServerFilterLabel] = useState('')
@@ -507,6 +510,14 @@ export default function DomainsPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsPorkbunSyncOpen(true)}
+              className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 transition-colors hover:bg-muted/50"
+            >
+              <Cloud className="h-4 w-4" />
+              Sync Porkbun
+            </button>
             <button
               type="button"
               onClick={() => setIsBulkImportOpen(true)}
@@ -757,6 +768,13 @@ export default function DomainsPage() {
           key={`bulk-domains-${clientFilterId ?? 'none'}`}
           isOpen={isBulkImportOpen}
           onClose={() => setIsBulkImportOpen(false)}
+          clientId={clientFilterId}
+        />
+
+        <PorkbunDomainSyncModal
+          key={`porkbun-domains-${clientFilterId ?? 'none'}`}
+          isOpen={isPorkbunSyncOpen}
+          onClose={() => setIsPorkbunSyncOpen(false)}
           clientId={clientFilterId}
         />
 

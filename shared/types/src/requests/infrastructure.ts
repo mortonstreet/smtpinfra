@@ -103,6 +103,12 @@ export const VerifyInfrastructureProviderRequestSchema = z.object({
   providerId: z.string(),
 })
 
+export const ListPorkbunDomainsRequestSchema = z.object({
+  organizationId: z.string(),
+  search: z.string().trim().optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(500),
+})
+
 export const ListDnsTargetsRequestSchema = z.object({
   organizationId: z.string(),
 })
@@ -241,6 +247,9 @@ export type UpsertInfrastructureProviderRequest = z.infer<
 >
 export type VerifyInfrastructureProviderRequest = z.infer<
   typeof VerifyInfrastructureProviderRequestSchema
+>
+export type ListPorkbunDomainsRequest = z.infer<
+  typeof ListPorkbunDomainsRequestSchema
 >
 export type ListDnsTargetsRequest = z.infer<typeof ListDnsTargetsRequestSchema>
 export type UpsertDnsTargetRequest = z.infer<

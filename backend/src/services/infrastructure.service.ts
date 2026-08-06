@@ -194,6 +194,18 @@ function assertProvisioningHostnameInPlatformZone(hostname: string) {
   }
 }
 
+const parsePorkbunFlag = (value: unknown): boolean | null => {
+  if (value === undefined || value === null) return null
+  if (typeof value === 'boolean') return value
+  if (typeof value === 'number') return value === 1
+  if (typeof value === 'string') {
+    const normalized = value.trim().toLowerCase()
+    if (['1', 'true', 'yes', 'on'].includes(normalized)) return true
+    if (['0', 'false', 'no', 'off'].includes(normalized)) return false
+  }
+  return null
+}
+
 const withSettingsSource = (
   provider: DBInfrastructureProvider,
 ): ResolvedInfrastructureProvider => ({
@@ -935,6 +947,56 @@ export const verifyProvider = async (
       : mapProvider(provider),
     ...result,
   }
+}
+
+export const listPorkbunDomains = async (
+  organizationId: string,
+  options: {
+    search?: string
+    limit?: number
+  } = {},
+) => {
+  const provider = await resolveActiveProvider(organizationId, 'porkbun')
+  if (!provider) {
+    throw new Error('Porkbun provider is not configured')
+  }
+
+  const [registrarDomains, localDomains] = await Promise.all([
+    porkbun.listDomains(decryptPorkbunCredentials(provider), options),
+    domainRepository.getDomainsWithInboxCount(organizationId),
+  ])
+  const localDomainByName = new Map(
+    localDomains.map((domain) => [domain.name.toLowerCase(), domain]),
+  )
+
+  return registrarDomains
+    .filter((item) => item.domain?.trim())
+    .map((item) => {
+      const name = item.domain.trim().toLowerCase().replace(/\.+$/, '')
+      const localDomain = localDomainByName.get(name)
+
+      return {
+        domain: name,
+        status: item.status ?? null,
+        tld: item.tld ?? null,
+        createDate: item.createDate ?? null,
+        expireDate: item.expireDate ?? null,
+        securityLock: parsePorkbunFlag(item.securityLock),
+        whoisPrivacy: parsePorkbunFlag(item.whoisPrivacy),
+        autoRenew: parsePorkbunFlag(item.autoRenew),
+        apiAccess: parsePorkbunFlag(item.apiAccess),
+        notLocal: parsePorkbunFlag(item.notLocal),
+        labels: Array.isArray(item.labels) ? item.labels : [],
+        imported: Boolean(localDomain),
+        importedDomainId: localDomain?.id ?? null,
+        serverId: localDomain?.serverId ?? null,
+        serverName: localDomain?.serverName ?? null,
+        serverHostname: localDomain?.serverHostname ?? null,
+        clientId: localDomain?.clientId ?? null,
+        clientName: localDomain?.clientName ?? null,
+        inboxCount: localDomain?.inboxCount ?? 0,
+      }
+    })
 }
 
 export const listDnsTargets = async (organizationId: string) => {

@@ -306,6 +306,16 @@ export const ENDPOINTS = {
       VERIFY: (orgId: string, providerId: string) =>
         `/infrastructure/${orgId}/providers/${providerId}/verify`,
     },
+    PORKBUN_DOMAINS: (
+      orgId: string,
+      options?: { search?: string; limit?: number },
+    ) => {
+      const params = new URLSearchParams()
+      if (options?.search) params.set('search', options.search)
+      if (options?.limit) params.set('limit', String(options.limit))
+      const query = params.toString()
+      return `/infrastructure/${orgId}/porkbun/domains${query ? `?${query}` : ''}`
+    },
     PROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
       `/infrastructure/${orgId}/provision/hetzner-mail-server`,
     DEPROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
@@ -655,6 +665,13 @@ export const QUERY_KEYS = {
     ['servers', 'mail-health', orgId, serverId] as const,
   infrastructureProviders: (orgId?: string) =>
     ['infrastructure', 'providers', orgId] as const,
+  porkbunDomains: (
+    orgId?: string,
+    filters?: { search?: string; limit?: number },
+  ) =>
+    filters
+      ? (['infrastructure', 'porkbun-domains', orgId, filters] as const)
+      : (['infrastructure', 'porkbun-domains', orgId] as const),
   provisioningJobs: (
     orgId?: string,
     filters?: {

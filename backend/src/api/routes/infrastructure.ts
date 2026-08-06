@@ -11,6 +11,7 @@ import {
   DeprovisionMailServerRequestSchema,
   EnsureClientDnsNamespaceRequestSchema,
   GetProvisioningJobRequestSchema,
+  ListPorkbunDomainsRequestSchema,
   ListDnsTargetsRequestSchema,
   ListInfrastructureProvidersRequestSchema,
   ProvisionMailServerRequestSchema,
@@ -26,6 +27,7 @@ import {
   deprovisionMailServerController,
   ensureClientDnsNamespaceController,
   getProvisioningJobController,
+  listPorkbunDomainsController,
   listDnsTargetsController,
   listInfrastructureProvidersController,
   listProvisioningJobsController,
@@ -60,6 +62,14 @@ router.post(
   validateAndMerge(VerifyInfrastructureProviderRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(verifyInfrastructureProviderController),
+)
+
+router.get(
+  '/:organizationId/porkbun/domains',
+  withBetterAuth,
+  validateAndMerge(ListPorkbunDomainsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(listPorkbunDomainsController),
 )
 
 router.get(

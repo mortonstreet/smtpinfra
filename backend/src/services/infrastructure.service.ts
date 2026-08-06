@@ -2626,6 +2626,8 @@ export const provisionHetznerMailServer = async (
     let createResponse: hetzner.HetznerCreateServerResponse | null = null
 
     for (const attemptLocation of locationAttempts) {
+      let attemptResponse: hetzner.HetznerCreateServerResponse | null = null
+
       try {
         if (attemptLocation !== location) {
           await updateJob({
@@ -2642,7 +2644,7 @@ export const provisionHetznerMailServer = async (
           })
         }
 
-        createResponse = await hetzner.createServer(apiKey, {
+        attemptResponse = await hetzner.createServer(apiKey, {
           name: serverName,
           server_type: serverType,
           image,
@@ -2664,7 +2666,28 @@ export const provisionHetznerMailServer = async (
               ) || 'client',
           },
         })
+
+        const attemptCreateActionIds = [
+          attemptResponse.action?.id,
+          ...(attemptResponse.next_actions ?? []).map((action) => action.id),
+        ].filter((actionId): actionId is number => Number.isFinite(actionId))
+
+        if (attemptCreateActionIds.length > 0) {
+          await updateJob({
+            currentStep: 'waiting_for_hetzner_server',
+            result: {
+              hetznerServerId: attemptResponse.server.id,
+              createActionIds: attemptCreateActionIds,
+              requestedLocation: location,
+              location: attemptLocation,
+            },
+          })
+          await hetzner.waitForActions(apiKey, attemptCreateActionIds)
+        }
+
+        createResponse = attemptResponse
         provisionedLocation = attemptLocation
+        createdHetznerServerId = attemptResponse.server.id
         break
       } catch (error) {
         if (!hetzner.isPlacementError(error)) {
@@ -2675,6 +2698,22 @@ export const provisionHetznerMailServer = async (
         placementErrors.push(
           `${HETZNER_LOCATION_DETAILS[attemptLocation].name}: ${detail}`,
         )
+
+        if (attemptResponse?.server?.id) {
+          try {
+            await hetzner.deleteServer(apiKey, attemptResponse.server.id)
+          } catch (deleteError) {
+            const deleteDetail =
+              deleteError instanceof Error
+                ? deleteError.message
+                : String(deleteError)
+            if (!deleteDetail.includes('Hetzner API error 404')) {
+              throw new Error(
+                `Hetzner placement failed for ${attemptResponse.server.id}, and SMTPInfra could not delete that failed server before retrying: ${deleteDetail}. Check the Hetzner project for an orphaned server before launching again.`,
+              )
+            }
+          }
+        }
       }
     }
 
@@ -2686,25 +2725,6 @@ export const provisionHetznerMailServer = async (
           errors: placementErrors,
         }),
       )
-    }
-    createdHetznerServerId = createResponse.server.id
-
-    const createActionIds = [
-      createResponse.action?.id,
-      ...(createResponse.next_actions ?? []).map((action) => action.id),
-    ].filter((actionId): actionId is number => Number.isFinite(actionId))
-
-    if (createActionIds.length > 0) {
-      await updateJob({
-        currentStep: 'waiting_for_hetzner_server',
-        result: {
-          hetznerServerId: createResponse.server.id,
-          createActionIds,
-          requestedLocation: location,
-          location: provisionedLocation,
-        },
-      })
-      await hetzner.waitForActions(apiKey, createActionIds)
     }
 
     const liveServer =

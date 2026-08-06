@@ -1,7 +1,14 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { AlertTriangle, Server as ServerIcon, Trash2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  Check,
+  Copy,
+  Server as ServerIcon,
+  Trash2,
+} from 'lucide-react'
+import { toast } from 'sonner'
 import type { Server as ServerType } from '@/hooks/api/useServers'
 import { cn } from '@/lib/utils'
 import Button from '@/components/ui/button'
@@ -52,6 +59,8 @@ export default function ServerDeleteConfirmModal({
   onConfirm,
 }: ServerDeleteConfirmModalProps) {
   const [confirmationText, setConfirmationText] = useState('')
+  const [copiedConfirmationTarget, setCopiedConfirmationTarget] =
+    useState(false)
 
   const managedServers = useMemo(
     () => servers.filter((server) => isManagedCloudProvider(server.provider)),
@@ -103,9 +112,33 @@ export default function ServerDeleteConfirmModal({
     setConfirmationText('')
   }
 
+  const copyConfirmationTarget = async () => {
+    if (!confirmationTarget || isPending) return
+
+    setConfirmationText(confirmationTarget)
+
+    try {
+      await navigator.clipboard.writeText(confirmationTarget)
+      setCopiedConfirmationTarget(true)
+      toast.success(
+        servers.length === 1
+          ? 'Hostname copied and filled'
+          : 'Confirmation phrase copied and filled',
+      )
+      window.setTimeout(() => setCopiedConfirmationTarget(false), 1500)
+    } catch {
+      toast.success(
+        servers.length === 1
+          ? 'Hostname filled'
+          : 'Confirmation phrase filled',
+      )
+    }
+  }
+
   const handleClose = () => {
     if (isPending) return
     setConfirmationText('')
+    setCopiedConfirmationTarget(false)
     onClose()
   }
 
@@ -138,11 +171,26 @@ export default function ServerDeleteConfirmModal({
                   This can not be undone.
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Type{' '}
-                  <span className="rounded-md bg-muted px-2 py-1 font-mono text-foreground">
+                  Click{' '}
+                  <button
+                    type="button"
+                    onClick={copyConfirmationTarget}
+                    disabled={isPending}
+                    className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-foreground transition hover:bg-muted/80 focus:outline-none focus:ring-2 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-60"
+                    title={
+                      servers.length === 1
+                        ? 'Copy and fill hostname'
+                        : 'Copy and fill confirmation phrase'
+                    }
+                  >
                     {confirmationTarget}
-                  </span>{' '}
-                  to confirm.
+                    {copiedConfirmationTarget ? (
+                      <Check className="h-3.5 w-3.5" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>{' '}
+                  to fill confirmation.
                 </p>
               </div>
             </div>

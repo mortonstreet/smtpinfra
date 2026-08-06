@@ -5,6 +5,7 @@ import {
   Plus,
   Server,
   Globe,
+  Loader2,
   Mail,
   MoreVertical,
   Trash2,
@@ -103,6 +104,7 @@ function ServerCard({
   server,
   clientName,
   selected,
+  isRemovalPending,
   onSelect,
   onDelete,
   onTest,
@@ -111,6 +113,7 @@ function ServerCard({
   server: ServerType
   clientName?: string
   selected: boolean
+  isRemovalPending: boolean
   onSelect: (id: string, selected: boolean) => void
   onDelete: (server: ServerType) => void
   onTest: (id: string) => void
@@ -127,154 +130,187 @@ function ServerCard({
   return (
     <div
       className={cn(
-        'bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow',
+        'relative overflow-hidden bg-card border border-border rounded-xl p-6 hover:shadow-md transition-shadow',
         selected && 'border-primary ring-2 ring-primary/20',
       )}
     >
-      <div className="flex items-start justify-between mb-4">
-        <div className="flex items-center gap-3">
-          <label className="mt-0.5 flex h-5 w-5 cursor-pointer items-center justify-center">
-            <input
-              type="checkbox"
-              checked={selected}
-              onChange={(event) => onSelect(server.id, event.target.checked)}
-              aria-label={`Select ${server.hostname}`}
-              className="h-4 w-4 rounded border-border"
-            />
-          </label>
-          <div className="p-2 bg-primary/10 rounded-lg">
-            <Server className="h-5 w-5 text-primary" />
-          </div>
-          <div>
-            <Link
-              href={`/dashboard/servers/${server.id}`}
-              className="font-semibold text-foreground hover:text-primary transition-colors"
+      <div
+        className={cn(
+          'transition duration-200',
+          isRemovalPending && 'pointer-events-none blur-[1px] opacity-55',
+        )}
+      >
+        <div className="flex items-start justify-between mb-4">
+          <div className="flex items-center gap-3">
+            <label
+              className={cn(
+                'mt-0.5 flex h-5 w-5 cursor-pointer items-center justify-center',
+                isRemovalPending && 'cursor-not-allowed',
+              )}
             >
-              {server.name}
-            </Link>
-            <p className="text-sm text-muted-foreground">{server.hostname}</p>
-            {clientName && (
-              <p className="text-xs text-muted-foreground mt-1">
-                Client: {clientName}
+              <input
+                type="checkbox"
+                checked={selected}
+                disabled={isRemovalPending}
+                onChange={(event) => onSelect(server.id, event.target.checked)}
+                aria-label={`Select ${server.hostname}`}
+                className="h-4 w-4 rounded border-border disabled:cursor-not-allowed disabled:opacity-60"
+              />
+            </label>
+            <div className="p-2 bg-primary/10 rounded-lg">
+              <Server className="h-5 w-5 text-primary" />
+            </div>
+            <div>
+              <Link
+                href={`/dashboard/servers/${server.id}`}
+                className="font-semibold text-foreground hover:text-primary transition-colors"
+              >
+                {server.name}
+              </Link>
+              <p className="text-sm text-muted-foreground">
+                {server.hostname}
               </p>
+              {clientName && (
+                <p className="text-xs text-muted-foreground mt-1">
+                  Client: {clientName}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen(!menuOpen)}
+              disabled={isRemovalPending}
+              className="p-1 hover:bg-muted rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <MoreVertical className="h-4 w-4 text-muted-foreground" />
+            </button>
+            {menuOpen && (
+              <div className="absolute right-0 mt-1 w-40 bg-card border border-border rounded-lg shadow-lg z-10">
+                <button
+                  onClick={() => {
+                    onTest(server.id)
+                    setMenuOpen(false)
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  Test Connection
+                </button>
+                <Link
+                  href={`/dashboard/servers/${server.id}`}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                >
+                  <Settings className="h-4 w-4" />
+                  Configure
+                </Link>
+                <button
+                  onClick={() => {
+                    onBootstrap(server.id)
+                    setMenuOpen(false)
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
+                >
+                  <Wrench className="h-4 w-4" />
+                  Bootstrap
+                </button>
+                <button
+                  onClick={() => {
+                    onDelete(server)
+                    setMenuOpen(false)
+                  }}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {isManagedCloudProvider(server.provider)
+                    ? 'Deprovision'
+                    : 'Delete'}
+                </button>
+              </div>
             )}
           </div>
         </div>
-        <div className="relative">
-          <button
-            onClick={() => setMenuOpen(!menuOpen)}
-            className="p-1 hover:bg-muted rounded-lg transition-colors"
+
+        <div className="flex items-center gap-2 mb-4">
+          <StatusBadge status={server.status} />
+          <span className="text-xs text-muted-foreground">
+            IPv4: {server.ipAddress}
+          </span>
+        </div>
+
+        {sshConfig?.ipv6Address || nameservers.length > 0 ? (
+          <div className="mb-4 space-y-1 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            {sshConfig?.ipv6Address ? (
+              <p className="truncate">IPv6: {sshConfig.ipv6Address}</p>
+            ) : null}
+            {nameservers.length > 0 ? (
+              <p className="truncate">
+                NS:{' '}
+                {nameservers.map((nameserver) => nameserver.host).join(', ')}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {hasStatusMessage && (
+          <div
+            className={`mb-4 rounded-lg border px-3 py-2 text-xs ${
+              hasWarningStatus
+                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                : 'border-destructive/20 bg-destructive/5 text-destructive'
+            }`}
+            title={server.errorMessage}
           >
-            <MoreVertical className="h-4 w-4 text-muted-foreground" />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 mt-1 w-40 bg-card border border-border rounded-lg shadow-lg z-10">
-              <button
-                onClick={() => {
-                  onTest(server.id)
-                  setMenuOpen(false)
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
-              >
-                <RefreshCw className="h-4 w-4" />
-                Test Connection
-              </button>
-              <Link
-                href={`/dashboard/servers/${server.id}`}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
-              >
-                <Settings className="h-4 w-4" />
-                Configure
-              </Link>
-              <button
-                onClick={() => {
-                  onBootstrap(server.id)
-                  setMenuOpen(false)
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-foreground hover:bg-muted transition-colors"
-              >
-                <Wrench className="h-4 w-4" />
-                Bootstrap
-              </button>
-              <button
-                onClick={() => {
-                  onDelete(server)
-                  setMenuOpen(false)
-                }}
-                className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
-              >
-                <Trash2 className="h-4 w-4" />
-                {isManagedCloudProvider(server.provider)
-                  ? 'Deprovision'
-                  : 'Delete'}
-              </button>
+            {server.errorMessage}
+          </div>
+        )}
+
+        <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border">
+          <div className="text-center">
+            <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+              <Globe className="h-3.5 w-3.5" />
             </div>
-          )}
+            <p className="text-lg font-semibold text-foreground">
+              {toCount(server.domainCount)}
+            </p>
+            <p className="text-xs text-muted-foreground">Domains</p>
+          </div>
+          <div className="text-center">
+            <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+              <Mail className="h-3.5 w-3.5" />
+            </div>
+            <p className="text-lg font-semibold text-foreground">
+              {toCount(server.inboxCount)}
+            </p>
+            <p className="text-xs text-muted-foreground">Inboxes</p>
+          </div>
+          <div className="text-center">
+            <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
+              <Server className="h-3.5 w-3.5" />
+            </div>
+            <p className="text-lg font-semibold text-foreground">
+              {toCount(server.ipCount)}
+            </p>
+            <p className="text-xs text-muted-foreground">IPs</p>
+          </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 mb-4">
-        <StatusBadge status={server.status} />
-        <span className="text-xs text-muted-foreground">
-          IPv4: {server.ipAddress}
-        </span>
-      </div>
-
-      {sshConfig?.ipv6Address || nameservers.length > 0 ? (
-        <div className="mb-4 space-y-1 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
-          {sshConfig?.ipv6Address ? (
-            <p className="truncate">IPv6: {sshConfig.ipv6Address}</p>
-          ) : null}
-          {nameservers.length > 0 ? (
-            <p className="truncate">
-              NS: {nameservers.map((nameserver) => nameserver.host).join(', ')}
-            </p>
-          ) : null}
+      {isRemovalPending ? (
+        <div
+          className="absolute inset-0 z-20 flex items-center justify-center bg-card/55 backdrop-blur-[1px]"
+          aria-label={
+            isManagedCloudProvider(server.provider)
+              ? `Deprovisioning ${server.hostname}`
+              : `Deleting ${server.hostname}`
+          }
+        >
+          <div className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-background/90 shadow-sm">
+            <Loader2 className="h-6 w-6 animate-spin text-primary" />
+          </div>
         </div>
       ) : null}
-
-      {hasStatusMessage && (
-        <div
-          className={`mb-4 rounded-lg border px-3 py-2 text-xs ${
-            hasWarningStatus
-              ? 'border-amber-200 bg-amber-50 text-amber-800'
-              : 'border-destructive/20 bg-destructive/5 text-destructive'
-          }`}
-          title={server.errorMessage}
-        >
-          {server.errorMessage}
-        </div>
-      )}
-
-      <div className="grid grid-cols-3 gap-4 pt-4 border-t border-border">
-        <div className="text-center">
-          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
-            <Globe className="h-3.5 w-3.5" />
-          </div>
-          <p className="text-lg font-semibold text-foreground">
-            {toCount(server.domainCount)}
-          </p>
-          <p className="text-xs text-muted-foreground">Domains</p>
-        </div>
-        <div className="text-center">
-          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
-            <Mail className="h-3.5 w-3.5" />
-          </div>
-          <p className="text-lg font-semibold text-foreground">
-            {toCount(server.inboxCount)}
-          </p>
-          <p className="text-xs text-muted-foreground">Inboxes</p>
-        </div>
-        <div className="text-center">
-          <div className="flex items-center justify-center gap-1 text-muted-foreground mb-1">
-            <Server className="h-3.5 w-3.5" />
-          </div>
-          <p className="text-lg font-semibold text-foreground">
-            {toCount(server.ipCount)}
-          </p>
-          <p className="text-xs text-muted-foreground">IPs</p>
-        </div>
-      </div>
     </div>
   )
 }
@@ -286,6 +322,7 @@ export default function ServersPage() {
   const [clientFilter, setClientFilter] = useState('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteTargets, setDeleteTargets] = useState<ServerType[]>([])
+  const [removingServerIds, setRemovingServerIds] = useState<string[]>([])
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
   const { data: servers, isLoading } = useServers(selectedClientId)
   const { data: clients } = useClients()
@@ -314,10 +351,8 @@ export default function ServersPage() {
   const allVisibleSelected =
     visibleServerIds.length > 0 &&
     selectedVisibleIds.length === visibleServerIds.length
-  const anyDeletionPending =
-    deleteServer.isPending || deprovisionMailServer.isPending
-
   const handleSelectOne = (id: string, selected: boolean) => {
+    if (removingServerIds.includes(id)) return
     setSelectedIds((current) =>
       selected
         ? [...new Set([...current, id])]
@@ -326,7 +361,11 @@ export default function ServersPage() {
   }
 
   const handleSelectAll = (selected: boolean) => {
-    setSelectedIds(selected ? visibleServerIds : [])
+    setSelectedIds(
+      selected
+        ? visibleServerIds.filter((id) => !removingServerIds.includes(id))
+        : [],
+    )
   }
 
   const openDeleteModal = (targets: ServerType[]) => {
@@ -334,8 +373,15 @@ export default function ServersPage() {
   }
 
   const handleDeleteConfirmed = async (targets: ServerType[]) => {
+    const targetIds = targets.map((server) => server.id)
     let successCount = 0
     const failed: Array<{ id: string; message: string }> = []
+
+    setDeleteTargets([])
+    setSelectedIds((current) =>
+      current.filter((id) => !targetIds.includes(id)),
+    )
+    setRemovingServerIds((current) => [...new Set([...current, ...targetIds])])
 
     for (const server of targets) {
       try {
@@ -366,7 +412,9 @@ export default function ServersPage() {
       }
     }
 
-    setDeleteTargets([])
+    setRemovingServerIds((current) =>
+      current.filter((id) => !targetIds.includes(id)),
+    )
     setSelectedIds(failed.map((item) => item.id))
 
     if (successCount > 0) {
@@ -536,6 +584,7 @@ export default function ServersPage() {
                   server.clientId ? clientMap.get(server.clientId) : undefined
                 }
                 selected={selectedIds.includes(server.id)}
+                isRemovalPending={removingServerIds.includes(server.id)}
                 onSelect={handleSelectOne}
                 onDelete={(target) => openDeleteModal([target])}
                 onTest={handleTest}
@@ -588,7 +637,7 @@ export default function ServersPage() {
           isOpen={deleteTargets.length > 0}
           onClose={() => setDeleteTargets([])}
           servers={deleteTargets}
-          isPending={anyDeletionPending}
+          isPending={false}
           onConfirm={handleDeleteConfirmed}
         />
       </div>

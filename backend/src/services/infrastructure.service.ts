@@ -1151,6 +1151,18 @@ const deletePlatformRecords = async (
   return steps
 }
 
+const summarizeFailedSteps = (
+  label: string,
+  steps: Array<{ success: boolean; target: string; error?: string }>,
+) => {
+  const failures = steps.filter((step) => !step.success)
+  if (failures.length === 0) return null
+
+  return `${label}: ${failures
+    .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+    .join('; ')}`
+}
+
 export const publishPlatformARecord = async (
   organizationId: string,
   hostname: string,
@@ -2996,11 +3008,30 @@ export const deprovisionHetznerMailServer = async (
     }
     if (nameservers.length > 0) {
       await updateJob({ currentStep: 'removing_nameserver_automation' })
-      nameserverAutomation = await deprovisionNameserverAutomation({
-        organizationId: data.organizationId,
-        hostname: server.hostname,
-        nameservers,
-      })
+      try {
+        nameserverAutomation = await deprovisionNameserverAutomation({
+          organizationId: data.organizationId,
+          hostname: server.hostname,
+          nameservers,
+        })
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'unknown error'
+        warnings.push(`Nameserver automation cleanup failed: ${message}`)
+        logger.warn(
+          {
+            organizationId: data.organizationId,
+            serverId: server.id,
+            hostname: server.hostname,
+            error,
+          },
+          'Hetzner nameserver automation cleanup failed during deprovision; continuing with inventory cleanup',
+        )
+        nameserverAutomation = {
+          skipped: true,
+          reason: `Nameserver automation cleanup failed: ${message}`,
+        }
+      }
     }
 
     await updateJob({ currentStep: 'removing_platform_dns' })
@@ -3016,12 +3047,20 @@ export const deprovisionHetznerMailServer = async (
           : []),
       ]),
     ])
-    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
-    if (platformDnsFailures.length > 0) {
-      throw new Error(
-        `Platform DNS cleanup failed: ${platformDnsFailures
-          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
-          .join('; ')}`,
+    const platformDnsWarning = summarizeFailedSteps(
+      'Platform DNS cleanup failed',
+      platformDnsSteps,
+    )
+    if (platformDnsWarning) {
+      warnings.push(platformDnsWarning)
+      logger.warn(
+        {
+          organizationId: data.organizationId,
+          serverId: server.id,
+          hostname: server.hostname,
+          platformDnsSteps,
+        },
+        'Hetzner platform DNS cleanup failed during deprovision; continuing with inventory cleanup',
       )
     }
 
@@ -3210,11 +3249,30 @@ export const deprovisionVultrMailServer = async (
     }
     if (nameservers.length > 0) {
       await updateJob({ currentStep: 'removing_nameserver_automation' })
-      nameserverAutomation = await deprovisionNameserverAutomation({
-        organizationId: data.organizationId,
-        hostname: server.hostname,
-        nameservers,
-      })
+      try {
+        nameserverAutomation = await deprovisionNameserverAutomation({
+          organizationId: data.organizationId,
+          hostname: server.hostname,
+          nameservers,
+        })
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'unknown error'
+        warnings.push(`Nameserver automation cleanup failed: ${message}`)
+        logger.warn(
+          {
+            organizationId: data.organizationId,
+            serverId: server.id,
+            hostname: server.hostname,
+            error,
+          },
+          'Vultr nameserver automation cleanup failed during deprovision; continuing with inventory cleanup',
+        )
+        nameserverAutomation = {
+          skipped: true,
+          reason: `Nameserver automation cleanup failed: ${message}`,
+        }
+      }
     }
 
     await updateJob({ currentStep: 'removing_platform_dns' })
@@ -3230,12 +3288,20 @@ export const deprovisionVultrMailServer = async (
           : []),
       ]),
     ])
-    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
-    if (platformDnsFailures.length > 0) {
-      throw new Error(
-        `Platform DNS cleanup failed: ${platformDnsFailures
-          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
-          .join('; ')}`,
+    const platformDnsWarning = summarizeFailedSteps(
+      'Platform DNS cleanup failed',
+      platformDnsSteps,
+    )
+    if (platformDnsWarning) {
+      warnings.push(platformDnsWarning)
+      logger.warn(
+        {
+          organizationId: data.organizationId,
+          serverId: server.id,
+          hostname: server.hostname,
+          platformDnsSteps,
+        },
+        'Vultr platform DNS cleanup failed during deprovision; continuing with inventory cleanup',
       )
     }
 
@@ -4030,11 +4096,30 @@ export const deprovisionContaboMailServer = async (
     }
     if (nameservers.length > 0) {
       await updateJob({ currentStep: 'removing_nameserver_automation' })
-      nameserverAutomation = await deprovisionNameserverAutomation({
-        organizationId: data.organizationId,
-        hostname: server.hostname,
-        nameservers,
-      })
+      try {
+        nameserverAutomation = await deprovisionNameserverAutomation({
+          organizationId: data.organizationId,
+          hostname: server.hostname,
+          nameservers,
+        })
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'unknown error'
+        warnings.push(`Nameserver automation cleanup failed: ${message}`)
+        logger.warn(
+          {
+            organizationId: data.organizationId,
+            serverId: server.id,
+            hostname: server.hostname,
+            error,
+          },
+          'Contabo nameserver automation cleanup failed during deprovision; continuing with inventory cleanup',
+        )
+        nameserverAutomation = {
+          skipped: true,
+          reason: `Nameserver automation cleanup failed: ${message}`,
+        }
+      }
     }
 
     await updateJob({ currentStep: 'removing_platform_dns' })
@@ -4054,12 +4139,20 @@ export const deprovisionContaboMailServer = async (
       ],
       platformZoneForHostname(server.hostname),
     )
-    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
-    if (platformDnsFailures.length > 0) {
-      throw new Error(
-        `Platform DNS cleanup failed: ${platformDnsFailures
-          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
-          .join('; ')}`,
+    const platformDnsWarning = summarizeFailedSteps(
+      'Platform DNS cleanup failed',
+      platformDnsSteps,
+    )
+    if (platformDnsWarning) {
+      warnings.push(platformDnsWarning)
+      logger.warn(
+        {
+          organizationId: data.organizationId,
+          serverId: server.id,
+          hostname: server.hostname,
+          platformDnsSteps,
+        },
+        'Contabo platform DNS cleanup failed during deprovision; continuing with inventory cleanup',
       )
     }
 

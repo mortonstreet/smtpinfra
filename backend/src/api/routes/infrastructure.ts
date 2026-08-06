@@ -8,10 +8,12 @@ import {
 import {
   CreateDeliverabilitySignalRequestSchema,
   DeprovisionHetznerMailServerRequestSchema,
+  DeprovisionMailServerRequestSchema,
   EnsureClientDnsNamespaceRequestSchema,
   GetProvisioningJobRequestSchema,
   ListDnsTargetsRequestSchema,
   ListInfrastructureProvidersRequestSchema,
+  ProvisionMailServerRequestSchema,
   ListProvisioningJobsRequestSchema,
   ProvisionHetznerMailServerRequestSchema,
   UpsertDnsTargetRequestSchema,
@@ -21,12 +23,14 @@ import {
 import {
   createDeliverabilitySignalController,
   deprovisionHetznerMailServerController,
+  deprovisionMailServerController,
   ensureClientDnsNamespaceController,
   getProvisioningJobController,
   listDnsTargetsController,
   listInfrastructureProvidersController,
   listProvisioningJobsController,
   provisionHetznerMailServerController,
+  provisionMailServerController,
   upsertDnsTargetController,
   upsertInfrastructureProviderController,
   verifyInfrastructureProviderController,
@@ -91,11 +95,27 @@ router.post(
 )
 
 router.post(
+  '/:organizationId/provision/mail-server',
+  withBetterAuth,
+  validateAndMerge(ProvisionMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(provisionMailServerController),
+)
+
+router.post(
   '/:organizationId/deprovision/hetzner-mail-server',
   withBetterAuth,
   validateAndMerge(DeprovisionHetznerMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deprovisionHetznerMailServerController),
+)
+
+router.post(
+  '/:organizationId/deprovision/mail-server',
+  withBetterAuth,
+  validateAndMerge(DeprovisionMailServerRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(deprovisionMailServerController),
 )
 
 router.get(

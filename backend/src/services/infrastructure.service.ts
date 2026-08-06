@@ -1,8 +1,12 @@
 import { config } from '@/config'
 import * as cloudflare from '@/integrations/cloudflare.integration'
+import * as contabo from '@/integrations/contabo.integration'
 import * as hetzner from '@/integrations/hetzner.integration'
+import * as ovhcloud from '@/integrations/ovhcloud.integration'
 import * as porkbun from '@/integrations/porkbun.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
+import * as rarecloud from '@/integrations/rarecloud.integration'
+import * as vultr from '@/integrations/vultr.integration'
 import * as infrastructureRepository from '@/repositories/infrastructure.repository'
 import * as clientRepository from '@/repositories/client.repository'
 import * as serverRepository from '@/repositories/server.repository'
@@ -10,8 +14,9 @@ import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import { createLog } from '@/repositories/log.repository'
-import { addIpBlacklistCheck } from '@/queues'
+import { addContaboMailServerProvision, addIpBlacklistCheck } from '@/queues'
 import { decryptSecret, encryptSecret } from '@/lib/secrets'
+import { derivePublicSshKeyFromPrivateKey } from '@/lib/ssh-keys'
 import logger from '@/lib/logger'
 import {
   MAIL_HEALTH_SCRIPT,
@@ -23,7 +28,9 @@ import type { SshTarget } from '@/integrations/ssh.integration'
 import type {
   CreateDeliverabilitySignalRequest,
   DeprovisionHetznerMailServerRequest,
+  DeprovisionMailServerRequest,
   ProvisionHetznerMailServerRequest,
+  ProvisionMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
 } from '@shared/types/src/requests/infrastructure'
@@ -31,10 +38,20 @@ import {
   buildDedicatedMailServerNameserverHosts,
   getAllowedHetznerLocationsForServerType,
   normalizeHetznerLocationForServerType,
+  CONTABO_DEFAULT_IMAGE_NAME,
+  CONTABO_DEFAULT_PRODUCT,
+  normalizeContaboPeriod,
+  normalizeContaboRegion,
   HETZNER_LOCATION_DETAILS,
   HETZNER_MAIL_SERVER_TYPES,
+  SERVER_LAUNCH_PROVIDER_DETAILS,
+  type ContaboContractPeriod,
+  type ContaboMailServerProduct,
+  type ContaboRegion,
+  type InfrastructureProviderId,
   type HetznerLocationId,
   type HetznerMailServerType,
+  type ServerLaunchProviderId,
 } from '@shared/types'
 import type {
   DBClientDnsNamespace,
@@ -56,7 +73,7 @@ type ClientNameserver = {
   ipv6?: string
 }
 
-type InfrastructureProviderName = 'hetzner' | 'cloudflare' | 'porkbun'
+type InfrastructureProviderName = InfrastructureProviderId
 type InfrastructureProviderSource = 'settings' | 'environment'
 type ResolvedInfrastructureProvider = DBInfrastructureProvider & {
   source: InfrastructureProviderSource
@@ -67,6 +84,10 @@ const DEFAULT_IMAP_PORT = 993
 const ENV_PROVIDER_DATE = new Date(0)
 const ENV_PROVIDER_IDS = {
   hetzner: 'env:hetzner',
+  contabo: 'env:contabo',
+  vultr: 'env:vultr',
+  rarecloud: 'env:rarecloud',
+  ovhcloud: 'env:ovhcloud',
   cloudflare: 'env:cloudflare',
   porkbun: 'env:porkbun',
 } satisfies Record<InfrastructureProviderName, string>
@@ -158,10 +179,17 @@ const compactRecord = (record: Record<string, unknown>) =>
     }),
   ) as Record<string, unknown>
 
+function platformZoneForHostname(hostname: string) {
+  const normalized = normalizeHost(hostname)
+  const firstDot = normalized.indexOf('.')
+  if (firstDot < 0) return config.platformDns.zone
+  return normalized.slice(firstDot + 1)
+}
+
 function assertProvisioningHostnameInPlatformZone(hostname: string) {
   if (!hostname.endsWith(platformZoneSuffix)) {
     throw new Error(
-      `Provisioned Hetzner mail server hostnames must stay inside ${config.platformDns.zone}`,
+      `Provisioned mail server hostnames must stay inside ${config.platformDns.zone}`,
     )
   }
 }
@@ -205,6 +233,38 @@ function buildEnvProvider(
     }
   }
 
+  if (providerName === 'contabo') {
+    const providerConfig = config.infrastructureProviders.contabo
+    if (
+      !providerConfig.clientId ||
+      !providerConfig.clientSecret ||
+      !providerConfig.apiUser ||
+      !providerConfig.apiPassword
+    ) {
+      return undefined
+    }
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(
+        JSON.stringify({
+          clientId: providerConfig.clientId,
+          clientSecret: providerConfig.clientSecret,
+          apiUser: providerConfig.apiUser,
+          apiPassword: providerConfig.apiPassword,
+        }),
+      ),
+      config: compactRecord({
+        defaultProductId: providerConfig.defaultProductId,
+        defaultRegion: providerConfig.defaultRegion,
+        defaultImageId: providerConfig.defaultImageId,
+        defaultPeriod: providerConfig.defaultPeriod,
+        defaultSshKeyIds: providerConfig.defaultSshKeyIds,
+        provisionPublicKeys: providerConfig.provisionPublicKeys,
+      }),
+    }
+  }
+
   if (providerName === 'cloudflare') {
     const providerConfig = config.infrastructureProviders.cloudflare
     if (!providerConfig.apiKey) return undefined
@@ -217,6 +277,64 @@ function buildEnvProvider(
         zoneId: providerConfig.zoneId,
         zoneName: providerConfig.zoneName,
         ttl: providerConfig.ttl,
+      }),
+    }
+  }
+
+  if (providerName === 'vultr') {
+    const providerConfig = config.infrastructureProviders.vultr
+    if (!providerConfig.apiKey) return undefined
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(providerConfig.apiKey),
+      config: compactRecord({
+        defaultRegion: providerConfig.defaultRegion,
+        defaultPlan: providerConfig.defaultPlan,
+        defaultOsId: providerConfig.defaultOsId,
+        defaultSshKeyIds: providerConfig.defaultSshKeyIds,
+        provisionPublicKeys: providerConfig.provisionPublicKeys,
+      }),
+    }
+  }
+
+  if (providerName === 'rarecloud') {
+    const providerConfig = config.infrastructureProviders.rarecloud
+    if (!providerConfig.apiKey) return undefined
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(providerConfig.apiKey),
+      config: {},
+    }
+  }
+
+  if (providerName === 'ovhcloud') {
+    const providerConfig = config.infrastructureProviders.ovhcloud
+    if (
+      !providerConfig.applicationKey ||
+      !providerConfig.applicationSecret ||
+      !providerConfig.consumerKey
+    ) {
+      return undefined
+    }
+
+    return {
+      ...base,
+      encryptedApiKey: encryptSecret(
+        JSON.stringify({
+          applicationKey: providerConfig.applicationKey,
+          applicationSecret: providerConfig.applicationSecret,
+          consumerKey: providerConfig.consumerKey,
+        }),
+      ),
+      config: compactRecord({
+        endpoint: providerConfig.endpoint,
+        projectId: providerConfig.projectId,
+        defaultRegion: providerConfig.defaultRegion,
+        defaultFlavorId: providerConfig.defaultFlavorId,
+        defaultImageId: providerConfig.defaultImageId,
+        defaultSshKeyId: providerConfig.defaultSshKeyId,
       }),
     }
   }
@@ -329,10 +447,102 @@ const decryptPorkbunCredentials = (
   return { apiKey, secretApiKey }
 }
 
+const decryptContaboCredentials = (
+  provider: DBInfrastructureProvider,
+): contabo.ContaboCredentials => {
+  const decrypted = decryptSecret(provider.encryptedApiKey)
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(decrypted)
+  } catch {
+    parsed = null
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored Contabo credentials are invalid')
+  }
+
+  const record = parsed as Record<string, unknown>
+  const clientId = parseString(record.clientId)
+  const clientSecret = parseString(record.clientSecret)
+  const apiUser = parseString(record.apiUser)
+  const apiPassword = parseString(record.apiPassword)
+
+  if (!clientId || !clientSecret || !apiUser || !apiPassword) {
+    throw new Error('Stored Contabo credentials are incomplete')
+  }
+
+  return { clientId, clientSecret, apiUser, apiPassword }
+}
+
+const decryptOvhcloudCredentials = (
+  provider: DBInfrastructureProvider,
+): ovhcloud.OvhcloudCredentials => {
+  const decrypted = decryptSecret(provider.encryptedApiKey)
+  let parsed: unknown
+
+  try {
+    parsed = JSON.parse(decrypted)
+  } catch {
+    parsed = null
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Stored OVHcloud credentials are invalid')
+  }
+
+  const record = parsed as Record<string, unknown>
+  const applicationKey = parseString(record.applicationKey)
+  const applicationSecret = parseString(record.applicationSecret)
+  const consumerKey = parseString(record.consumerKey)
+  const providerConfig = parseRecord(provider.config)
+  const endpoint = parseString(providerConfig.endpoint)
+
+  if (!applicationKey || !applicationSecret || !consumerKey) {
+    throw new Error('Stored OVHcloud credentials are incomplete')
+  }
+
+  return {
+    applicationKey,
+    applicationSecret,
+    consumerKey,
+    endpoint,
+  }
+}
+
 function buildEncryptedProviderSecret(
   data: UpsertInfrastructureProviderRequest,
   existing?: DBInfrastructureProvider,
 ) {
+  if (data.provider === 'contabo') {
+    let existingCredentials: contabo.ContaboCredentials | undefined
+    if (existing?.encryptedApiKey) {
+      try {
+        existingCredentials = decryptContaboCredentials(existing)
+      } catch {
+        existingCredentials = undefined
+      }
+    }
+
+    const clientId = data.clientId?.trim() || existingCredentials?.clientId
+    const clientSecret =
+      data.clientSecret?.trim() || existingCredentials?.clientSecret
+    const apiUser = data.apiUser?.trim() || existingCredentials?.apiUser
+    const apiPassword =
+      data.apiPassword?.trim() || existingCredentials?.apiPassword
+
+    if (!clientId || !clientSecret || !apiUser || !apiPassword) {
+      throw new Error(
+        'Contabo client ID, client secret, API user, and API password are all required',
+      )
+    }
+
+    return encryptSecret(
+      JSON.stringify({ clientId, clientSecret, apiUser, apiPassword }),
+    )
+  }
+
   if (data.provider === 'porkbun') {
     const existingCredentials = existing?.encryptedApiKey
       ? decryptPorkbunCredentials(existing)
@@ -346,6 +556,32 @@ function buildEncryptedProviderSecret(
     }
 
     return encryptSecret(JSON.stringify({ apiKey, secretApiKey }))
+  }
+
+  if (data.provider === 'ovhcloud') {
+    const existingCredentials = existing?.encryptedApiKey
+      ? decryptOvhcloudCredentials(existing)
+      : undefined
+    const applicationKey =
+      data.apiKey?.trim() || existingCredentials?.applicationKey
+    const applicationSecret =
+      data.secretApiKey?.trim() || existingCredentials?.applicationSecret
+    const consumerKey =
+      parseString(data.config?.consumerKey) || existingCredentials?.consumerKey
+
+    if (!applicationKey || !applicationSecret || !consumerKey) {
+      throw new Error(
+        'OVHcloud application key, application secret, and consumer key are required',
+      )
+    }
+
+    return encryptSecret(
+      JSON.stringify({
+        applicationKey,
+        applicationSecret,
+        consumerKey,
+      }),
+    )
   }
 
   if (data.apiKey?.trim()) {
@@ -632,6 +868,20 @@ export const verifyProvider = async (
 
   if (provider.provider === 'hetzner') {
     result = await hetzner.verifyApiKey(decryptSecret(provider.encryptedApiKey))
+  } else if (provider.provider === 'contabo') {
+    result = await contabo.verifyCredentials(
+      decryptContaboCredentials(provider),
+    )
+  } else if (provider.provider === 'vultr') {
+    result = await vultr.verifyApiKey(decryptSecret(provider.encryptedApiKey))
+  } else if (provider.provider === 'rarecloud') {
+    result = await rarecloud.verifyApiToken(
+      decryptSecret(provider.encryptedApiKey),
+    )
+  } else if (provider.provider === 'ovhcloud') {
+    result = await ovhcloud.verifyCredentials(
+      decryptOvhcloudCredentials(provider),
+    )
   } else if (provider.provider === 'cloudflare') {
     const providerConfig = parseRecord(provider.config)
     const tokenResult = await cloudflare.verifyApiToken(
@@ -852,6 +1102,7 @@ const publishPlatformRecords = async (
 const deletePlatformRecords = async (
   organizationId: string,
   rrsets: Array<Pick<powerdns.PdnsRRSet, 'name' | 'type'>>,
+  zoneNameOverride?: string,
 ) => {
   const targets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (targets.length === 0) {
@@ -865,7 +1116,7 @@ const deletePlatformRecords = async (
     ]
   }
 
-  const zoneName = config.platformDns.zone
+  const zoneName = zoneNameOverride ?? config.platformDns.zone
   const steps = []
 
   for (const dnsTarget of targets) {
@@ -1088,12 +1339,14 @@ async function getRequiredActiveProvider(
   return provider
 }
 
-async function assertHetznerMailServerPreflight({
+async function assertManagedMailServerPreflight({
   organizationId,
   provisionNameservers,
+  providerLabel,
 }: {
   organizationId: string
   provisionNameservers: boolean
+  providerLabel: string
 }) {
   if (provisionNameservers) {
     await getRequiredActiveProvider(organizationId, 'porkbun')
@@ -1102,9 +1355,23 @@ async function assertHetznerMailServerPreflight({
   const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
   if (dnsTargets.length === 0) {
     throw new Error(
-      'No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a Hetzner mail server.',
+      `No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a ${providerLabel} mail server.`,
     )
   }
+}
+
+async function assertHetznerMailServerPreflight({
+  organizationId,
+  provisionNameservers,
+}: {
+  organizationId: string
+  provisionNameservers: boolean
+}) {
+  await assertManagedMailServerPreflight({
+    organizationId,
+    provisionNameservers,
+    providerLabel: 'Hetzner',
+  })
 }
 
 async function provisionNameserverAutomation({
@@ -1120,10 +1387,6 @@ async function provisionNameserverAutomation({
   publicIpv6?: string | null
   nameservers: ClientNameserver[]
 }) {
-  const porkbunProvider = await getRequiredActiveProvider(
-    organizationId,
-    'porkbun',
-  )
   const dnsHostnames = [
     normalizeHost(hostname),
     ...nameservers.map((nameserver) => normalizeHost(nameserver.host)),
@@ -1191,33 +1454,64 @@ async function provisionNameserverAutomation({
     }
   }
 
-  const porkbunConfig = parseRecord(porkbunProvider.config)
-  const porkbunDomain =
-    parseString(porkbunConfig.domain, config.platformDns.zone) ??
-    config.platformDns.zone
-  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
-  const glueRecords = []
-  const glueIps = [publicIp, publicIpv6].filter((ip): ip is string =>
-    Boolean(ip),
-  )
+  const porkbunProvider = await resolveActiveProvider(organizationId, 'porkbun')
+  let porkbunResult:
+    | { skipped: true; reason: string }
+    | {
+        domain: string
+        failed?: true
+        error?: string
+        glueRecords: Array<Awaited<ReturnType<typeof porkbun.ensureGlueRecord>>>
+      }
 
-  for (const nameserver of nameservers) {
-    glueRecords.push(
-      await porkbun.ensureGlueRecord(
-        porkbunCredentials,
-        porkbunDomain,
-        nameserver.host,
-        glueIps,
-      ),
+  if (porkbunProvider) {
+    const porkbunConfig = parseRecord(porkbunProvider.config)
+    const porkbunDomain =
+      parseString(porkbunConfig.domain, config.platformDns.zone) ??
+      config.platformDns.zone
+    const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+    const glueRecords = []
+    const glueIps = [publicIp, publicIpv6].filter((ip): ip is string =>
+      Boolean(ip),
     )
+
+    try {
+      for (const nameserver of nameservers) {
+        glueRecords.push(
+          await porkbun.ensureGlueRecord(
+            porkbunCredentials,
+            porkbunDomain,
+            nameserver.host,
+            glueIps,
+          ),
+        )
+      }
+
+      porkbunResult = { domain: porkbunDomain, glueRecords }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      logger.warn(
+        { porkbunDomain, hostname, error },
+        'Porkbun glue records could not be created; continuing without them',
+      )
+      porkbunResult = {
+        domain: porkbunDomain,
+        failed: true,
+        error: `Registrar glue records could not be created for ${porkbunDomain} (${message}). Delegation still resolves without them because the nameservers live in the platform zone, but create them by hand if a registry requires host objects.`,
+        glueRecords,
+      }
+    }
+  } else {
+    porkbunResult = {
+      skipped: true,
+      reason:
+        'No active Porkbun provider configured; registrar glue records were not created. Set them at the registrar by hand if these nameservers are to be delegated to.',
+    }
   }
 
   return {
     cloudflare: cloudflareResult,
-    porkbun: {
-      domain: porkbunDomain,
-      glueRecords,
-    },
+    porkbun: porkbunResult,
   }
 }
 
@@ -1298,35 +1592,61 @@ async function deprovisionNameserverAutomation({
     }
   }
 
-  if (!porkbunProvider) {
-    throw new Error(
-      'Active porkbun provider not found for nameserver glue cleanup',
-    )
-  }
+  let porkbunResult:
+    | { skipped: true; reason: string }
+    | {
+        domain: string
+        failed?: true
+        error?: string
+        glueRecords: Array<
+          Awaited<ReturnType<typeof porkbun.deleteGlueRecordIfPresent>>
+        >
+      }
 
-  const porkbunConfig = parseRecord(porkbunProvider.config)
-  const porkbunDomain =
-    parseString(porkbunConfig.domain, config.platformDns.zone) ??
-    config.platformDns.zone
-  const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
-  const glueRecords = []
+  if (porkbunProvider) {
+    const porkbunConfig = parseRecord(porkbunProvider.config)
+    const porkbunDomain =
+      parseString(porkbunConfig.domain, config.platformDns.zone) ??
+      config.platformDns.zone
+    const porkbunCredentials = decryptPorkbunCredentials(porkbunProvider)
+    const glueRecords = []
 
-  for (const nameserver of nameservers) {
-    glueRecords.push(
-      await porkbun.deleteGlueRecordIfPresent(
-        porkbunCredentials,
-        porkbunDomain,
-        nameserver.host,
-      ),
-    )
+    try {
+      for (const nameserver of nameservers) {
+        glueRecords.push(
+          await porkbun.deleteGlueRecordIfPresent(
+            porkbunCredentials,
+            porkbunDomain,
+            nameserver.host,
+          ),
+        )
+      }
+
+      porkbunResult = { domain: porkbunDomain, glueRecords }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unknown error'
+      logger.warn(
+        { porkbunDomain, hostname, error },
+        'Porkbun glue records could not be removed; continuing with teardown',
+      )
+      porkbunResult = {
+        domain: porkbunDomain,
+        failed: true,
+        error: `Registrar glue records could not be removed for ${porkbunDomain} (${message}). Remove them by hand; they point at an address that is no longer serving DNS.`,
+        glueRecords,
+      }
+    }
+  } else {
+    porkbunResult = {
+      skipped: true,
+      reason:
+        'No active Porkbun provider configured; registrar glue records were not removed.',
+    }
   }
 
   return {
     cloudflare: cloudflareResult,
-    porkbun: {
-      domain: porkbunDomain,
-      glueRecords,
-    },
+    porkbun: porkbunResult,
   }
 }
 
@@ -2076,6 +2396,512 @@ export const provisionHetznerMailServer = async (
   }
 }
 
+function resolveVultrProvisionOptions(
+  data: ProvisionMailServerRequest,
+  providerConfig: Record<string, unknown>,
+) {
+  const providerDetails = SERVER_LAUNCH_PROVIDER_DETAILS.vultr
+  const allowedPlans = new Set<string>(
+    providerDetails.builds.map((build) => build.id),
+  )
+  const configuredDefaultPlan = parseString(providerConfig.defaultPlan)
+  const plan =
+    data.buildId ||
+    (configuredDefaultPlan && allowedPlans.has(configuredDefaultPlan)
+      ? configuredDefaultPlan
+      : undefined) ||
+    providerDetails.builds[0].id
+
+  if (!allowedPlans.has(plan)) {
+    throw new Error(
+      `Automated Vultr mail provisioning only supports these lean builds: ${[
+        ...allowedPlans,
+      ].join(', ')}`,
+    )
+  }
+
+  const region =
+    data.region ||
+    data.location ||
+    parseString(providerConfig.defaultRegion) ||
+    'ewr'
+  const configuredOsId = parseNumber(providerConfig.defaultOsId)
+  const sshKeyIds =
+    data.sshKeyIds.length > 0
+      ? data.sshKeyIds
+      : parseStringArray(providerConfig.defaultSshKeyIds)
+  const configuredProvisionPublicKeys = parseStringArray(
+    providerConfig.provisionPublicKeys,
+  ).map((publicKey) => String(publicKey))
+
+  return {
+    plan,
+    region,
+    configuredOsId,
+    sshKeyIds,
+    configuredProvisionPublicKeys,
+    build:
+      providerDetails.builds.find((build) => build.id === plan) ??
+      providerDetails.builds[0],
+  }
+}
+
+export const provisionVultrMailServer = async (
+  data: ProvisionMailServerRequest,
+) => {
+  const provider = data.providerId
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'vultr')
+
+  if (!provider) {
+    throw new Error('Active Vultr provider not found')
+  }
+  if (provider.provider !== 'vultr') {
+    throw new Error('Selected provider is not Vultr')
+  }
+
+  const client = await clientRepository.findById(
+    data.organizationId,
+    data.clientId,
+  )
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  let hostname: string
+  try {
+    hostname = await allocateHostname(
+      data.organizationId,
+      data.clientId,
+      data.hostname,
+      data.nameserverLabel,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+  const serverName = data.name || hostname
+  let job: DBProvisioningJob
+  try {
+    job = await infrastructureRepository.createProvisioningJob({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      infrastructureProviderId:
+        provider.source === 'settings' ? provider.id : null,
+      serverId: null,
+      type: 'vultr_mail_server',
+      status: 'running',
+      currentStep: 'creating_vultr_firewall',
+      input: {
+        name: serverName,
+        hostname,
+        nameserverLabel: data.nameserverLabel,
+        buildId: data.buildId,
+        region: data.region || data.location,
+        createFirewall: data.createFirewall,
+        provisionNameservers: data.provisionNameservers,
+        startAfterCreate: data.startAfterCreate,
+      },
+      result: {},
+      errorMessage: null,
+      startedAt: new Date(),
+      completedAt: null,
+    })
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(
+      data.organizationId,
+      job.id,
+      patch,
+    )
+
+  let vultrApiKey: string | null = null
+  let createdVultrInstanceId: string | null = null
+  let createdFirewallGroupId: string | null = null
+  let inventoryServerId: string | null = null
+
+  try {
+    if (!data.createFirewall) {
+      throw new Error(
+        'Managed Vultr mail firewall is required for automated mail server provisioning',
+      )
+    }
+    if (data.firewallId) {
+      throw new Error(
+        'Vultr mail provisioning currently creates its own managed firewall group so rule coverage can be verified',
+      )
+    }
+
+    await assertManagedMailServerPreflight({
+      organizationId: data.organizationId,
+      provisionNameservers: data.provisionNameservers,
+      providerLabel: 'Vultr',
+    })
+
+    const providerConfig = parseRecord(provider.config)
+    const {
+      plan,
+      region,
+      configuredOsId,
+      sshKeyIds,
+      configuredProvisionPublicKeys,
+      build,
+    } = resolveVultrProvisionOptions(data, providerConfig)
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    vultrApiKey = apiKey
+
+    await vultr.assertPlanAvailable(apiKey, plan, region)
+    const osId = await vultr.resolveUbuntu2404OsId(apiKey, configuredOsId)
+    const derivedProvisionPublicKey = derivePublicSshKeyFromPrivateKey(
+      config.ssh.provisionPrivateKey,
+    )
+    const fallbackProvisionPublicKeys = [
+      ...configuredProvisionPublicKeys,
+      ...(derivedProvisionPublicKey ? [derivedProvisionPublicKey] : []),
+    ]
+    const accountPublicKeys =
+      sshKeyIds.length > 0 || fallbackProvisionPublicKeys.length === 0
+        ? await vultr.getSshKeyPublicKeys(apiKey, sshKeyIds)
+        : []
+    const provisionPublicKeys =
+      accountPublicKeys.length > 0
+        ? accountPublicKeys
+        : fallbackProvisionPublicKeys
+    if (provisionPublicKeys.length === 0) {
+      throw new Error(
+        'At least one provisioning SSH public key is required for Vultr mail server provisioning. Add a Vultr SSH key or set VULTR_PROVISION_PUBLIC_KEYS / SSH_PROVISION_PUBLIC_KEYS.',
+      )
+    }
+
+    const namespace = await ensureClientDnsNamespace(
+      data.organizationId,
+      data.clientId,
+    )
+
+    const firewall = await vultr.createMailFirewall(
+      apiKey,
+      `${serverName}-mail`,
+    )
+    createdFirewallGroupId = firewall.id
+
+    await updateJob({
+      currentStep: 'creating_vultr_server',
+      result: {
+        firewall,
+        region,
+        plan,
+        osId,
+        sshKeyCount: provisionPublicKeys.length,
+      },
+    })
+
+    const createResponse = await vultr.createInstance(apiKey, {
+      region,
+      plan,
+      os_id: osId,
+      label: serverName,
+      hostname,
+      enable_ipv6: true,
+      activation_email: false,
+      firewall_group_id: firewall.id,
+      user_data: Buffer.from(
+        buildMailServerCloudInit(hostname, provisionPublicKeys),
+        'utf8',
+      ).toString('base64'),
+      ...(sshKeyIds.length > 0
+        ? { sshkey_id: sshKeyIds.map((identifier) => String(identifier)) }
+        : {}),
+      tags: [
+        'managed-by:smtpinfra',
+        'purpose:mail-server',
+        `client:${slugifyLabel(client.slug || client.name) || 'client'}`,
+      ],
+    })
+    const createdInstance = createResponse.instance
+    if (!createdInstance?.id) {
+      throw new Error('Vultr instance creation returned no instance id')
+    }
+    createdVultrInstanceId = createdInstance.id
+
+    await updateJob({
+      currentStep: 'waiting_for_vultr_server',
+      result: {
+        vultrInstanceId: createdInstance.id,
+        firewall,
+        region,
+        plan,
+        osId,
+      },
+    })
+    const liveServer = await vultr.waitForInstance(apiKey, createdInstance.id)
+
+    const publicIp = liveServer.main_ip
+    if (!publicIp) {
+      throw new Error(
+        'Vultr instance was created without a public IPv4 address',
+      )
+    }
+    const publicIpv6 = await vultr.getPrimaryIpv6(apiKey, liveServer)
+    if (!publicIpv6) {
+      throw new Error(
+        'Vultr instance was created without a public IPv6 address',
+      )
+    }
+
+    const existingHostname =
+      await serverRepository.findByHostnameGlobal(hostname)
+    if (existingHostname) {
+      throw new Error(`Server hostname ${hostname} is already reserved`)
+    }
+    const existingIp = await serverRepository.findByIpAddressGlobal(publicIp)
+    if (existingIp) {
+      throw new Error(`Server IP ${publicIp} is already assigned in inventory`)
+    }
+
+    const mailServerNameservers = data.provisionNameservers
+      ? buildMailServerNameservers(hostname, publicIp, publicIpv6)
+      : namespace.nameservers
+
+    await updateJob({
+      currentStep: 'configuring_rdns',
+      result: {
+        vultrInstanceId: liveServer.id,
+        publicIp,
+        publicIpv6,
+        firewall,
+        region,
+        plan,
+      },
+    })
+    await vultr.setIpv4ReverseDns(apiKey, liveServer.id, publicIp, hostname)
+    await vultr.setIpv6ReverseDns(apiKey, liveServer.id, publicIpv6, hostname)
+
+    let nameserverAutomation: Awaited<
+      ReturnType<typeof provisionNameserverAutomation>
+    > | null = null
+    if (data.provisionNameservers) {
+      await updateJob({ currentStep: 'configuring_nameservers' })
+      nameserverAutomation = await provisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname,
+        publicIp,
+        publicIpv6,
+        nameservers: mailServerNameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'publishing_platform_dns' })
+    const platformRrsets: powerdns.PdnsRRSet[] = [
+      powerdns.aRecord(normalizeHost(hostname), publicIp),
+      powerdns.aaaaRecord(normalizeHost(hostname), publicIpv6),
+    ]
+    for (const nameserver of mailServerNameservers) {
+      platformRrsets.push(
+        powerdns.aRecord(nameserver.host, nameserver.ip ?? publicIp),
+      )
+      if (nameserver.ipv6) {
+        platformRrsets.push(
+          powerdns.aaaaRecord(nameserver.host, nameserver.ipv6),
+        )
+      }
+    }
+    const platformDnsSteps = await publishPlatformRecords(
+      data.organizationId,
+      platformRrsets,
+      { conflictMode: 'error' },
+    )
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS publishing failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'creating_server_inventory' })
+    const server = await serverRepository.create({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      name: serverName,
+      hostname,
+      ipAddress: publicIp,
+      provider: 'vultr',
+      smtpConfig: {
+        host: hostname,
+        port: DEFAULT_SMTP_PORT,
+        secure: false,
+        tls: true,
+      },
+      imapConfig: null,
+      sshConfig: {
+        host: publicIp,
+        ipv6Address: publicIpv6,
+        port: 22,
+        username: 'provision',
+        providerInstanceId: liveServer.id,
+        firewallGroupId: firewall.id,
+        region,
+        plan,
+        dnsAuthority: data.provisionNameservers ? 'local' : 'shared',
+        mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
+        mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
+        nameservers: mailServerNameservers,
+      },
+      status: 'disconnected',
+    })
+    inventoryServerId = server.id
+
+    try {
+      const ipAddress = await reputationRepository.createIpAddress({
+        organizationId: data.organizationId,
+        serverId: server.id,
+        address: publicIp,
+      })
+      if (ipAddress) {
+        await addIpBlacklistCheck(data.organizationId, ipAddress.id)
+      }
+    } catch (error) {
+      logger.warn(
+        { error, serverId: server.id, ipAddress: publicIp },
+        'Failed to register newly provisioned Vultr IP for reputation checks',
+      )
+    }
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Vultr mail server "${serverName}" provisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId: data.clientId,
+        vultrInstanceId: liveServer.id,
+        publicIp,
+        publicIpv6,
+        hostname,
+        region,
+        plan,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      serverId: server.id,
+      completedAt: new Date(),
+      result: {
+        vultrInstanceId: liveServer.id,
+        publicIp,
+        publicIpv6,
+        hostname,
+        serverId: server.id,
+        firewall,
+        firewallRules: vultr.MAIL_SERVER_FIREWALL_RULES,
+        nameserverAutomation,
+        build,
+        region,
+        plan,
+        platformDnsSteps,
+        clientDnsNamespace: namespace,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server,
+      namespace,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    const rollbackSteps: string[] = []
+
+    if (createdVultrInstanceId && vultrApiKey && !inventoryServerId) {
+      try {
+        await vultr.deleteInstance(vultrApiKey, createdVultrInstanceId)
+        rollbackSteps.push(
+          `Deleted failed Vultr instance ${createdVultrInstanceId}`,
+        )
+      } catch (rollbackError) {
+        const detail =
+          rollbackError instanceof Error
+            ? rollbackError.message
+            : String(rollbackError)
+        rollbackSteps.push(
+          `Failed to delete Vultr instance ${createdVultrInstanceId}: ${detail}`,
+        )
+      }
+    }
+
+    if (createdFirewallGroupId && vultrApiKey && !inventoryServerId) {
+      try {
+        await vultr.deleteFirewallGroup(vultrApiKey, createdFirewallGroupId)
+        rollbackSteps.push(
+          `Deleted failed Vultr firewall ${createdFirewallGroupId}`,
+        )
+      } catch (rollbackError) {
+        const detail =
+          rollbackError instanceof Error
+            ? rollbackError.message
+            : String(rollbackError)
+        rollbackSteps.push(
+          `Failed to delete Vultr firewall ${createdFirewallGroupId}: ${detail}`,
+        )
+      }
+    }
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: message,
+      completedAt: new Date(),
+      ...(rollbackSteps.length > 0
+        ? {
+            result: {
+              rollback: rollbackSteps,
+              vultrInstanceId: createdVultrInstanceId,
+              firewallGroupId: createdFirewallGroupId,
+            },
+          }
+        : {}),
+    })
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'error',
+      category: 'server',
+      message:
+        rollbackSteps.length > 0
+          ? `Vultr mail server provisioning failed: ${message}. ${rollbackSteps.join('; ')}`
+          : `Vultr mail server provisioning failed: ${message}`,
+      metadata: {
+        clientId: data.clientId,
+        jobId: job.id,
+        ...(createdVultrInstanceId
+          ? { vultrInstanceId: createdVultrInstanceId }
+          : {}),
+        ...(createdFirewallGroupId
+          ? { firewallGroupId: createdFirewallGroupId }
+          : {}),
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
 export const deprovisionHetznerMailServer = async (
   data: DeprovisionHetznerMailServerRequest,
 ) => {
@@ -2271,6 +3097,1129 @@ export const deprovisionHetznerMailServer = async (
       job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
       error: message,
     }
+  }
+}
+
+export const deprovisionVultrMailServer = async (
+  data: DeprovisionMailServerRequest,
+) => {
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+  if (server.provider !== 'vultr') {
+    throw new Error('Only Vultr-managed servers can be deprovisioned here')
+  }
+
+  const domains = await domainRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  const inboxes = await inboxRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  if (domains.length > 0 || inboxes.length > 0) {
+    throw new Error(
+      'Remove all domains and inboxes before deprovisioning this Vultr server',
+    )
+  }
+
+  const provider = await resolveActiveProvider(data.organizationId, 'vultr')
+  if (!provider) {
+    throw new Error('Active Vultr provider not found')
+  }
+
+  const sshConfig = parseRecord(server.sshConfig)
+  const nameservers = parseNameservers(sshConfig.nameservers)
+  const publicIpv6 = parseString(sshConfig.ipv6Address)
+  const providerInstanceId = parseString(sshConfig.providerInstanceId)
+  const firewallGroupId = parseString(sshConfig.firewallGroupId)
+  const job = await infrastructureRepository.createProvisioningJob({
+    organizationId: data.organizationId,
+    clientId: server.clientId,
+    serverId: server.id,
+    infrastructureProviderId:
+      provider.source === 'settings' ? provider.id : null,
+    type: 'vultr_mail_server_deprovision',
+    status: 'running',
+    currentStep: 'deleting_vultr_server',
+    input: {
+      serverId: server.id,
+      name: server.name,
+      hostname: server.hostname,
+      ipAddress: server.ipAddress,
+      providerInstanceId,
+      firewallGroupId,
+      nameservers,
+    },
+    result: {},
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+  })
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(
+      data.organizationId,
+      job.id,
+      patch,
+    )
+
+  try {
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    const warnings: string[] = []
+    const vultrInstance = providerInstanceId
+      ? await vultr.getInstance(apiKey, providerInstanceId).catch(() => null)
+      : await vultr.findInstanceByIpv4(apiKey, server.ipAddress)
+
+    if (vultrInstance?.id) {
+      await vultr.deleteInstance(apiKey, vultrInstance.id)
+    } else {
+      warnings.push(
+        `No live Vultr instance was found for IPv4 ${server.ipAddress}; continuing with DNS cleanup`,
+      )
+    }
+
+    if (firewallGroupId) {
+      try {
+        await updateJob({ currentStep: 'deleting_vultr_firewall' })
+        await vultr.deleteFirewallGroup(apiKey, firewallGroupId)
+      } catch (error) {
+        warnings.push(
+          `Vultr firewall ${firewallGroupId} cleanup failed: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        )
+      }
+    }
+
+    let nameserverAutomation:
+      | Awaited<ReturnType<typeof deprovisionNameserverAutomation>>
+      | {
+          skipped: true
+          reason: string
+        } = {
+      skipped: true,
+      reason: 'No dedicated nameserver hosts were configured on this server',
+    }
+    if (nameservers.length > 0) {
+      await updateJob({ currentStep: 'removing_nameserver_automation' })
+      nameserverAutomation = await deprovisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname: server.hostname,
+        nameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'removing_platform_dns' })
+    const platformDnsSteps = await deletePlatformRecords(data.organizationId, [
+      { name: normalizeHost(server.hostname), type: 'A' },
+      ...(publicIpv6
+        ? [{ name: normalizeHost(server.hostname), type: 'AAAA' as const }]
+        : []),
+      ...nameservers.flatMap((nameserver) => [
+        { name: normalizeHost(nameserver.host), type: 'A' as const },
+        ...(nameserver.ipv6
+          ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+          : []),
+      ]),
+    ])
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS cleanup failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'deleting_server_inventory' })
+    const deleted = await serverRepository.remove(
+      data.organizationId,
+      server.id,
+    )
+    if (!deleted) {
+      throw new Error('Server inventory cleanup failed')
+    }
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Vultr mail server "${server.name}" deprovisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId: server.clientId,
+        vultrInstanceId: vultrInstance?.id ?? providerInstanceId,
+        ipAddress: server.ipAddress,
+        hostname: server.hostname,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      completedAt: new Date(),
+      result: {
+        vultrInstanceId: vultrInstance?.id ?? providerInstanceId ?? null,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+        platformDnsSteps,
+        nameserverAutomation,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server: {
+        id: server.id,
+        name: server.name,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: message,
+      completedAt: new Date(),
+    })
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Vultr mail server deprovisioning failed: ${message}`,
+      metadata: {
+        clientId: server.clientId,
+        serverId: server.id,
+        jobId: job.id,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+type ContaboProvisionSettings = {
+  productId: ContaboMailServerProduct
+  region: ContaboRegion
+  imageId: string
+  period: ContaboContractPeriod
+  sshKeyIds: Array<string | number>
+  provisionPublicKeys: string[]
+}
+
+const resolveContaboProvisionSettings = (
+  data: {
+    productId?: ContaboMailServerProduct
+    buildId?: string
+    region?: string
+    image?: string
+    imageId?: string
+    period?: ContaboContractPeriod
+    sshKeyIds: Array<string | number>
+  },
+  providerConfig: Record<string, unknown>,
+): ContaboProvisionSettings => {
+  const configuredProduct = parseString(providerConfig.defaultProductId)
+  const productCandidate =
+    data.productId ||
+    data.buildId ||
+    configuredProduct ||
+    CONTABO_DEFAULT_PRODUCT
+
+  if (productCandidate !== 'V153' && productCandidate !== 'V159') {
+    throw new Error(
+      'Automated Contabo mail provisioning only supports V153 and V159',
+    )
+  }
+
+  const region = normalizeContaboRegion(
+    data.region || parseString(providerConfig.defaultRegion),
+  )
+
+  const imageId =
+    data.imageId ||
+    data.image ||
+    parseString(providerConfig.defaultImageId) ||
+    CONTABO_DEFAULT_IMAGE_NAME
+
+  const period = normalizeContaboPeriod(
+    data.period ?? parseNumber(providerConfig.defaultPeriod),
+  )
+
+  const sshKeyIds =
+    data.sshKeyIds.length > 0
+      ? data.sshKeyIds
+      : parseStringArray(providerConfig.defaultSshKeyIds)
+  const provisionPublicKeys = parseStringArray(
+    providerConfig.provisionPublicKeys,
+  ).map((key) => String(key))
+
+  return {
+    productId: productCandidate,
+    region,
+    imageId,
+    period,
+    sshKeyIds,
+    provisionPublicKeys,
+  }
+}
+
+async function resolveContaboProvisionSshKeys(
+  credentials: contabo.ContaboCredentials,
+  settings: ContaboProvisionSettings,
+) {
+  if (settings.sshKeyIds.length > 0) {
+    return await contabo.getSshKeyPublicKeys(credentials, settings.sshKeyIds)
+  }
+
+  const derivedProvisionPublicKey = derivePublicSshKeyFromPrivateKey(
+    config.ssh.provisionPrivateKey,
+  )
+  const fallbackPublicKeys = [
+    ...settings.provisionPublicKeys,
+    ...config.ssh.provisionPublicKeys,
+    ...(derivedProvisionPublicKey ? [derivedProvisionPublicKey] : []),
+  ]
+    .map((publicKey) => publicKey.trim())
+    .filter(Boolean)
+  const publicKeys = [...new Set(fallbackPublicKeys)]
+
+  if (publicKeys.length === 0) {
+    throw new Error(
+      'At least one provisioning SSH public key is required for Contabo mail server provisioning. Add a Contabo SSH secret ID, set CONTABO_PROVISION_PUBLIC_KEYS / SSH_PROVISION_PUBLIC_KEYS, or set SSH_PROVISION_PRIVATE_KEY.',
+    )
+  }
+
+  return { secretIds: [] as number[], publicKeys }
+}
+
+async function assertContaboMailServerPreflight({
+  organizationId,
+  credentials,
+  settings,
+  hostname,
+}: {
+  organizationId: string
+  credentials: contabo.ContaboCredentials
+  settings: ContaboProvisionSettings
+  hostname: string | null
+}) {
+  const dnsTargets = await resolvePowerDnsTargetsForPlatform(organizationId)
+  if (dnsTargets.length === 0) {
+    throw new Error(
+      'No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a Contabo mail server.',
+    )
+  }
+
+  if (hostname) {
+    const existingHostname =
+      await serverRepository.findByHostnameGlobal(hostname)
+    if (existingHostname) {
+      throw new Error(`Server hostname ${hostname} is already reserved`)
+    }
+  }
+
+  const verification = await contabo.verifyCredentials(credentials)
+  if (!verification.valid) {
+    throw new Error(verification.message)
+  }
+
+  const sshKeys = await resolveContaboProvisionSshKeys(credentials, settings)
+
+  const image = await contabo.resolveImageId(credentials, settings.imageId)
+
+  return { ...sshKeys, imageId: image.imageId, imageName: image.name }
+}
+
+export const provisionContaboMailServer = async (
+  data: ProvisionMailServerRequest,
+) => {
+  if (data.acknowledgePurchase !== true) {
+    return {
+      error:
+        'Confirm the prepaid Contabo purchase terms before launching this server.',
+    }
+  }
+
+  const provider = data.providerId
+    ? await resolveProviderById(data.organizationId, data.providerId)
+    : await resolveActiveProvider(data.organizationId, 'contabo')
+
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+  if (provider.provider !== 'contabo') {
+    throw new Error('Selected provider is not Contabo')
+  }
+
+  const client = await clientRepository.findById(
+    data.organizationId,
+    data.clientId,
+  )
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  const providerConfig = parseRecord(provider.config)
+  const settings = resolveContaboProvisionSettings(data, providerConfig)
+  const credentials = decryptContaboCredentials(provider)
+
+  let hostname: string
+  try {
+    hostname = await allocateHostname(
+      data.organizationId,
+      data.clientId,
+      data.hostname,
+      data.nameserverLabel,
+    )
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  await assertContaboMailServerPreflight({
+    organizationId: data.organizationId,
+    credentials,
+    settings,
+    hostname,
+  })
+
+  const serverName = data.name || hostname
+
+  let job: DBProvisioningJob
+  try {
+    job = await infrastructureRepository.createProvisioningJob({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      infrastructureProviderId:
+        provider.source === 'settings' ? provider.id : null,
+      serverId: null,
+      type: 'contabo_mail_server',
+      status: 'running',
+      currentStep: 'queued',
+      input: {
+        name: serverName,
+        hostname,
+        nameserverLabel: data.nameserverLabel,
+        providerId: provider.id,
+        productId: settings.productId,
+        region: settings.region,
+        imageId: settings.imageId,
+        period: settings.period,
+        sshKeyIds: settings.sshKeyIds,
+        provisionNameservers: data.provisionNameservers,
+        clientId: data.clientId,
+      },
+      result: {},
+      errorMessage: null,
+      startedAt: new Date(),
+      completedAt: null,
+    })
+  } catch (error) {
+    if (isMissingInfrastructureTableError(error)) {
+      throw new Error(PROVISIONING_SCHEMA_ERROR_MESSAGE)
+    }
+    throw error
+  }
+
+  await addContaboMailServerProvision(data.organizationId, job.id)
+
+  return { job: mapProvisioningJob(job), queued: true }
+}
+
+export const runContaboMailServerProvisioningJob = async (
+  organizationId: string,
+  jobId: string,
+) => {
+  const job = await infrastructureRepository.findProvisioningJob(
+    organizationId,
+    jobId,
+  )
+  if (!job) {
+    throw new Error(`Provisioning job ${jobId} was not found`)
+  }
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(organizationId, jobId, patch)
+
+  const input = parseRecord(job.input)
+  const hostname = parseString(input.hostname) ?? ''
+  const serverName = parseString(input.name) ?? hostname
+  const clientId = parseString(input.clientId) ?? job.clientId ?? ''
+  const providerId = parseString(input.providerId)
+  const provisionNameservers = input.provisionNameservers === true
+
+  let contaboInstanceId: number | null = null
+  let inventoryServerId: string | null = null
+
+  try {
+    if (!hostname || !clientId) {
+      throw new Error('Provisioning job input is missing hostname or client')
+    }
+
+    const provider = providerId
+      ? await resolveProviderById(organizationId, providerId)
+      : await resolveActiveProvider(organizationId, 'contabo')
+    if (!provider || provider.provider !== 'contabo') {
+      throw new Error('Active Contabo provider not found')
+    }
+
+    const credentials = decryptContaboCredentials(provider)
+    const settings = resolveContaboProvisionSettings(
+      {
+        productId: parseString(input.productId) as
+          | ContaboMailServerProduct
+          | undefined,
+        region: parseString(input.region),
+        imageId: parseString(input.imageId),
+        period: parseNumber(input.period) as ContaboContractPeriod | undefined,
+        sshKeyIds: parseStringArray(input.sshKeyIds),
+      },
+      parseRecord(provider.config),
+    )
+
+    await updateJob({ currentStep: 'preflight' })
+    const { publicKeys, secretIds, imageId, imageName } =
+      await assertContaboMailServerPreflight({
+        organizationId,
+        credentials,
+        settings,
+        hostname,
+      })
+
+    const namespace = await ensureClientDnsNamespace(organizationId, clientId)
+    const cloudInit = buildMailServerCloudInit(hostname, publicKeys)
+
+    const reinstallInstanceId = parseNumber(input.reinstallInstanceId)
+    let instance: contabo.ContaboInstance
+
+    if (reinstallInstanceId) {
+      await updateJob({
+        currentStep: 'creating_contabo_instance',
+        result: { ...parseRecord(job.result), reinstallInstanceId },
+      })
+
+      const reinstalled = await contabo.reinstallInstance(
+        credentials,
+        reinstallInstanceId,
+        {
+          imageId,
+          ...(secretIds.length > 0 ? { sshKeys: secretIds } : {}),
+          userData: cloudInit,
+          defaultUser: 'root',
+        },
+      )
+      instance =
+        reinstalled ??
+        (await contabo.getInstance(credentials, reinstallInstanceId))!
+      if (!instance) {
+        throw new Error(
+          `Contabo instance ${reinstallInstanceId} could not be reinstalled`,
+        )
+      }
+    } else {
+      await updateJob({
+        currentStep: 'creating_contabo_instance',
+        result: { ...parseRecord(job.result), purchaseAttemptedAt: new Date() },
+      })
+
+      instance = await contabo.createInstance(credentials, {
+        productId: settings.productId,
+        region: settings.region,
+        imageId,
+        period: settings.period,
+        displayName: serverName,
+        ...(secretIds.length > 0 ? { sshKeys: secretIds } : {}),
+        defaultUser: 'root',
+        userData: cloudInit,
+      })
+    }
+    contaboInstanceId = instance.instanceId
+
+    await updateJob({
+      currentStep: 'waiting_for_instance',
+      result: {
+        contaboInstanceId,
+        period: settings.period,
+        productId: settings.productId,
+        region: settings.region,
+        imageId,
+        imageName,
+      },
+    })
+
+    const liveInstance = await contabo.waitForInstanceRunning(
+      credentials,
+      instance.instanceId,
+      {
+        onProgress: async (status) => {
+          await updateJob({
+            currentStep: 'waiting_for_instance',
+            result: {
+              contaboInstanceId,
+              instanceStatus: status,
+            },
+          })
+        },
+      },
+    )
+
+    const publicIp = contabo.getPrimaryIpv4(liveInstance)
+    if (!publicIp) {
+      throw new Error('Contabo instance has no public IPv4 address')
+    }
+    const publicIpv6 = contabo.getPrimaryIpv6(liveInstance)
+
+    const warnings: string[] = []
+    if (!publicIpv6) {
+      warnings.push(
+        'Contabo instance has no public IPv6 address; AAAA records and IPv6 PTR were skipped',
+      )
+    }
+
+    const existingIp = await serverRepository.findByIpAddressGlobal(publicIp)
+    if (existingIp) {
+      throw new Error(`Server IP ${publicIp} is already assigned in inventory`)
+    }
+
+    await updateJob({ currentStep: 'configuring_rdns' })
+    const ptrV4 = await contabo.setPtrRecord(credentials, publicIp, hostname)
+    let ptrV6: Awaited<ReturnType<typeof contabo.setPtrRecord>> | null = null
+    if (publicIpv6) {
+      ptrV6 = await contabo.setPtrRecord(credentials, publicIpv6, hostname)
+    }
+
+    if (ptrV4.manualRequired || ptrV6?.manualRequired) {
+      warnings.push(
+        `${contabo.CONTABO_MANUAL_PTR_MESSAGE} Set ${publicIp}${
+          publicIpv6 ? ` and ${publicIpv6}` : ''
+        } to ${hostname}.`,
+      )
+    } else {
+      if (!ptrV4.success) {
+        warnings.push(
+          `IPv4 PTR could not be set automatically (${ptrV4.error}). Set it manually before sending.`,
+        )
+      }
+      if (ptrV6 && !ptrV6.success) {
+        warnings.push(
+          `IPv6 PTR could not be set automatically (${ptrV6.error}).`,
+        )
+      }
+    }
+
+    const mailServerNameservers = provisionNameservers
+      ? buildMailServerNameservers(hostname, publicIp, publicIpv6)
+      : namespace.nameservers
+
+    let nameserverAutomation: Awaited<
+      ReturnType<typeof provisionNameserverAutomation>
+    > | null = null
+    if (provisionNameservers) {
+      await updateJob({ currentStep: 'configuring_nameservers' })
+      nameserverAutomation = await provisionNameserverAutomation({
+        organizationId,
+        hostname,
+        publicIp,
+        publicIpv6: publicIpv6 ?? undefined,
+        nameservers: mailServerNameservers,
+      })
+
+      if ('skipped' in nameserverAutomation.cloudflare) {
+        warnings.push(nameserverAutomation.cloudflare.reason)
+      }
+      const porkbunOutcome = nameserverAutomation.porkbun
+      if ('failed' in porkbunOutcome && porkbunOutcome.failed) {
+        warnings.push(
+          porkbunOutcome.error ?? 'Registrar glue records could not be created',
+        )
+      }
+    }
+
+    await updateJob({ currentStep: 'publishing_platform_dns' })
+    const platformRrsets: powerdns.PdnsRRSet[] = [
+      powerdns.aRecord(normalizeHost(hostname), publicIp),
+      ...(publicIpv6
+        ? [powerdns.aaaaRecord(normalizeHost(hostname), publicIpv6)]
+        : []),
+    ]
+    for (const nameserver of mailServerNameservers) {
+      platformRrsets.push(
+        powerdns.aRecord(nameserver.host, nameserver.ip ?? publicIp),
+      )
+      if (nameserver.ipv6) {
+        platformRrsets.push(
+          powerdns.aaaaRecord(nameserver.host, nameserver.ipv6),
+        )
+      }
+    }
+    const platformDnsSteps = await publishPlatformRecords(
+      organizationId,
+      platformRrsets,
+      { conflictMode: 'error' },
+    )
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS publishing failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'creating_server_inventory' })
+    const server = await serverRepository.create({
+      organizationId,
+      clientId,
+      name: serverName,
+      hostname,
+      ipAddress: publicIp,
+      provider: 'contabo',
+      smtpConfig: {
+        host: hostname,
+        port: DEFAULT_SMTP_PORT,
+        secure: false,
+        tls: true,
+      },
+      imapConfig: null,
+      sshConfig: {
+        host: publicIp,
+        ipv6Address: publicIpv6,
+        port: 22,
+        username: 'provision',
+        providerInstanceId: String(contaboInstanceId),
+        productId: settings.productId,
+        region: settings.region,
+        period: settings.period,
+        dnsAuthority: provisionNameservers ? 'local' : 'shared',
+        mailboxAddCommand: '/usr/local/bin/dovecot-add-mailbox',
+        mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
+        nameservers: mailServerNameservers,
+      },
+      status: 'disconnected',
+    })
+    inventoryServerId = server.id
+
+    try {
+      const ipAddress = await reputationRepository.createIpAddress({
+        organizationId,
+        serverId: server.id,
+        address: publicIp,
+      })
+      if (ipAddress) {
+        await addIpBlacklistCheck(organizationId, ipAddress.id)
+      }
+    } catch (error) {
+      logger.warn(
+        { error, serverId: server.id, ipAddress: publicIp },
+        'Failed to register newly provisioned Contabo IP for reputation checks',
+      )
+    }
+
+    await createLog({
+      organizationId,
+      level: warnings.length > 0 ? 'warn' : 'info',
+      category: 'server',
+      message: `Contabo mail server "${serverName}" provisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId,
+        contaboInstanceId,
+        publicIp,
+        publicIpv6,
+        hostname,
+        warnings,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      serverId: server.id,
+      completedAt: new Date(),
+      result: {
+        contaboInstanceId,
+        publicIp,
+        publicIpv6,
+        hostname,
+        serverId: server.id,
+        ptrV4,
+        ptrV6,
+        period: settings.period,
+        productId: settings.productId,
+        region: settings.region,
+        nameserverAutomation,
+        platformDnsSteps,
+        clientDnsNamespace: namespace,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server,
+      warnings,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+    const recovery =
+      contaboInstanceId && !inventoryServerId
+        ? `Contabo instance ${contaboInstanceId} was purchased and is still running. Reinstall it to retry; do not launch a replacement because it would be charged again.`
+        : null
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: recovery ? `${message} - ${recovery}` : message,
+      completedAt: new Date(),
+      result: {
+        ...parseRecord(job.result),
+        ...(contaboInstanceId ? { contaboInstanceId } : {}),
+        ...(recovery ? { recovery } : {}),
+      },
+    })
+
+    await createLog({
+      organizationId,
+      level: 'error',
+      category: 'server',
+      message: recovery
+        ? `Contabo mail server provisioning failed: ${message}. ${recovery}`
+        : `Contabo mail server provisioning failed: ${message}`,
+      metadata: {
+        clientId,
+        jobId,
+        hostname,
+        ...(contaboInstanceId ? { contaboInstanceId } : {}),
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+export const deprovisionContaboMailServer = async (
+  data: DeprovisionMailServerRequest,
+) => {
+  if (data.acknowledgeNoRefund !== true) {
+    return {
+      error:
+        'Confirm that Contabo cancellation takes effect at the end of the paid term before deprovisioning.',
+    }
+  }
+
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+  if (server.provider !== 'contabo') {
+    throw new Error('Only Contabo-managed servers can be deprovisioned here')
+  }
+
+  const domains = await domainRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  const inboxes = await inboxRepository.findByServerId(
+    data.organizationId,
+    data.serverId,
+  )
+  if (domains.length > 0 || inboxes.length > 0) {
+    throw new Error(
+      'Remove all domains and inboxes before deprovisioning this Contabo server',
+    )
+  }
+
+  const provider = await resolveActiveProvider(data.organizationId, 'contabo')
+  if (!provider) {
+    throw new Error('Active Contabo provider not found')
+  }
+
+  const sshConfig = parseRecord(server.sshConfig)
+  const nameservers = parseNameservers(sshConfig.nameservers)
+  const publicIpv6 = parseString(sshConfig.ipv6Address)
+
+  const job = await infrastructureRepository.createProvisioningJob({
+    organizationId: data.organizationId,
+    clientId: server.clientId,
+    serverId: server.id,
+    infrastructureProviderId:
+      provider.source === 'settings' ? provider.id : null,
+    type: 'contabo_mail_server_deprovision',
+    status: 'running',
+    currentStep: 'cancelling_contabo_instance',
+    input: {
+      serverId: server.id,
+      name: server.name,
+      hostname: server.hostname,
+      ipAddress: server.ipAddress,
+      nameservers,
+    },
+    result: {},
+    errorMessage: null,
+    startedAt: new Date(),
+    completedAt: null,
+  })
+
+  const updateJob = (
+    patch: Parameters<typeof infrastructureRepository.updateProvisioningJob>[2],
+  ) =>
+    infrastructureRepository.updateProvisioningJob(
+      data.organizationId,
+      job.id,
+      patch,
+    )
+
+  try {
+    const credentials = decryptContaboCredentials(provider)
+    const warnings: string[] = []
+    let contaboInstanceId: number | null = null
+
+    const instance = await contabo.findInstanceByIpv4(
+      credentials,
+      server.ipAddress,
+    )
+    if (instance) {
+      contaboInstanceId = instance.instanceId
+      const { alreadyCancelled } = await contabo.cancelInstance(
+        credentials,
+        instance.instanceId,
+      )
+      warnings.push(
+        alreadyCancelled
+          ? `Contabo instance ${instance.instanceId} was already cancelled; continuing with DNS and inventory cleanup.`
+          : `Contabo instance ${instance.instanceId} is cancelled; billing stops at the end of the paid term and no refund is issued.`,
+      )
+    } else {
+      warnings.push(
+        `No live Contabo instance was found for IPv4 ${server.ipAddress}; continuing with DNS cleanup`,
+      )
+    }
+
+    let nameserverAutomation:
+      | Awaited<ReturnType<typeof deprovisionNameserverAutomation>>
+      | { skipped: true; reason: string } = {
+      skipped: true,
+      reason: 'No dedicated nameserver hosts were configured on this server',
+    }
+    if (nameservers.length > 0) {
+      await updateJob({ currentStep: 'removing_nameserver_automation' })
+      nameserverAutomation = await deprovisionNameserverAutomation({
+        organizationId: data.organizationId,
+        hostname: server.hostname,
+        nameservers,
+      })
+    }
+
+    await updateJob({ currentStep: 'removing_platform_dns' })
+    const platformDnsSteps = await deletePlatformRecords(
+      data.organizationId,
+      [
+        { name: normalizeHost(server.hostname), type: 'A' },
+        ...(publicIpv6
+          ? [{ name: normalizeHost(server.hostname), type: 'AAAA' as const }]
+          : []),
+        ...nameservers.flatMap((nameserver) => [
+          { name: normalizeHost(nameserver.host), type: 'A' as const },
+          ...(nameserver.ipv6
+            ? [{ name: normalizeHost(nameserver.host), type: 'AAAA' as const }]
+            : []),
+        ]),
+      ],
+      platformZoneForHostname(server.hostname),
+    )
+    const platformDnsFailures = platformDnsSteps.filter((step) => !step.success)
+    if (platformDnsFailures.length > 0) {
+      throw new Error(
+        `Platform DNS cleanup failed: ${platformDnsFailures
+          .map((step) => `${step.target}: ${step.error ?? 'unknown error'}`)
+          .join('; ')}`,
+      )
+    }
+
+    await updateJob({ currentStep: 'deleting_server_inventory' })
+    const deleted = await serverRepository.remove(
+      data.organizationId,
+      server.id,
+    )
+    if (!deleted) {
+      throw new Error('Server inventory cleanup failed')
+    }
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'server',
+      message: `Contabo mail server "${server.name}" deprovisioned`,
+      metadata: {
+        serverId: server.id,
+        clientId: server.clientId,
+        ipAddress: server.ipAddress,
+        hostname: server.hostname,
+        contaboInstanceId,
+        warnings,
+      },
+    })
+
+    const completed = await updateJob({
+      status: 'completed',
+      currentStep: 'completed',
+      completedAt: new Date(),
+      result: {
+        contaboInstanceId,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+        platformDnsSteps,
+        nameserverAutomation,
+        warnings,
+      },
+    })
+
+    return {
+      job: completed ? mapProvisioningJob(completed) : mapProvisioningJob(job),
+      server: {
+        id: server.id,
+        name: server.name,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+      warnings,
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error'
+
+    const failed = await updateJob({
+      status: 'failed',
+      errorMessage: message,
+      completedAt: new Date(),
+    })
+
+    await createLog({
+      organizationId: data.organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Contabo mail server deprovisioning failed: ${message}`,
+      metadata: {
+        clientId: server.clientId,
+        serverId: server.id,
+        jobId: job.id,
+        hostname: server.hostname,
+        ipAddress: server.ipAddress,
+      },
+    })
+
+    return {
+      job: failed ? mapProvisioningJob(failed) : mapProvisioningJob(job),
+      error: message,
+    }
+  }
+}
+
+function unsupportedProviderError(providerId: ServerLaunchProviderId) {
+  if (providerId === 'rarecloud') {
+    return 'RareCloud is not enabled for one-click launch yet: its API can create cloud VMs and firewalls, but it does not expose arbitrary cloud-init user data or reverse DNS/PTR for the zero-touch mail-server workflow.'
+  }
+  if (providerId === 'ovhcloud') {
+    return 'OVHcloud is not enabled for one-click launch yet: REST API credentials and Public Cloud prerequisites can be verified, but the mail stack install script must be delivered through OVH/OpenStack user_data before creating paid nodes.'
+  }
+
+  return `${providerId} provisioning is not enabled`
+}
+
+export const provisionMailServer = async (data: ProvisionMailServerRequest) => {
+  if (data.provider === 'hetzner') {
+    return await provisionHetznerMailServer({
+      organizationId: data.organizationId,
+      clientId: data.clientId,
+      providerId: data.providerId,
+      name: data.name,
+      hostname: data.hostname,
+      nameserverLabel: data.nameserverLabel,
+      location: data.location as HetznerLocationId | undefined,
+      serverType: data.buildId as HetznerMailServerType | undefined,
+      budgetTier:
+        data.buildId === 'cax11'
+          ? 'usd_5'
+          : data.buildId === 'cx33'
+            ? 'usd_6'
+            : undefined,
+      image: data.image ?? 'ubuntu-24.04',
+      sshKeyIds: data.sshKeyIds,
+      createFirewall: data.createFirewall,
+      firewallId:
+        typeof data.firewallId === 'number' ? data.firewallId : undefined,
+      provisionNameservers: data.provisionNameservers,
+      startAfterCreate: data.startAfterCreate,
+    })
+  }
+
+  if (data.provider === 'vultr') {
+    return await provisionVultrMailServer(data)
+  }
+
+  if (data.provider === 'contabo') {
+    return await provisionContaboMailServer(data)
+  }
+
+  return {
+    error: unsupportedProviderError(data.provider),
+  }
+}
+
+export const deprovisionMailServer = async (
+  data: DeprovisionMailServerRequest,
+) => {
+  const server = await serverRepository.findById(
+    data.organizationId,
+    data.serverId,
+  )
+  if (!server) {
+    throw new Error('Server not found')
+  }
+
+  if (server.provider === 'hetzner') {
+    return await deprovisionHetznerMailServer(data)
+  }
+  if (server.provider === 'vultr') {
+    return await deprovisionVultrMailServer(data)
+  }
+  if (server.provider === 'contabo') {
+    return await deprovisionContaboMailServer(data)
+  }
+  if (server.provider === 'rarecloud' || server.provider === 'ovhcloud') {
+    return {
+      error: unsupportedProviderError(server.provider),
+    }
+  }
+
+  return {
+    error: `Server provider "${server.provider ?? 'unknown'}" is not managed by the cloud deprovision pipeline`,
   }
 }
 

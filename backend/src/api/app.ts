@@ -5,6 +5,7 @@ import { requestLogger } from './middlewares/requestLogger'
 import { initializeAuth } from './middlewares/auth'
 import { apiRoutes } from './routes'
 import authRoutes from './routes/auth'
+import webhookRoutes from './routes/webhooks'
 import bodyParser from 'body-parser'
 import { config } from '@/config'
 import Sentry from '@/lib/sentry'
@@ -31,6 +32,7 @@ app.use(
 // better-auth's toNodeHandler reads the raw request stream, so it must be
 // mounted BEFORE any body-parsing middleware. If express.json() runs first it
 // consumes the body and auth POSTs (e.g. send-verification-otp) hang then 500.
+app.use('/api/webhooks', webhookRoutes)
 app.use('/api/auth', authRoutes)
 
 app.use(express.json())

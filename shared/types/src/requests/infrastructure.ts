@@ -3,11 +3,19 @@ import {
   HETZNER_LOCATION_IDS,
   HETZNER_MAIL_SERVER_TYPES,
 } from '../constants/hetzner'
+import {
+  CONTABO_CONTRACT_PERIODS,
+  CONTABO_MAIL_SERVER_PRODUCTS,
+} from '../constants/contabo'
+import {
+  INFRASTRUCTURE_PROVIDER_IDS,
+  SERVER_LAUNCH_PROVIDER_IDS,
+} from '../constants/server-providers'
 
 export const InfrastructureProviderSchema = z.object({
   id: z.string(),
   organizationId: z.string(),
-  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
+  provider: z.enum(INFRASTRUCTURE_PROVIDER_IDS),
   name: z.string(),
   isActive: z.boolean(),
   lastVerifiedAt: z.date().nullable().optional(),
@@ -78,10 +86,14 @@ export const ListInfrastructureProvidersRequestSchema = z.object({
 
 export const UpsertInfrastructureProviderRequestSchema = z.object({
   organizationId: z.string(),
-  provider: z.enum(['hetzner', 'cloudflare', 'porkbun']),
+  provider: z.enum(INFRASTRUCTURE_PROVIDER_IDS),
   name: z.string().trim().min(1).default('default'),
   apiKey: z.string().trim().min(1).optional(),
   secretApiKey: z.string().trim().min(1).optional(),
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().trim().min(1).optional(),
+  apiUser: z.string().trim().min(1).optional(),
+  apiPassword: z.string().trim().min(1).optional(),
   config: JsonRecordSchema.optional(),
   isActive: z.boolean().optional(),
 })
@@ -144,6 +156,51 @@ export const DeprovisionHetznerMailServerRequestSchema = z.object({
   serverId: z.string(),
 })
 
+const NameserverLabelSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(48)
+  .regex(/^[a-zA-Z0-9][a-zA-Z0-9-]*$/, {
+    message: 'Use letters, numbers, and hyphens only',
+  })
+
+export const ProvisionMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  clientId: z.string(),
+  provider: z.enum(SERVER_LAUNCH_PROVIDER_IDS),
+  providerId: z.string().optional(),
+  name: z.string().trim().min(1).optional(),
+  hostname: z.string().trim().min(1).optional(),
+  nameserverLabel: NameserverLabelSchema.optional(),
+  buildId: z.string().trim().min(1).optional(),
+  productId: z.enum(CONTABO_MAIL_SERVER_PRODUCTS).optional(),
+  region: z.string().trim().min(1).optional(),
+  location: z.string().trim().min(1).optional(),
+  image: z.string().trim().min(1).optional(),
+  imageId: z.string().trim().min(1).optional(),
+  sshKeyIds: z.array(z.union([z.string(), z.number().int()])).default([]),
+  period: z
+    .union([
+      z.literal(CONTABO_CONTRACT_PERIODS[0]),
+      z.literal(CONTABO_CONTRACT_PERIODS[1]),
+      z.literal(CONTABO_CONTRACT_PERIODS[2]),
+      z.literal(CONTABO_CONTRACT_PERIODS[3]),
+    ])
+    .optional(),
+  acknowledgePurchase: z.boolean().optional(),
+  createFirewall: z.boolean().default(true),
+  firewallId: z.union([z.string().trim().min(1), z.number().int()]).optional(),
+  provisionNameservers: z.boolean().default(true),
+  startAfterCreate: z.boolean().default(true),
+})
+
+export const DeprovisionMailServerRequestSchema = z.object({
+  organizationId: z.string(),
+  serverId: z.string(),
+  acknowledgeNoRefund: z.boolean().optional(),
+})
+
 export const GetProvisioningJobRequestSchema = z.object({
   organizationId: z.string(),
   jobId: z.string(),
@@ -197,6 +254,12 @@ export type ProvisionHetznerMailServerRequest = z.infer<
 >
 export type DeprovisionHetznerMailServerRequest = z.infer<
   typeof DeprovisionHetznerMailServerRequestSchema
+>
+export type ProvisionMailServerRequest = z.infer<
+  typeof ProvisionMailServerRequestSchema
+>
+export type DeprovisionMailServerRequest = z.infer<
+  typeof DeprovisionMailServerRequestSchema
 >
 export type GetProvisioningJobRequest = z.infer<
   typeof GetProvisioningJobRequestSchema

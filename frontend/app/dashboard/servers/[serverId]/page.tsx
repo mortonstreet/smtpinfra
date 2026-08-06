@@ -40,7 +40,7 @@ import {
   type ServerProvisioningResult,
 } from '@/hooks/api/useServers'
 import { useExportSmartleadCsv } from '@/hooks/api/useMailboxes'
-import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
+import { useDeprovisionMailServer } from '@/hooks/api/useInfrastructure'
 import { useServerConnectionLogs } from '@/hooks/api/useLogs'
 import { useClients } from '@/hooks/api/useSettings'
 import { ServerLogsList, LogDetailModal } from '@/components/logs'
@@ -85,6 +85,17 @@ function toCount(value: unknown): number {
 
   return Number.isFinite(parsed) ? parsed : 0
 }
+
+const MANAGED_CLOUD_PROVIDERS = new Set([
+  'hetzner',
+  'contabo',
+  'vultr',
+  'rarecloud',
+  'ovhcloud',
+])
+
+const isManagedCloudProvider = (provider?: string | null) =>
+  Boolean(provider && MANAGED_CLOUD_PROVIDERS.has(provider))
 
 function parseServerSshConfig(sshConfig: unknown): {
   host?: string
@@ -373,7 +384,7 @@ export default function ServerDetailPage() {
     limit: 5,
   })
   const deleteServer = useDeleteServer()
-  const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
+  const deprovisionMailServer = useDeprovisionMailServer()
   const testConnection = useTestServerConnection()
   const testProvisioning = useTestServerProvisioning()
   const bootstrapServer = useBootstrapServer()
@@ -480,13 +491,17 @@ export default function ServerDetailPage() {
     if (!server) return
 
     try {
-      if (server.provider === 'hetzner') {
-        const result = await deprovisionHetznerServer.mutateAsync({ serverId })
+      if (isManagedCloudProvider(server.provider)) {
+        const result = await deprovisionMailServer.mutateAsync({
+          serverId,
+          acknowledgeNoRefund:
+            server.provider === 'contabo' ? true : undefined,
+        })
         if ('error' in result) {
           toast.error(result.error)
           return
         }
-        toast.success('Hetzner server deprovisioned successfully')
+        toast.success('Managed server deprovisioned successfully')
       } else {
         await deleteServer.mutateAsync(serverId)
         toast.success('Server deleted successfully')
@@ -569,7 +584,9 @@ export default function ServerDetailPage() {
       }
     } catch (error) {
       toast.error(
-        error instanceof Error ? error.message : 'Failed to export Smartlead CSV',
+        error instanceof Error
+          ? error.message
+          : 'Failed to export Smartlead CSV',
       )
     }
   }
@@ -793,9 +810,7 @@ export default function ServerDetailPage() {
                               </div>
                               <button
                                 type="button"
-                                onClick={() =>
-                                  copyNameserver(nameserver.host)
-                                }
+                                onClick={() => copyNameserver(nameserver.host)}
                                 className="mt-0.5 shrink-0 rounded-md p-1.5 text-muted-foreground opacity-80 transition-colors hover:bg-muted hover:text-foreground group-hover:opacity-100"
                                 title={`Copy ${nameserver.host}`}
                               >
@@ -845,8 +860,8 @@ export default function ServerDetailPage() {
                   Provisioning Workflow
                 </h3>
                 <p className="mb-4 text-sm text-muted-foreground">
-                  Use these in order. Review DNS and domain state in the
-                  Domains tab, then create inboxes once delegation is ready.
+                  Use these in order. Review DNS and domain state in the Domains
+                  tab, then create inboxes once delegation is ready.
                 </p>
                 <div className="space-y-3">
                   <button
@@ -1808,9 +1823,9 @@ export default function ServerDetailPage() {
                 <h4 className="text-sm font-medium text-destructive mb-4">
                   Danger Zone
                 </h4>
-                {server.provider === 'hetzner' ? (
+                {isManagedCloudProvider(server.provider) ? (
                   <p className="mb-3 text-xs text-muted-foreground">
-                    Managed Hetzner servers use a full deprovision flow. Remove
+                    Managed cloud servers use a full deprovision flow. Remove
                     all domains and inboxes first, then tear down the live VPS,
                     helper DNS, and inventory together.
                   </p>
@@ -1818,17 +1833,17 @@ export default function ServerDetailPage() {
                 <button
                   onClick={() => setIsDeleteDialogOpen(true)}
                   disabled={
-                    deleteServer.isPending || deprovisionHetznerServer.isPending
+                    deleteServer.isPending || deprovisionMailServer.isPending
                   }
                   className="flex items-center gap-2 px-4 py-2 text-sm border border-destructive text-destructive rounded-lg hover:bg-destructive/10 transition-colors disabled:opacity-50"
                 >
                   <Trash2 className="h-4 w-4" />
-                  {deprovisionHetznerServer.isPending || deleteServer.isPending
-                    ? server.provider === 'hetzner'
+                  {deprovisionMailServer.isPending || deleteServer.isPending
+                    ? isManagedCloudProvider(server.provider)
                       ? 'Deprovisioning...'
                       : 'Deleting...'
-                    : server.provider === 'hetzner'
-                      ? 'Deprovision Hetzner Server'
+                    : isManagedCloudProvider(server.provider)
+                      ? 'Deprovision Server'
                       : 'Delete Server'}
                 </button>
               </div>
@@ -1879,7 +1894,7 @@ export default function ServerDetailPage() {
           isOpen={isDeleteDialogOpen && Boolean(server)}
           onClose={() => setIsDeleteDialogOpen(false)}
           servers={server ? [server] : []}
-          isPending={deleteServer.isPending || deprovisionHetznerServer.isPending}
+          isPending={deleteServer.isPending || deprovisionMailServer.isPending}
           onConfirm={async () => {
             await handleDeleteServer()
           }}

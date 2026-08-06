@@ -18,6 +18,31 @@ import {
 import { config } from '@/config'
 import { admin } from 'better-auth/plugins'
 
+const EMAIL_DELIVERY_UNAVAILABLE_MESSAGE =
+  'Email delivery is temporarily unavailable. Please try again shortly.'
+
+async function sendAuthEmail(
+  flow: string,
+  email: string,
+  send: () => Promise<void>,
+) {
+  try {
+    await send()
+  } catch (error) {
+    if (error instanceof TransactionalEmailError) {
+      logger.error(
+        { email, flow, error: error.cause ?? error.message },
+        'Unable to send auth email',
+      )
+      throw new APIError('SERVICE_UNAVAILABLE', {
+        message: EMAIL_DELIVERY_UNAVAILABLE_MESSAGE,
+      })
+    }
+
+    throw error
+  }
+}
+
 export const auth = betterAuth({
   secret: config.betterAuth.secret,
   database: prismaAdapter(prisma_OnlyForBetterAuth, {
@@ -58,12 +83,16 @@ export const auth = betterAuth({
     enabled: true,
     requireEmailVerification: true,
     sendResetPassword: async ({ user, url }) => {
-      await sendResetPasswordEmail(user.email, url)
+      await sendAuthEmail('password_reset', user.email, () =>
+        sendResetPasswordEmail(user.email, url),
+      )
     },
   },
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
-      await sendVerificationEmail(user.email, url)
+      await sendAuthEmail('email_verification', user.email, () =>
+        sendVerificationEmail(user.email, url),
+      )
     },
     sendOnSignUp: true,
     autoSignInAfterVerification: true,
@@ -71,35 +100,24 @@ export const auth = betterAuth({
   plugins: [
     emailOTP({
       async sendVerificationOTP({ email, otp }) {
-        try {
-          await sendMagicLinkOTP(email, otp)
-        } catch (error) {
-          if (error instanceof TransactionalEmailError) {
-            logger.error(
-              { email, error: error.cause ?? error.message },
-              'Unable to send login OTP email',
-            )
-            throw new APIError('SERVICE_UNAVAILABLE', {
-              message:
-                'Email delivery is temporarily unavailable. Please try again shortly.',
-            })
-          }
-
-          throw error
-        }
+        await sendAuthEmail('login_otp', email, () =>
+          sendMagicLinkOTP(email, otp),
+        )
       },
     }),
     organization({
       async sendInvitationEmail(data) {
         const frontendUrl = config.frontendUrl
         const inviteLink = `${frontendUrl}/accept-invitation/${data.id}?email=${encodeURIComponent(data.email)}`
-        await sendOrganizationInvitation({
-          email: data.email,
-          invitedByUsername: data.inviter.user.name,
-          invitedByEmail: data.inviter.user.email,
-          teamName: data.organization.name,
-          inviteLink,
-        })
+        await sendAuthEmail('organization_invite', data.email, () =>
+          sendOrganizationInvitation({
+            email: data.email,
+            invitedByUsername: data.inviter.user.name,
+            invitedByEmail: data.inviter.user.email,
+            teamName: data.organization.name,
+            inviteLink,
+          }),
+        )
       },
     }),
     admin(),

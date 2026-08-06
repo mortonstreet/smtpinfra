@@ -9,15 +9,16 @@ import {
 } from '@/queues'
 import { ReputationWorker } from '@/queues/reputation.worker'
 import { ImapSyncWorker } from '@/queues/imap.worker'
+import { ProvisioningWorker } from '@/queues/provisioning.worker'
 
 import logger from '@/lib/logger'
 
-logger.info('Starting Worker services...')
-
 export const startWorker = async () => {
+  logger.info('Starting Worker services...')
   logger.info('Initializing Worker services...')
   let reputationWorker: ReputationWorker | null = null
   let imapSyncWorker: ImapSyncWorker | null = null
+  let provisioningWorker: ProvisioningWorker | null = null
 
   try {
     reputationWorker = new ReputationWorker()
@@ -31,6 +32,13 @@ export const startWorker = async () => {
     logger.info('Initialized IMAP sync worker')
   } catch (error) {
     logger.error({ error }, 'Failed to initialize IMAP sync worker')
+  }
+
+  try {
+    provisioningWorker = new ProvisioningWorker()
+    logger.info('Initialized provisioning worker')
+  } catch (error) {
+    logger.error({ error }, 'Failed to initialize provisioning worker')
   }
 
   // Schedule reputation queue jobs
@@ -81,7 +89,7 @@ export const startWorker = async () => {
     )
   }
 
-  if (!reputationWorker && !imapSyncWorker) {
+  if (!reputationWorker && !imapSyncWorker && !provisioningWorker) {
     logger.warn(
       'No background workers could be initialized; API will continue without them',
     )
@@ -97,6 +105,10 @@ export const startWorker = async () => {
 
     if (imapSyncWorker) {
       await imapSyncWorker.close()
+    }
+
+    if (provisioningWorker) {
+      await provisioningWorker.close()
     }
 
     logger.info('Worker services stopped.')

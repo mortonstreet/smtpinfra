@@ -25,6 +25,17 @@ function toCount(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+const MANAGED_CLOUD_PROVIDERS = new Set([
+  'hetzner',
+  'contabo',
+  'vultr',
+  'rarecloud',
+  'ovhcloud',
+])
+
+const isManagedCloudProvider = (provider?: string | null) =>
+  Boolean(provider && MANAGED_CLOUD_PROVIDERS.has(provider))
+
 type ServerDeleteConfirmModalProps = {
   isOpen: boolean
   onClose: () => void
@@ -43,11 +54,11 @@ export default function ServerDeleteConfirmModal({
   const [confirmationText, setConfirmationText] = useState('')
 
   const managedServers = useMemo(
-    () => servers.filter((server) => server.provider === 'hetzner'),
+    () => servers.filter((server) => isManagedCloudProvider(server.provider)),
     [servers],
   )
   const unmanagedServers = useMemo(
-    () => servers.filter((server) => server.provider !== 'hetzner'),
+    () => servers.filter((server) => !isManagedCloudProvider(server.provider)),
     [servers],
   )
   const blockedServers = useMemo(
@@ -59,15 +70,18 @@ export default function ServerDeleteConfirmModal({
   )
   const confirmationTarget =
     servers.length === 1
-      ? servers[0]?.hostname ?? ''
+      ? (servers[0]?.hostname ?? '')
       : `delete ${servers.length} servers`
   const confirmationMatches =
     confirmationText.trim().toLowerCase() === confirmationTarget.toLowerCase()
   const hasBlockers = blockedServers.length > 0
+  const hasContaboServers = managedServers.some(
+    (server) => server.provider === 'contabo',
+  )
 
   const title =
     servers.length === 1
-      ? servers[0]?.provider === 'hetzner'
+      ? isManagedCloudProvider(servers[0]?.provider)
         ? 'Deprovision server'
         : 'Delete server'
       : managedServers.length === servers.length
@@ -76,9 +90,11 @@ export default function ServerDeleteConfirmModal({
 
   const description =
     managedServers.length > 0 && unmanagedServers.length > 0
-      ? 'Hetzner-managed servers will be fully deprovisioned. Any non-Hetzner servers in this selection will be removed from inventory only.'
+      ? 'Managed cloud servers will use provider deprovision. Unmanaged servers in this selection will be removed from inventory only.'
       : managedServers.length > 0
-        ? 'This removes the live Hetzner VPS, helper DNS/glue records, and then the inventory record.'
+        ? hasContaboServers
+          ? 'Managed cloud servers will use provider deprovision. Contabo cancellation takes effect at the end of the paid term, then DNS/glue and inventory are cleaned up.'
+          : 'This removes the live VPS, helper DNS/glue records, and then the inventory record.'
         : 'This removes the selected server records from inventory.'
 
   const handleConfirm = async () => {
@@ -100,7 +116,10 @@ export default function ServerDeleteConfirmModal({
         if (!open) handleClose()
       }}
     >
-      <DialogContent className="max-w-2xl border-border bg-card p-0" showCloseButton>
+      <DialogContent
+        className="max-w-2xl border-border bg-card p-0"
+        showCloseButton
+      >
         <div className="space-y-6 p-6">
           <DialogHeader className="space-y-3 text-left">
             <DialogTitle className="text-3xl font-semibold tracking-tight text-foreground">
@@ -135,7 +154,7 @@ export default function ServerDeleteConfirmModal({
             </p>
             <div className="max-h-64 space-y-2 overflow-y-auto rounded-xl border border-border p-3">
               {servers.map((server) => {
-                const isManaged = server.provider === 'hetzner'
+                const isManaged = isManagedCloudProvider(server.provider)
                 const isBlocked =
                   isManaged &&
                   (toCount(server.domainCount) > 0 ||
@@ -164,7 +183,7 @@ export default function ServerDeleteConfirmModal({
                         </p>
                         <p className="mt-1 text-xs text-muted-foreground">
                           {isManaged
-                            ? 'Hetzner managed'
+                            ? `${server.provider} managed`
                             : server.provider || 'Inventory only'}
                           {' • '}
                           {toCount(server.domainCount)} domains
@@ -191,8 +210,8 @@ export default function ServerDeleteConfirmModal({
                     </div>
                     {isBlocked ? (
                       <p className="mt-2 text-xs text-destructive">
-                        Remove all domains and inboxes before deprovisioning this
-                        Hetzner server.
+                        Remove all domains and inboxes before deprovisioning
+                        this managed server.
                       </p>
                     ) : null}
                   </div>
@@ -206,25 +225,28 @@ export default function ServerDeleteConfirmModal({
               value={confirmationText}
               onChange={(event) => setConfirmationText(event.target.value)}
               placeholder={
-                servers.length === 1 ? 'Enter server hostname' : 'Enter confirmation phrase'
+                servers.length === 1
+                  ? 'Enter server hostname'
+                  : 'Enter confirmation phrase'
               }
               className="w-full rounded-xl border border-border bg-background px-4 py-3 text-lg text-foreground focus:border-transparent focus:ring-2 focus:ring-primary"
             />
             {hasBlockers ? (
               <p className="text-sm text-destructive">
-                One or more selected Hetzner servers still have domains or inboxes attached.
+                One or more selected managed servers still have domains or
+                inboxes attached.
               </p>
             ) : null}
           </div>
 
           <DialogFooter className="flex-row items-center justify-between gap-3 sm:justify-between">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={handleClose}
-                disabled={isPending}
-                className="rounded-xl"
-              >
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleClose}
+              disabled={isPending}
+              className="rounded-xl"
+            >
               Cancel
             </Button>
             <Button

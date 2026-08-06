@@ -190,11 +190,10 @@ export const sendResetPasswordEmail = async (to: string, url: string) => {
 }
 
 export const sendMagicLinkOTP = async (to: string, otp: string) => {
-  try {
-    const result = await sendTransactionalEmail({
-      to,
-      subject: `${otp} is your verification code`,
-      html: `
+  const result = await sendTransactionalEmail({
+    to,
+    subject: `${otp} is your verification code`,
+    html: `
       <!DOCTYPE html>
       <html>
       <head>
@@ -238,16 +237,9 @@ export const sendMagicLinkOTP = async (to: string, otp: string) => {
       </body>
       </html>
     `,
-      tags: [{ name: 'flow', value: 'login_otp' }],
-    })
-    logger.info({ to, emailId: result?.id }, 'Magic link OTP email sent')
-  } catch (error) {
-    logger.error(
-      { to, error: error instanceof Error ? error.message : error },
-      'Failed to send magic link OTP email via Resend',
-    )
-    throw error
-  }
+    tags: [{ name: 'flow', value: 'login_otp' }],
+  })
+  logger.info({ to, emailId: result?.id }, 'Magic link OTP email sent')
 }
 
 export const sendOrganizationInvitation = async ({

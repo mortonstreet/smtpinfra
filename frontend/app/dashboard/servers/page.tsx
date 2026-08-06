@@ -1,7 +1,6 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import Image from 'next/image'
 import {
   Plus,
   Server,
@@ -20,8 +19,9 @@ import {
   useBootstrapServer,
   type Server as ServerType,
 } from '@/hooks/api/useServers'
-import { useDeprovisionHetznerMailServer } from '@/hooks/api/useInfrastructure'
+import { useDeprovisionMailServer } from '@/hooks/api/useInfrastructure'
 import { useClients } from '@/hooks/api/useSettings'
+import type { ServerLaunchProviderId } from '@shared/types'
 import {
   connectionResultStatus,
   summarizeConnectionFailure,
@@ -29,7 +29,8 @@ import {
 import { toast } from 'sonner'
 import Link from 'next/link'
 import AddServerModal from '@/components/servers/AddServerModal'
-import LaunchHetznerModal from '@/components/servers/LaunchHetznerModal'
+import LaunchServerMenu from '@/components/servers/LaunchServerMenu'
+import LaunchServerModal from '@/components/servers/LaunchServerModal'
 import ServerDeleteConfirmModal from '@/components/servers/ServerDeleteConfirmModal'
 import { cn } from '@/lib/utils'
 
@@ -86,6 +87,17 @@ function parseServerSshConfig(value: ServerType['sshConfig']) {
     nameservers?: Array<{ host: string; ip?: string; ipv6?: string }>
   }
 }
+
+const MANAGED_CLOUD_PROVIDERS = new Set([
+  'hetzner',
+  'contabo',
+  'vultr',
+  'rarecloud',
+  'ovhcloud',
+])
+
+const isManagedCloudProvider = (provider?: string | null) =>
+  Boolean(provider && MANAGED_CLOUD_PROVIDERS.has(provider))
 
 function ServerCard({
   server,
@@ -192,7 +204,9 @@ function ServerCard({
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-destructive hover:bg-destructive/10 transition-colors"
               >
                 <Trash2 className="h-4 w-4" />
-                {server.provider === 'hetzner' ? 'Deprovision' : 'Delete'}
+                {isManagedCloudProvider(server.provider)
+                  ? 'Deprovision'
+                  : 'Delete'}
               </button>
             </div>
           )}
@@ -267,7 +281,8 @@ function ServerCard({
 
 export default function ServersPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
-  const [isHetznerModalOpen, setIsHetznerModalOpen] = useState(false)
+  const [launchProviderId, setLaunchProviderId] =
+    useState<ServerLaunchProviderId | null>(null)
   const [clientFilter, setClientFilter] = useState('all')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteTargets, setDeleteTargets] = useState<ServerType[]>([])
@@ -275,7 +290,7 @@ export default function ServersPage() {
   const { data: servers, isLoading } = useServers(selectedClientId)
   const { data: clients } = useClients()
   const deleteServer = useDeleteServer()
-  const deprovisionHetznerServer = useDeprovisionHetznerMailServer()
+  const deprovisionMailServer = useDeprovisionMailServer()
   const testConnection = useTestServerConnection()
   const bootstrapServer = useBootstrapServer()
   const clientMap = new Map(
@@ -291,18 +306,22 @@ export default function ServersPage() {
   )
   const selectedServers = useMemo(
     () =>
-      (servers ?? []).filter((server) => selectedVisibleIds.includes(server.id)),
+      (servers ?? []).filter((server) =>
+        selectedVisibleIds.includes(server.id),
+      ),
     [servers, selectedVisibleIds],
   )
   const allVisibleSelected =
     visibleServerIds.length > 0 &&
     selectedVisibleIds.length === visibleServerIds.length
   const anyDeletionPending =
-    deleteServer.isPending || deprovisionHetznerServer.isPending
+    deleteServer.isPending || deprovisionMailServer.isPending
 
   const handleSelectOne = (id: string, selected: boolean) => {
     setSelectedIds((current) =>
-      selected ? [...new Set([...current, id])] : current.filter((item) => item !== id),
+      selected
+        ? [...new Set([...current, id])]
+        : current.filter((item) => item !== id),
     )
   }
 
@@ -320,12 +339,17 @@ export default function ServersPage() {
 
     for (const server of targets) {
       try {
-        if (server.provider === 'hetzner') {
-          const result = await deprovisionHetznerServer.mutateAsync({
+        if (isManagedCloudProvider(server.provider)) {
+          const result = await deprovisionMailServer.mutateAsync({
             serverId: server.id,
+            acknowledgeNoRefund:
+              server.provider === 'contabo' ? true : undefined,
           })
           if ('error' in result) {
-            failed.push({ id: server.id, message: `${server.hostname}: ${result.error}` })
+            failed.push({
+              id: server.id,
+              message: `${server.hostname}: ${result.error}`,
+            })
             continue
           }
         } else {
@@ -445,19 +469,7 @@ export default function ServersPage() {
                 </option>
               ))}
             </select>
-            <button
-              onClick={() => setIsHetznerModalOpen(true)}
-              className="flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-foreground transition-colors hover:bg-muted"
-            >
-              <Image
-                src="/hetzner-logo.svg"
-                alt=""
-                width={16}
-                height={16}
-                className="h-4 w-4 rounded-sm"
-              />
-              Launch Hetzner
-            </button>
+            <LaunchServerMenu onLaunch={setLaunchProviderId} />
             <button
               onClick={() => setIsAddModalOpen(true)}
               className="flex items-center gap-2 bg-primary text-primary-foreground px-4 py-2 rounded-lg hover:bg-primary/90 transition-colors"
@@ -512,19 +524,7 @@ export default function ServersPage() {
               <Plus className="h-4 w-4" />
               Add Server
             </button>
-            <button
-              onClick={() => setIsHetznerModalOpen(true)}
-              className="ml-3 inline-flex items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-foreground transition-colors hover:bg-muted"
-            >
-              <Image
-                src="/hetzner-logo.svg"
-                alt=""
-                width={16}
-                height={16}
-                className="h-4 w-4 rounded-sm"
-              />
-              Launch Hetzner
-            </button>
+            <LaunchServerMenu className="ml-3" onLaunch={setLaunchProviderId} />
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -575,12 +575,15 @@ export default function ServersPage() {
           onClose={() => setIsAddModalOpen(false)}
           clientId={selectedClientId}
         />
-        <LaunchHetznerModal
-          key={`launch-hetzner-${selectedClientId ?? 'none'}`}
-          isOpen={isHetznerModalOpen}
-          onClose={() => setIsHetznerModalOpen(false)}
-          clientId={selectedClientId}
-        />
+        {launchProviderId ? (
+          <LaunchServerModal
+            key={`launch-${launchProviderId}-${selectedClientId ?? 'none'}`}
+            isOpen={Boolean(launchProviderId)}
+            onClose={() => setLaunchProviderId(null)}
+            providerId={launchProviderId}
+            clientId={selectedClientId}
+          />
+        ) : null}
         <ServerDeleteConfirmModal
           isOpen={deleteTargets.length > 0}
           onClose={() => setDeleteTargets([])}

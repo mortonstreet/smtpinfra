@@ -3,12 +3,14 @@ import * as infrastructureService from '@/services/infrastructure.service'
 import type {
   CreateDeliverabilitySignalRequest,
   DeprovisionHetznerMailServerRequest,
+  DeprovisionMailServerRequest,
   EnsureClientDnsNamespaceRequest,
   GetProvisioningJobRequest,
   ListDnsTargetsRequest,
   ListInfrastructureProvidersRequest,
   ListProvisioningJobsRequest,
   ProvisionHetznerMailServerRequest,
+  ProvisionMailServerRequest,
   UpsertDnsTargetRequest,
   UpsertInfrastructureProviderRequest,
   VerifyInfrastructureProviderRequest,
@@ -100,6 +102,9 @@ export const provisionHetznerMailServerController: AuthRequestHandler<
     if ('error' in result) {
       return res.status(422).json(result)
     }
+    if ('queued' in result && result.queued) {
+      return res.status(202).json(result)
+    }
     return res.status(201).json(result)
   } catch (error) {
     if (
@@ -111,6 +116,33 @@ export const provisionHetznerMailServerController: AuthRequestHandler<
         error.message === 'Client not found')
     ) {
       return res.status(404).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const provisionMailServerController: AuthRequestHandler<
+  ProvisionMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.provisionMailServer(
+      req.validated,
+    )
+    if ('error' in result) {
+      return res.status(422).json(result)
+    }
+    return res.status(201).json(result)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('provider not found') ||
+        error.message.includes('Provider not found') ||
+        error.message === 'Client not found')
+    ) {
+      return res.status(404).json({ error: error.message })
+    }
+    if (error instanceof Error) {
+      return res.status(422).json({ error: error.message })
     }
     throw error
   }
@@ -133,6 +165,28 @@ export const deprovisionHetznerMailServerController: AuthRequestHandler<
       (error.message === 'Server not found' ||
         error.message === 'Active Hetzner provider not found')
     ) {
+      return res.status(404).json({ error: error.message })
+    }
+    if (error instanceof Error) {
+      return res.status(422).json({ error: error.message })
+    }
+    throw error
+  }
+}
+
+export const deprovisionMailServerController: AuthRequestHandler<
+  DeprovisionMailServerRequest
+> = async (req, res) => {
+  try {
+    const result = await infrastructureService.deprovisionMailServer(
+      req.validated,
+    )
+    if ('error' in result) {
+      return res.status(422).json(result)
+    }
+    return res.json(result)
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Server not found') {
       return res.status(404).json({ error: error.message })
     }
     if (error instanceof Error) {

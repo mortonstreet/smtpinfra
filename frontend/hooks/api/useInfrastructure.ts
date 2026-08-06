@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type {
   HetznerLocationId,
   HetznerMailServerType,
+  InfrastructureProviderId,
+  ServerLaunchProviderId,
 } from '@shared/types'
 import { useActiveOrganization } from '@/lib/auth-client'
 import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
@@ -13,7 +15,7 @@ import type { Server } from './useServers'
 export type InfrastructureProvider = {
   id: string
   organizationId: string
-  provider: 'hetzner' | 'cloudflare' | 'porkbun'
+  provider: InfrastructureProviderId
   name: string
   isActive: boolean
   lastVerifiedAt?: string | null
@@ -63,11 +65,42 @@ export type DeprovisionHetznerMailServerData = {
   serverId: string
 }
 
+export type ProvisionMailServerData = {
+  provider: ServerLaunchProviderId
+  clientId: string
+  providerId?: string
+  name?: string
+  hostname?: string
+  nameserverLabel?: string
+  buildId?: string
+  productId?: string
+  region?: string
+  location?: string
+  image?: string
+  imageId?: string
+  sshKeyIds?: Array<string | number>
+  period?: 1 | 3 | 6 | 12
+  acknowledgePurchase?: boolean
+  createFirewall?: boolean
+  firewallId?: string | number
+  provisionNameservers?: boolean
+  startAfterCreate?: boolean
+}
+
+export type DeprovisionMailServerData = {
+  serverId: string
+  acknowledgeNoRefund?: boolean
+}
+
 type UpsertInfrastructureProviderData = {
-  provider: 'hetzner' | 'cloudflare' | 'porkbun'
+  provider: InfrastructureProviderId
   name?: string
   apiKey?: string
   secretApiKey?: string
+  clientId?: string
+  clientSecret?: string
+  apiUser?: string
+  apiPassword?: string
   config?: Record<string, unknown>
   isActive?: boolean
 }
@@ -107,6 +140,41 @@ type DeprovisionHetznerMailServerResponse =
     }
   | {
       job: ProvisioningJob
+      error: string
+    }
+
+type ProvisionMailServerResponse =
+  | {
+      job: ProvisioningJob
+      server: Server
+      namespace?: {
+        id: string
+        baseDomain: string
+        nameservers: Array<{ host: string; ip?: string; ipv6?: string }>
+        status: string
+      }
+    }
+  | {
+      job: ProvisioningJob
+      queued: true
+    }
+  | {
+      job?: ProvisioningJob
+      error: string
+    }
+
+type DeprovisionMailServerResponse =
+  | {
+      job: ProvisioningJob
+      server: {
+        id: string
+        name: string
+        hostname: string
+        ipAddress: string
+      }
+    }
+  | {
+      job?: ProvisioningJob
       error: string
     }
 
@@ -222,6 +290,56 @@ export function useDeprovisionHetznerMailServer() {
       if (!orgId) throw new Error('No active organization')
       return await post<DeprovisionHetznerMailServerResponse>(
         ENDPOINTS.INFRASTRUCTURE.DEPROVISION_HETZNER_MAIL_SERVER(orgId),
+        data,
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.provisioningJobs(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.dashboardInfrastructure(orgId),
+      })
+    },
+  })
+}
+
+export function useProvisionMailServer() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (data: ProvisionMailServerData) => {
+      if (!orgId) throw new Error('No active organization')
+      return await post<ProvisionMailServerResponse>(
+        ENDPOINTS.INFRASTRUCTURE.PROVISION_MAIL_SERVER(orgId),
+        data,
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.servers(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.provisioningJobs(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.dashboardInfrastructure(orgId),
+      })
+    },
+  })
+}
+
+export function useDeprovisionMailServer() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (data: DeprovisionMailServerData) => {
+      if (!orgId) throw new Error('No active organization')
+      return await post<DeprovisionMailServerResponse>(
+        ENDPOINTS.INFRASTRUCTURE.DEPROVISION_MAIL_SERVER(orgId),
         data,
       )
     },

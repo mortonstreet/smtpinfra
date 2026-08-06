@@ -13,6 +13,7 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(['development', 'production', 'test'])
     .default('development'),
+  AUTH_PROVIDER: z.string().default('better-auth'),
   CORS_ORIGIN: z
     .string()
     .default('*')
@@ -41,6 +42,11 @@ const envSchema = z.object({
   WEBHOOK_API_KEY: z.string(),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
   BETTER_AUTH_TOKEN: z.string().min(32).optional(),
+  CLERK_SECRET_KEY: z.string().optional(),
+  CLERK_PUBLISHABLE_KEY: z.string().optional(),
+  CLERK_WEBHOOK_SECRET: z.string().optional(),
+  CLERK_WEBHOOK_SIGNING_SECRET: z.string().optional(),
+  CLERK_AUTHORIZED_PARTIES: z.string().optional(),
   STRIPE_PUBLISHABLE_KEY: z.string(),
   STRIPE_SECRET_KEY: z.string(),
   STRIPE_WEBHOOK_SECRET: z.string(),
@@ -64,6 +70,49 @@ const envSchema = z.object({
   HETZNER_DEFAULT_SERVER_TYPE: z.string().optional(),
   HETZNER_DEFAULT_IMAGE: z.string().optional(),
   HETZNER_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  CONTABO_CLIENT_ID: z.string().optional(),
+  CONTABO_CLIENT_SECRET: z.string().optional(),
+  CONTABO_API_USER: z.string().optional(),
+  CONTABO_API_PASSWORD: z.string().optional(),
+  CONTABO_DEFAULT_PRODUCT_ID: z.string().optional(),
+  CONTABO_DEFAULT_REGION: z.string().optional(),
+  CONTABO_DEFAULT_IMAGE_ID: z.string().optional(),
+  CONTABO_DEFAULT_PERIOD: z.coerce.number().int().optional(),
+  CONTABO_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  CONTABO_PROVISION_PUBLIC_KEYS: z.string().optional(),
+  CONTABO_API_BASE_URL: z.string().default('https://api.contabo.com'),
+  CONTABO_AUTH_URL: z
+    .string()
+    .default(
+      'https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token',
+    ),
+  VULTR_API_KEY: z.string().optional(),
+  VULTR_API_TOKEN: z.string().optional(),
+  VULTR_DEFAULT_REGION: z.string().optional(),
+  VULTR_DEFAULT_PLAN: z.string().optional(),
+  VULTR_DEFAULT_OS_ID: optionalPositiveInt,
+  VULTR_DEFAULT_SSH_KEY_IDS: z.string().optional(),
+  VULTR_PROVISION_PUBLIC_KEYS: z.string().optional(),
+  RARECLOUD_API_KEY: z.string().optional(),
+  RARECLOUD_API_TOKEN: z.string().optional(),
+  OVHCLOUD_APPLICATION_KEY: z.string().optional(),
+  OVHCLOUD_APPLICATION_SECRET: z.string().optional(),
+  OVHCLOUD_CONSUMER_KEY: z.string().optional(),
+  OVHCLOUD_ENDPOINT: z.string().optional(),
+  OVHCLOUD_PROJECT_ID: z.string().optional(),
+  OVHCLOUD_DEFAULT_REGION: z.string().optional(),
+  OVHCLOUD_DEFAULT_FLAVOR_ID: z.string().optional(),
+  OVHCLOUD_DEFAULT_IMAGE_ID: z.string().optional(),
+  OVHCLOUD_DEFAULT_SSH_KEY_ID: z.string().optional(),
+  OVH_APP_KEY: z.string().optional(),
+  OVH_APP_SECRET: z.string().optional(),
+  OVH_CON_KEY: z.string().optional(),
+  OVH_ENDPOINT: z.string().optional(),
+  OVH_PROJECT_ID: z.string().optional(),
+  OVH_DEFAULT_REGION: z.string().optional(),
+  OVH_DEFAULT_FLAVOR_ID: z.string().optional(),
+  OVH_DEFAULT_IMAGE_ID: z.string().optional(),
+  OVH_DEFAULT_SSH_KEY_ID: z.string().optional(),
   CLOUDFLARE_API_KEY: z.string().optional(),
   CLOUDFLARE_API_TOKEN: z.string().optional(),
   CLOUDFLARE_ACCOUNT_ID: z.string().optional(),
@@ -90,7 +139,12 @@ const envSchema = z.object({
     .transform((val) => val === 'true'),
   // Optional — enables SSH-based mailbox provisioning
   SSH_PROVISION_PRIVATE_KEY: z.string().optional(),
+  SSH_PROVISION_PUBLIC_KEYS: z.string().optional(),
   SMTP_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).default(4000),
+  START_WORKERS: z
+    .string()
+    .default('true')
+    .transform((val) => val !== 'false'),
 })
 
 const env = envSchema.parse(process.env)
@@ -164,6 +218,16 @@ const firstNonBlank = (...values: Array<string | undefined>) => {
 const parseOptionalCsvList = (value?: string) =>
   value?.trim() ? parseCsvList(value) : []
 
+const DEVELOPMENT_FRONTEND_ORIGINS = [
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+]
+
+const withDevelopmentFrontendOrigins = (origins: string[]) => {
+  if (env.NODE_ENV !== 'development') return origins
+  return [...new Set([...origins, ...DEVELOPMENT_FRONTEND_ORIGINS])]
+}
+
 const parsePowerDnsTargets = (value?: string) => {
   if (!value?.trim()) return []
 
@@ -185,18 +249,22 @@ const resolveCorsOrigin = (
   corsOrigin: string | string[],
 ): string | string[] => {
   if (corsOrigin === '*') {
-    return env.FRONTEND_URL
+    const origins = withDevelopmentFrontendOrigins([env.FRONTEND_URL])
+    return origins.length === 1 ? origins[0] : origins
   }
 
   if (!Array.isArray(corsOrigin)) {
-    return corsOrigin
+    const origins = withDevelopmentFrontendOrigins([corsOrigin])
+    return origins.length === 1 ? origins[0] : origins
   }
 
   const resolved = corsOrigin.flatMap((origin) =>
     origin === '*' ? [env.FRONTEND_URL] : [origin],
   )
 
-  return resolved.length === 1 ? resolved[0] : resolved
+  const origins = withDevelopmentFrontendOrigins(resolved)
+
+  return origins.length === 1 ? origins[0] : origins
 }
 
 const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
@@ -208,15 +276,29 @@ const getTrustedOrigins = (corsOrigin: string | string[]): string[] => {
 const resolvedCorsOrigin = resolveCorsOrigin(env.CORS_ORIGIN)
 
 export const config = {
+  authProvider: env.AUTH_PROVIDER,
   webhookApiKey: env.WEBHOOK_API_KEY,
   betterAuth: {
     secret: resolveBetterAuthSecret(),
+  },
+  clerk: {
+    secretKey: firstNonBlank(env.CLERK_SECRET_KEY),
+    publishableKey: firstNonBlank(
+      env.CLERK_PUBLISHABLE_KEY,
+      process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
+    ),
+    webhookSecret: firstNonBlank(
+      env.CLERK_WEBHOOK_SECRET,
+      env.CLERK_WEBHOOK_SIGNING_SECRET,
+    ),
+    authorizedParties: parseOptionalCsvList(env.CLERK_AUTHORIZED_PARTIES),
   },
   jwt: {
     secret: env.JWT_SECRET,
   },
   port: env.PORT,
   nodeEnv: env.NODE_ENV,
+  startWorkers: env.START_WORKERS,
   frontendUrl: env.FRONTEND_URL,
   backendUrl: env.BACKEND_URL,
   corsOrigin: resolvedCorsOrigin,
@@ -271,6 +353,74 @@ export const config = {
       defaultImage: firstNonBlank(env.HETZNER_DEFAULT_IMAGE),
       defaultSshKeyIds: parseOptionalCsvList(env.HETZNER_DEFAULT_SSH_KEY_IDS),
     },
+    contabo: {
+      clientId: firstNonBlank(env.CONTABO_CLIENT_ID),
+      clientSecret: firstNonBlank(env.CONTABO_CLIENT_SECRET),
+      apiUser: firstNonBlank(env.CONTABO_API_USER),
+      apiPassword: firstNonBlank(env.CONTABO_API_PASSWORD),
+      defaultProductId: firstNonBlank(env.CONTABO_DEFAULT_PRODUCT_ID),
+      defaultRegion: firstNonBlank(env.CONTABO_DEFAULT_REGION),
+      defaultImageId: firstNonBlank(env.CONTABO_DEFAULT_IMAGE_ID),
+      defaultPeriod: env.CONTABO_DEFAULT_PERIOD,
+      defaultSshKeyIds: parseOptionalCsvList(env.CONTABO_DEFAULT_SSH_KEY_IDS),
+      provisionPublicKeys: parseOptionalCsvList(
+        firstNonBlank(
+          env.CONTABO_PROVISION_PUBLIC_KEYS,
+          env.SSH_PROVISION_PUBLIC_KEYS,
+        ),
+      ),
+      apiBaseUrl: env.CONTABO_API_BASE_URL.replace(/\/+$/, ''),
+      authUrl: env.CONTABO_AUTH_URL,
+    },
+    vultr: {
+      apiKey: firstNonBlank(env.VULTR_API_KEY, env.VULTR_API_TOKEN),
+      defaultRegion: firstNonBlank(env.VULTR_DEFAULT_REGION),
+      defaultPlan: firstNonBlank(env.VULTR_DEFAULT_PLAN),
+      defaultOsId: env.VULTR_DEFAULT_OS_ID,
+      defaultSshKeyIds: parseOptionalCsvList(env.VULTR_DEFAULT_SSH_KEY_IDS),
+      provisionPublicKeys: parseOptionalCsvList(
+        firstNonBlank(
+          env.VULTR_PROVISION_PUBLIC_KEYS,
+          env.SSH_PROVISION_PUBLIC_KEYS,
+        ),
+      ),
+    },
+    rarecloud: {
+      apiKey: firstNonBlank(env.RARECLOUD_API_KEY, env.RARECLOUD_API_TOKEN),
+    },
+    ovhcloud: {
+      applicationKey: firstNonBlank(
+        env.OVHCLOUD_APPLICATION_KEY,
+        env.OVH_APP_KEY,
+      ),
+      applicationSecret: firstNonBlank(
+        env.OVHCLOUD_APPLICATION_SECRET,
+        env.OVH_APP_SECRET,
+      ),
+      consumerKey: firstNonBlank(env.OVHCLOUD_CONSUMER_KEY, env.OVH_CON_KEY),
+      endpoint: firstNonBlank(
+        env.OVHCLOUD_ENDPOINT,
+        env.OVH_ENDPOINT,
+        'ovh-us',
+      ),
+      projectId: firstNonBlank(env.OVHCLOUD_PROJECT_ID, env.OVH_PROJECT_ID),
+      defaultRegion: firstNonBlank(
+        env.OVHCLOUD_DEFAULT_REGION,
+        env.OVH_DEFAULT_REGION,
+      ),
+      defaultFlavorId: firstNonBlank(
+        env.OVHCLOUD_DEFAULT_FLAVOR_ID,
+        env.OVH_DEFAULT_FLAVOR_ID,
+      ),
+      defaultImageId: firstNonBlank(
+        env.OVHCLOUD_DEFAULT_IMAGE_ID,
+        env.OVH_DEFAULT_IMAGE_ID,
+      ),
+      defaultSshKeyId: firstNonBlank(
+        env.OVHCLOUD_DEFAULT_SSH_KEY_ID,
+        env.OVH_DEFAULT_SSH_KEY_ID,
+      ),
+    },
     cloudflare: {
       apiKey: firstNonBlank(env.CLOUDFLARE_API_KEY, env.CLOUDFLARE_API_TOKEN),
       accountId: firstNonBlank(env.CLOUDFLARE_ACCOUNT_ID),
@@ -313,6 +463,7 @@ export const config = {
   },
   ssh: {
     provisionPrivateKey: env.SSH_PROVISION_PRIVATE_KEY,
+    provisionPublicKeys: parseOptionalCsvList(env.SSH_PROVISION_PUBLIC_KEYS),
   },
   smtp: {
     connectionTimeout: env.SMTP_CONNECTION_TIMEOUT,

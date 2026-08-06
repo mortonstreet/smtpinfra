@@ -23,6 +23,11 @@ const envSchema = z.object({
     .string()
     .default('false')
     .transform((val) => val === 'true'),
+  POSTHOG_KEY: z.string().default(''),
+  POSTHOG_PROJECT_TOKEN: z.string().default(''),
+  POSTHOG_HOST: z.string().default('https://us.i.posthog.com'),
+  SENTRY_DSN: z.string().default(''),
+  LOGO_DEV_TOKEN: z.string().default(''),
 })
 
 export const env = envSchema.parse({
@@ -35,6 +40,11 @@ export const env = envSchema.parse({
   PUSHER_PORT: process.env.NEXT_PUBLIC_PUSHER_PORT,
   PUSHER_USE_TLS: process.env.NEXT_PUBLIC_PUSHER_USE_TLS,
   POSTHOG_ENABLED: process.env.NEXT_PUBLIC_POSTHOG_ENABLED,
+  POSTHOG_KEY: process.env.NEXT_PUBLIC_POSTHOG_KEY,
+  POSTHOG_PROJECT_TOKEN: process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN,
+  POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
+  SENTRY_DSN: process.env.NEXT_PUBLIC_SENTRY_DSN,
+  LOGO_DEV_TOKEN: process.env.NEXT_PUBLIC_LOGO_DEV_TOKEN,
 })
 
 export const ENDPOINTS = {
@@ -44,7 +54,7 @@ export const ENDPOINTS = {
   AUTH: {
     VERIFY_EMAIL: '/auth/verify-email',
     RESET_PASSWORD: '/auth/reset-password',
-    FORGOT_PASSWORD: '/auth/forget-password',
+    FORGOT_PASSWORD: '/auth/request-password-reset',
     SIGN_IN: '/auth/sign-in',
     SIGN_UP: '/auth/sign-up',
     SIGN_OUT: '/auth/sign-out',
@@ -300,6 +310,10 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/provision/hetzner-mail-server`,
     DEPROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
       `/infrastructure/${orgId}/deprovision/hetzner-mail-server`,
+    PROVISION_MAIL_SERVER: (orgId: string) =>
+      `/infrastructure/${orgId}/provision/mail-server`,
+    DEPROVISION_MAIL_SERVER: (orgId: string) =>
+      `/infrastructure/${orgId}/deprovision/mail-server`,
     PROVISIONING_JOBS: (
       orgId: string,
       options?: {

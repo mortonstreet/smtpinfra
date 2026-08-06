@@ -7,7 +7,7 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
     "dev": "node_modules/.bin/tsx watch src/server.ts",
-    "build": "tsdown",
+    "build": "prisma generate --generator prisma --schema ../shared/db/prisma/schema.prisma && tsdown",
     "tsc": "tsc --noEmit",
     "start": "prisma generate --generator prisma --schema ../shared/db/prisma/schema.prisma && node dist/server.mjs",
     "start:production": "node scripts/start-production.mjs",

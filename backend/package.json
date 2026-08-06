@@ -9,7 +9,7 @@
     "dev": "node_modules/.bin/tsx watch src/server.ts",
     "build": "tsdown",
     "tsc": "tsc --noEmit",
-    "start": "pnpm --filter @shared/db db:generate && node dist/server.mjs",
+    "start": "prisma generate --generator prisma --schema ../shared/db/prisma/schema.prisma && node dist/server.mjs",
     "start:production": "node scripts/start-production.mjs",
     "migrate:deploy:production": "node scripts/run-production-migrations.mjs deploy",
     "migrate:status:production": "node scripts/run-production-migrations.mjs status",

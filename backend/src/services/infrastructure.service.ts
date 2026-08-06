@@ -653,7 +653,7 @@ function resolveBudgetedServerType(
     data.serverType ||
     budget?.defaultServerType ||
     supportedConfiguredDefault ||
-    'cax11'
+    'cx33'
   const allowedServerTypes = budget?.allowedServerTypes as
     | readonly string[]
     | undefined

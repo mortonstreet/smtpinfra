@@ -198,8 +198,8 @@ const initialForm = (clientId?: string): FormState => ({
   clientId: clientId ?? '',
   serverName: '',
   nameserverLabel: '',
-  serverType: 'cax11',
-  location: getDefaultHetznerLocationForServerType('cax11'),
+  serverType: 'cx33',
+  location: getDefaultHetznerLocationForServerType('cx33'),
   sshKeyIds: '',
 })
 

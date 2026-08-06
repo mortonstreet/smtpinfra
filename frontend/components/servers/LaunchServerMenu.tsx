@@ -23,7 +23,7 @@ type LaunchServerMenuProps = {
   className?: string
 }
 
-const CLOSE_DELAY_MS = 450
+const CLOSE_DELAY_MS = 180
 
 export default function LaunchServerMenu({
   onLaunch,
@@ -31,6 +31,7 @@ export default function LaunchServerMenu({
 }: LaunchServerMenuProps) {
   const [open, setOpen] = useState(false)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isSelectingProviderRef = useRef(false)
 
   const clearCloseTimer = useCallback(() => {
     if (!closeTimerRef.current) return
@@ -56,6 +57,19 @@ export default function LaunchServerMenu({
     }, CLOSE_DELAY_MS)
   }, [clearCloseTimer])
 
+  const handleProviderSelect = useCallback(
+    (providerId: ServerLaunchProviderId) => {
+      isSelectingProviderRef.current = true
+      closeMenu()
+
+      window.setTimeout(() => {
+        onLaunch(providerId)
+        isSelectingProviderRef.current = false
+      }, 0)
+    },
+    [closeMenu, onLaunch],
+  )
+
   useEffect(() => clearCloseTimer, [clearCloseTimer])
 
   return (
@@ -70,7 +84,6 @@ export default function LaunchServerMenu({
           )}
           onPointerEnter={openMenu}
           onPointerLeave={scheduleClose}
-          onFocus={openMenu}
         >
           <Server className="h-4 w-4" />
           Launch Server
@@ -85,12 +98,17 @@ export default function LaunchServerMenu({
 
       <DropdownMenuContent
         align="end"
-        sideOffset={8}
-        className="w-72 p-2"
+        sideOffset={6}
+        collisionPadding={12}
+        className="w-72 origin-top-right p-2 shadow-lg duration-100 data-[state=closed]:duration-75"
         onPointerEnter={openMenu}
         onPointerLeave={scheduleClose}
         onInteractOutside={closeMenu}
         onEscapeKeyDown={closeMenu}
+        onCloseAutoFocus={(event) => {
+          if (!isSelectingProviderRef.current) return
+          event.preventDefault()
+        }}
       >
         <DropdownMenuLabel className="px-2 py-1.5 text-xs font-medium uppercase text-muted-foreground">
           Launch Provider
@@ -100,9 +118,9 @@ export default function LaunchServerMenu({
         {SERVER_LAUNCH_PROVIDER_OPTIONS.map((provider) => (
           <DropdownMenuItem
             key={provider.id}
-            onSelect={() => {
-              onLaunch(provider.id)
-              closeMenu()
+            onSelect={(event) => {
+              event.preventDefault()
+              handleProviderSelect(provider.id)
             }}
             className="flex cursor-pointer items-center gap-3 rounded-md px-2.5 py-2.5"
           >

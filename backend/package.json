@@ -17,6 +17,8 @@
     "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts",
     "cli:bulk-register-smartlead": "node_modules/.bin/tsx cli/bulk-register-smartlead.ts",
     "cli:import-inboxes": "node_modules/.bin/tsx cli/import-inboxes.ts",
+    "cli:live-mail-server": "node_modules/.bin/tsx cli/live-mail-server.ts",
+    "cli:live-hetzner-provision": "node_modules/.bin/tsx cli/live-hetzner-provision.ts",
     "cli:live-hetzner-deprovision": "node_modules/.bin/tsx cli/live-hetzner-deprovision.ts",
     "cli:verify-provider-apis": "node_modules/.bin/tsx cli/verify-provider-apis.ts",
     "cli:verify-auth-env": "node_modules/.bin/tsx cli/verify-auth-env.ts",

@@ -14,6 +14,17 @@ function getArg(name: string) {
   return process.argv[index + 1]
 }
 
+function getConfiguredPowerDnsTarget() {
+  const target = config.powerdns.targets[0]
+  if (!target) {
+    throw new Error(
+      'PDNS_TARGETS is not configured. Add at least one PowerDNS SSH target before running the live Hetzner provision helper.',
+    )
+  }
+
+  return target
+}
+
 async function runPreflight() {
   const apiKey = config.infrastructureProviders.hetzner.apiKey
   if (!apiKey) {
@@ -25,10 +36,14 @@ async function runPreflight() {
     apiKey,
     config.infrastructureProviders.hetzner.defaultSshKeyIds,
   )
-  const pdnsTarget = { host: '87.99.137.177', port: 22 }
+  const configuredTarget = getConfiguredPowerDnsTarget()
+  const pdnsTarget = {
+    host: configuredTarget.host,
+    port: configuredTarget.port,
+  }
   const pdnsApiKey = await powerdns.getApiKey(
     pdnsTarget,
-    config.powerdns.apiKey,
+    configuredTarget.pdnsApiKey ?? config.powerdns.apiKey,
   )
   const pdnsServer = await powerdns.getLocalServer(pdnsTarget, pdnsApiKey)
 
@@ -56,12 +71,13 @@ async function ensureSharedDnsTarget(organizationId: string) {
     return existing
   }
 
+  const configuredTarget = getConfiguredPowerDnsTarget()
   await infrastructureService.upsertDnsTarget({
     organizationId,
-    name: 'shared-smtpinfra-pdns',
-    host: '87.99.137.177',
-    port: 22,
-    publicIp: '87.99.137.177',
+    name: configuredTarget.name ?? 'shared-smtpinfra-pdns',
+    host: configuredTarget.host,
+    port: configuredTarget.port,
+    publicIp: configuredTarget.host,
     isActive: true,
     isDefault: true,
   })

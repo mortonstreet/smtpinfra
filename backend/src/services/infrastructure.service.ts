@@ -155,6 +155,14 @@ const parseStringArray = (value: unknown): Array<string | number> => {
   )
 }
 
+const firstNonEmptyArray = <T>(...values: T[][]): T[] => {
+  for (const value of values) {
+    if (value.length > 0) return value
+  }
+
+  return []
+}
+
 const yamlSingleQuote = (value: string) => `'${value.replace(/'/g, "''")}'`
 
 const parseNumber = (
@@ -614,7 +622,10 @@ function resolveBudgetedServerType(
   const budget = data.budgetTier
     ? HETZNER_MAIL_SERVER_BUDGETS[data.budgetTier]
     : undefined
-  const configuredDefault = parseString(providerConfig.defaultServerType)
+  const configuredDefault = parseString(
+    providerConfig.defaultServerType,
+    config.infrastructureProviders.hetzner.defaultServerType,
+  )
   const supportedConfiguredDefault =
     configuredDefault &&
     HETZNER_MAIL_SERVER_TYPES.includes(
@@ -683,10 +694,10 @@ function resolveHetznerProvisionLocation(
   }
 
   const configuredDefaultLocation = parseString(providerConfig.defaultLocation)
-  return normalizeHetznerLocationForServerType(
-    serverType,
-    configuredDefaultLocation,
-  )
+  const defaultLocation =
+    configuredDefaultLocation ??
+    config.infrastructureProviders.hetzner.defaultLocation
+  return normalizeHetznerLocationForServerType(serverType, defaultLocation)
 }
 
 function isMissingInfrastructureTableError(error: unknown) {
@@ -1421,7 +1432,7 @@ async function assertManagedMailServerPreflight({
   organizationId: string
   provisionNameservers: boolean
   providerLabel: string
-}) {
+}): Promise<DnsProvisionTarget[]> {
   if (provisionNameservers) {
     await getRequiredActiveProvider(organizationId, 'porkbun')
   }
@@ -1432,6 +1443,31 @@ async function assertManagedMailServerPreflight({
       `No active PowerDNS target is configured. Set PDNS_TARGETS or add an active DNS target before launching a ${providerLabel} mail server.`,
     )
   }
+
+  const failures: string[] = []
+  for (const dnsTarget of dnsTargets) {
+    try {
+      const apiKey = await powerdns.getApiKey(
+        dnsTarget.target,
+        dnsTarget.pdnsApiKey ?? config.powerdns.apiKey,
+      )
+      await powerdns.getLocalServer(dnsTarget.target, apiKey)
+    } catch (error) {
+      failures.push(
+        `${dnsTarget.label}: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      )
+    }
+  }
+
+  if (failures.length > 0) {
+    throw new Error(
+      `${providerLabel} PowerDNS preflight failed: ${failures.join('; ')}`,
+    )
+  }
+
+  return dnsTargets
 }
 
 async function assertHetznerMailServerPreflight({
@@ -1440,12 +1476,233 @@ async function assertHetznerMailServerPreflight({
 }: {
   organizationId: string
   provisionNameservers: boolean
-}) {
-  await assertManagedMailServerPreflight({
+}): Promise<DnsProvisionTarget[]> {
+  return await assertManagedMailServerPreflight({
     organizationId,
     provisionNameservers,
     providerLabel: 'Hetzner',
   })
+}
+
+export const preflightMailServerProvision = async (
+  data: ProvisionMailServerRequest,
+) => {
+  const client = await clientRepository.findById(
+    data.organizationId,
+    data.clientId,
+  )
+  if (!client) {
+    throw new Error('Client not found')
+  }
+
+  const provisionNameservers = data.provisionNameservers
+
+  if (data.provider === 'hetzner') {
+    const provider = data.providerId
+      ? await resolveProviderById(data.organizationId, data.providerId)
+      : await resolveActiveProvider(data.organizationId, 'hetzner')
+    if (!provider) {
+      throw new Error('Active Hetzner provider not found')
+    }
+    if (provider.provider !== 'hetzner') {
+      throw new Error('Selected provider is not Hetzner')
+    }
+
+    const dnsTargets = await assertHetznerMailServerPreflight({
+      organizationId: data.organizationId,
+      provisionNameservers,
+    })
+
+    const providerConfig = parseRecord(provider.config)
+    const { serverType, budget } = resolveBudgetedServerType(
+      {
+        organizationId: data.organizationId,
+        clientId: data.clientId,
+        providerId: data.providerId,
+        name: data.name,
+        hostname: data.hostname,
+        nameserverLabel: data.nameserverLabel,
+        location: data.location as HetznerLocationId | undefined,
+        serverType: data.buildId as HetznerMailServerType | undefined,
+        budgetTier:
+          data.buildId === 'cax11'
+            ? 'usd_5'
+            : data.buildId === 'cx33'
+              ? 'usd_6'
+              : undefined,
+        image: data.image ?? 'ubuntu-24.04',
+        sshKeyIds: data.sshKeyIds,
+        createFirewall: data.createFirewall,
+        firewallId:
+          typeof data.firewallId === 'number' ? data.firewallId : undefined,
+        provisionNameservers,
+        startAfterCreate: data.startAfterCreate,
+      },
+      providerConfig,
+    )
+    const location = resolveHetznerProvisionLocation(
+      serverType,
+      {
+        organizationId: data.organizationId,
+        clientId: data.clientId,
+        providerId: data.providerId,
+        name: data.name,
+        hostname: data.hostname,
+        nameserverLabel: data.nameserverLabel,
+        location: data.location as HetznerLocationId | undefined,
+        serverType,
+        budgetTier: budget?.tier,
+        image: data.image ?? 'ubuntu-24.04',
+        sshKeyIds: data.sshKeyIds,
+        createFirewall: data.createFirewall,
+        firewallId:
+          typeof data.firewallId === 'number' ? data.firewallId : undefined,
+        provisionNameservers,
+        startAfterCreate: data.startAfterCreate,
+      },
+      providerConfig,
+    )
+    const image =
+      data.image ||
+      parseString(
+        providerConfig.defaultImage,
+        config.infrastructureProviders.hetzner.defaultImage,
+      ) ||
+      'ubuntu-24.04'
+    const configuredSshKeyIds = parseStringArray(
+      providerConfig.defaultSshKeyIds,
+    )
+    const sshKeyIds =
+      data.sshKeyIds.length > 0
+        ? data.sshKeyIds
+        : firstNonEmptyArray(
+            configuredSshKeyIds,
+            config.infrastructureProviders.hetzner.defaultSshKeyIds,
+          )
+    if (sshKeyIds.length === 0) {
+      throw new Error(
+        'At least one Hetzner SSH key ID is required for automated mail server provisioning.',
+      )
+    }
+
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    const providerVerification = await hetzner.verifyApiKey(apiKey)
+    if (!providerVerification.valid) {
+      throw new Error(
+        providerVerification.message || 'Hetzner API key verification failed',
+      )
+    }
+
+    const publicKeys = await hetzner.getSshKeyPublicKeys(apiKey, sshKeyIds)
+    if (publicKeys.length === 0) {
+      throw new Error(
+        'Could not resolve any Hetzner SSH public keys for provisioning',
+      )
+    }
+
+    return {
+      provider: 'hetzner' as const,
+      providerId: provider.id,
+      providerSource: provider.source,
+      client: {
+        id: client.id,
+        name: client.name,
+        slug: client.slug,
+      },
+      serverType,
+      budget,
+      location,
+      image,
+      sshKeyCount: publicKeys.length,
+      dnsTargetCount: dnsTargets.length,
+      provisionNameservers,
+      providerVerification,
+    }
+  }
+
+  if (data.provider === 'vultr') {
+    const provider = data.providerId
+      ? await resolveProviderById(data.organizationId, data.providerId)
+      : await resolveActiveProvider(data.organizationId, 'vultr')
+    if (!provider) {
+      throw new Error('Active Vultr provider not found')
+    }
+    if (provider.provider !== 'vultr') {
+      throw new Error('Selected provider is not Vultr')
+    }
+
+    const dnsTargets = await assertManagedMailServerPreflight({
+      organizationId: data.organizationId,
+      provisionNameservers,
+      providerLabel: 'Vultr',
+    })
+
+    const providerConfig = parseRecord(provider.config)
+    const {
+      plan,
+      region,
+      configuredOsId,
+      sshKeyIds,
+      configuredProvisionPublicKeys,
+      build,
+    } = resolveVultrProvisionOptions(data, providerConfig)
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    const providerVerification = await vultr.verifyApiKey(apiKey)
+    if (!providerVerification.valid) {
+      throw new Error(
+        providerVerification.error ||
+          providerVerification.message ||
+          'Vultr API token verification failed',
+      )
+    }
+
+    await vultr.assertPlanAvailable(apiKey, plan, region)
+    const osId = await vultr.resolveUbuntu2404OsId(apiKey, configuredOsId)
+    const derivedProvisionPublicKey = derivePublicSshKeyFromPrivateKey(
+      config.ssh.provisionPrivateKey,
+    )
+    const fallbackProvisionPublicKeys = [
+      ...configuredProvisionPublicKeys,
+      ...(derivedProvisionPublicKey ? [derivedProvisionPublicKey] : []),
+    ]
+    const accountPublicKeys =
+      sshKeyIds.length > 0 || fallbackProvisionPublicKeys.length === 0
+        ? await vultr.getSshKeyPublicKeys(apiKey, sshKeyIds)
+        : []
+    const publicKeys =
+      accountPublicKeys.length > 0
+        ? accountPublicKeys
+        : fallbackProvisionPublicKeys
+    if (publicKeys.length === 0) {
+      throw new Error(
+        'At least one provisioning SSH public key is required for Vultr mail server provisioning.',
+      )
+    }
+
+    return {
+      provider: 'vultr' as const,
+      providerId: provider.id,
+      providerSource: provider.source,
+      client: {
+        id: client.id,
+        name: client.name,
+        slug: client.slug,
+      },
+      plan,
+      region,
+      osId,
+      sshKeyCount: publicKeys.length,
+      dnsTargetCount: dnsTargets.length,
+      provisionNameservers,
+      providerVerification,
+      build,
+    }
+  }
+
+  return {
+    provider: data.provider,
+    error: unsupportedProviderError(data.provider),
+  }
 }
 
 async function provisionNameserverAutomation({
@@ -2130,12 +2387,21 @@ export const provisionHetznerMailServer = async (
     )
     const image =
       data.image ||
-      parseString(providerConfig.defaultImage, 'ubuntu-24.04') ||
+      parseString(
+        providerConfig.defaultImage,
+        config.infrastructureProviders.hetzner.defaultImage,
+      ) ||
       'ubuntu-24.04'
+    const configuredSshKeyIds = parseStringArray(
+      providerConfig.defaultSshKeyIds,
+    )
     const sshKeys =
       data.sshKeyIds.length > 0
         ? data.sshKeyIds
-        : parseStringArray(providerConfig.defaultSshKeyIds)
+        : firstNonEmptyArray(
+            configuredSshKeyIds,
+            config.infrastructureProviders.hetzner.defaultSshKeyIds,
+          )
     const apiKey = decryptSecret(provider.encryptedApiKey)
     hetznerApiKey = apiKey
     if (sshKeys.length === 0) {
@@ -2478,7 +2744,10 @@ function resolveVultrProvisionOptions(
   const allowedPlans = new Set<string>(
     providerDetails.builds.map((build) => build.id),
   )
-  const configuredDefaultPlan = parseString(providerConfig.defaultPlan)
+  const configuredDefaultPlan = parseString(
+    providerConfig.defaultPlan,
+    config.infrastructureProviders.vultr.defaultPlan,
+  )
   const plan =
     data.buildId ||
     (configuredDefaultPlan && allowedPlans.has(configuredDefaultPlan)
@@ -2497,16 +2766,29 @@ function resolveVultrProvisionOptions(
   const region =
     data.region ||
     data.location ||
-    parseString(providerConfig.defaultRegion) ||
+    parseString(
+      providerConfig.defaultRegion,
+      config.infrastructureProviders.vultr.defaultRegion,
+    ) ||
     'ewr'
-  const configuredOsId = parseNumber(providerConfig.defaultOsId)
+  const configuredOsId = parseNumber(
+    providerConfig.defaultOsId,
+    config.infrastructureProviders.vultr.defaultOsId,
+  )
+  const configuredSshKeyIds = parseStringArray(providerConfig.defaultSshKeyIds)
   const sshKeyIds =
     data.sshKeyIds.length > 0
       ? data.sshKeyIds
-      : parseStringArray(providerConfig.defaultSshKeyIds)
-  const configuredProvisionPublicKeys = parseStringArray(
-    providerConfig.provisionPublicKeys,
-  ).map((publicKey) => String(publicKey))
+      : firstNonEmptyArray(
+          configuredSshKeyIds,
+          config.infrastructureProviders.vultr.defaultSshKeyIds,
+        )
+  const configuredProvisionPublicKeys = firstNonEmptyArray(
+    parseStringArray(providerConfig.provisionPublicKeys).map((publicKey) =>
+      String(publicKey),
+    ),
+    config.infrastructureProviders.vultr.provisionPublicKeys,
+  )
 
   return {
     plan,

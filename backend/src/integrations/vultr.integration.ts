@@ -289,7 +289,7 @@ async function apiRequest<T>(
       // Keep raw body.
     }
 
-    throw new Error(`Vultr API error ${response.status}: ${message}`)
+    throw new Error(`Vultr API error ${response.status} ${path}: ${message}`)
   }
 
   if (response.status === 204) {
@@ -301,22 +301,15 @@ async function apiRequest<T>(
 
 export async function verifyApiKey(apiKey: string) {
   try {
-    const account = await apiRequest<{
-      account?: {
-        name?: string
-        email?: string
-      }
-    }>(apiKey, '/account')
-
-    const plans = await apiRequest<{
-      plans?: Array<{ id?: string }>
-    }>(apiKey, '/plans?per_page=1')
+    const apiKeys = await apiRequest<{ api_keys?: unknown[] }>(
+      apiKey,
+      '/apikeys',
+    )
 
     return {
       valid: true,
       message: 'Vultr API token verified',
-      accountName: account.account?.name,
-      sampledPlanCount: plans.plans?.length ?? 0,
+      sampledApiKeyCount: apiKeys.api_keys?.length ?? 0,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

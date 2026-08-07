@@ -68,7 +68,9 @@ const main = async () => {
   }
 
   const orgsToCreate = orgs.filter((o) => (memberCountByOrg.get(o.id) ?? 0) > 0)
-  const skippedOrgs = orgs.filter((o) => (memberCountByOrg.get(o.id) ?? 0) === 0)
+  const skippedOrgs = orgs.filter(
+    (o) => (memberCountByOrg.get(o.id) ?? 0) === 0,
+  )
 
   console.log(
     `${APPLY ? 'APPLY' : 'DRY RUN'}: ${users.length} users, ` +
@@ -76,7 +78,9 @@ const main = async () => {
       `${members.length} memberships\n`,
   )
   for (const o of skippedOrgs) {
-    console.log(`  skip org "${o.name}" (${o.slug}) - no members, no created_by`)
+    console.log(
+      `  skip org "${o.name}" (${o.slug}) - no members, no created_by`,
+    )
   }
 
   // ---------------------------------------------------------------- users
@@ -95,7 +99,9 @@ const main = async () => {
     }
 
     if (!APPLY) {
-      console.log(`  would create user  ${user.email} (${user.name ?? 'no name'})`)
+      console.log(
+        `  would create user  ${user.email} (${user.name ?? 'no name'})`,
+      )
       continue
     }
 

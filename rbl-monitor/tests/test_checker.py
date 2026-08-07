@@ -7,6 +7,7 @@ from checker import (
     dns_lookup,
     reverse_ip,
 )
+from models import RblDefinition
 
 
 class Answer:
@@ -70,6 +71,33 @@ async def test_dns_lookup_rejects_non_dnsbl_response_ips():
     assert result.listed is False
     assert result.response is None
     assert result.error == "invalid_response:10.0.0.1"
+    assert isinstance(result.response_time_ms, int)
+
+
+@pytest.mark.asyncio
+async def test_dns_lookup_classifies_blocked_dnsbl_response_as_error():
+    rbl = RblDefinition(
+        host_template="{domain}.multi.uribl.com",
+        name="URIBL Multi",
+        target_type="domain",
+    )
+    result = await dns_lookup(FakeResolver("127.0.0.1"), "blocked.example", rbl)
+
+    assert result.status == "error"
+    assert result.listed is False
+    assert result.response is None
+    assert result.error == "access_blocked:URIBL Multi:127.0.0.1"
+    assert isinstance(result.response_time_ms, int)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response", ["127.0.0.2", "127.0.0.64"])
+async def test_dns_lookup_keeps_real_dnsbl_listing_responses(response):
+    result = await dns_lookup(FakeResolver(response), "listed.example")
+
+    assert result.status == "listed"
+    assert result.listed is True
+    assert result.response == response
     assert isinstance(result.response_time_ms, int)
 
 

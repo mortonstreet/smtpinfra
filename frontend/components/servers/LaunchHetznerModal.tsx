@@ -135,6 +135,9 @@ const REQUIRED_SERVICES = [
   'Fail2ban',
 ]
 
+const READINESS_POLL_ATTEMPTS = 90
+const READINESS_POLL_INTERVAL_MS = 10000
+
 const FIREWALL_RULES = [
   'SSH 22/tcp',
   'SMTP 25, 465, 587/tcp',
@@ -701,7 +704,7 @@ export default function LaunchHetznerModal({
     setVerification({ status: 'running', stage: 'ssh' })
     let lastResult: ServerProvisioningResult | undefined
 
-    for (let attempt = 0; attempt < 18; attempt += 1) {
+    for (let attempt = 0; attempt < READINESS_POLL_ATTEMPTS; attempt += 1) {
       try {
         const result = await testProvisioning.mutateAsync(serverId)
         lastResult = result
@@ -734,7 +737,7 @@ export default function LaunchHetznerModal({
         })
       }
 
-      await wait(5000)
+      await wait(READINESS_POLL_INTERVAL_MS)
     }
 
     setVerification({
@@ -747,7 +750,7 @@ export default function LaunchHetznerModal({
       result: lastResult,
       error:
         lastResult?.steps.find((step) => !step.success)?.error ||
-        'Timed out waiting for SSH and mail stack readiness',
+        'Timed out after 15 minutes waiting for SSH and mail stack readiness',
     })
   }
 

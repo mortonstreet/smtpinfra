@@ -13,6 +13,7 @@ from models import CheckResult, LookupResult, RblDefinition, TargetType
 
 SPAMHAUS_ERROR_PREFIX = "127.255.255."
 DNSBL_RESPONSE_PREFIX = "127."
+DNSBL_BLOCKED_RESPONSE = "127.0.0.1"
 logger = logging.getLogger("rbl_monitor.checker")
 
 
@@ -124,7 +125,11 @@ def reverse_ip(ip: str) -> str:
     return ".".join(reversed(ip.split(".")))
 
 
-async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
+async def dns_lookup(
+    resolver: Any,
+    fqdn: str,
+    rbl: RblDefinition | None = None,
+) -> LookupResult:
     started_at = time.perf_counter()
 
     def elapsed_ms() -> int:
@@ -143,6 +148,18 @@ async def dns_lookup(resolver: Any, fqdn: str) -> LookupResult:
             return LookupResult(
                 status="error",
                 error=f"ratelimit:{error_code}",
+                response_time_ms=elapsed_ms(),
+            )
+
+        if (
+            rbl
+            and rbl.target_type == "domain"
+            and DNSBL_BLOCKED_RESPONSE in addresses
+        ):
+            source_name = f":{rbl.name}" if rbl else ""
+            return LookupResult(
+                status="error",
+                error=f"access_blocked{source_name}:{DNSBL_BLOCKED_RESPONSE}",
                 response_time_ms=elapsed_ms(),
             )
 
@@ -250,7 +267,7 @@ async def check_target(
     async def check_one(rbl: RblDefinition) -> CheckResult:
         fqdn = _make_lookup_host(target, target_type, rbl)
         async with sem:
-            lookup = await dns_lookup(resolver, fqdn)
+            lookup = await dns_lookup(resolver, fqdn, rbl)
         log_level = logging.DEBUG
         if lookup.status == "error":
             log_level = logging.WARNING

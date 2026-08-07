@@ -303,6 +303,7 @@ const SMARTLEAD_CSV_DEFAULT_MAX_EMAIL_PER_DAY = 50
 const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 15
 const SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP = 5
 const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 30
+const INITIAL_MANAGED_PROVISIONING_WINDOW_MS = 30 * 60 * 1000
 
 function parseObject<T>(value: unknown): T | null {
   if (!value) return null
@@ -1308,6 +1309,51 @@ function hasUnresolvedSmtpStatus(
     server.status === 'warning' ||
     errorMessage.startsWith(SMTP_STATUS_ERROR_PREFIX) ||
     errorMessage.startsWith(SMTP_STATUS_WARNING_PREFIX)
+  )
+}
+
+function isInitialManagedProvisioningWindow(server: ServerRecord) {
+  const provider =
+    typeof server.provider === 'string' ? server.provider.toLowerCase() : ''
+  if (provider !== 'hetzner' && provider !== 'vultr') return false
+
+  const createdAt =
+    server.createdAt instanceof Date
+      ? server.createdAt.getTime()
+      : new Date(server.createdAt).getTime()
+  if (!Number.isFinite(createdAt)) return false
+
+  return Date.now() - createdAt <= INITIAL_MANAGED_PROVISIONING_WINDOW_MS
+}
+
+function isTransientSshProvisioningError(error?: string) {
+  const normalized = (error ?? '').toLowerCase()
+  return [
+    'econnrefused',
+    'connection refused',
+    'timed out',
+    'timeout',
+    'etimedout',
+    'ehostunreach',
+    'enetunreach',
+    'no route to host',
+    'network is unreachable',
+  ].some((needle) => normalized.includes(needle))
+}
+
+function shouldKeepInitialProvisioningChecking(
+  server: ServerRecord,
+  result: ServerProvisioningTestResult,
+) {
+  if (result.success || !isInitialManagedProvisioningWindow(server)) {
+    return false
+  }
+
+  const sshStep = result.steps.find((step) => step.step === 'ssh')
+  return Boolean(
+    sshStep &&
+      !sshStep.success &&
+      isTransientSshProvisioningError(sshStep.error),
   )
 }
 
@@ -2888,13 +2934,18 @@ export const testServerProvisioning = async (
     const provisioningError = summarizeProvisioningSteps(result.steps)
     const latestServer =
       (await serverRepository.findById(organizationId, serverId)) ?? server
+    const keepInitialProvisioningChecking =
+      !result.success &&
+      shouldKeepInitialProvisioningChecking(latestServer, result)
     const preserveSmtpStatus =
       result.success && hasUnresolvedSmtpStatus(latestServer)
     const nextStatus = result.success
       ? preserveSmtpStatus
         ? latestServer.status
         : 'connected'
-      : 'error'
+      : keepInitialProvisioningChecking
+        ? 'checking'
+        : 'error'
     const nextErrorMessage = result.success
       ? preserveSmtpStatus
         ? latestServer.errorMessage

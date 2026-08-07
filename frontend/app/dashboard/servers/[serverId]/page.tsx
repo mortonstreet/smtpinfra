@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useActiveOrganization } from '@/lib/auth-client'
@@ -32,6 +32,7 @@ import {
   useDeleteDomain,
   useProvisionDomainDns,
   useVerifyDomainDns,
+  useBulkDomainOperation,
   useDeleteInbox,
   useUpdateServer,
   type Domain,
@@ -64,6 +65,7 @@ import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
 import ServerDeleteConfirmModal from '@/components/servers/ServerDeleteConfirmModal'
 
 type Tab = 'overview' | 'domains' | 'inboxes' | 'settings'
+type DomainStatusFilter = 'all' | 'failed' | 'verified' | 'pending'
 
 type EditableNameserver = {
   host: string
@@ -182,14 +184,34 @@ function StatusBadge({ status }: { status: string }) {
   )
 }
 
+function getDomainStatusFilter(
+  domain: Domain,
+): Exclude<DomainStatusFilter, 'all'> {
+  const status = getDomainDnsStatusSummary(domain.dnsStatus, domain.verifiedAt)
+
+  if (status.state === 'verified') return 'verified'
+  if (
+    status.state === 'provision_failed' ||
+    status.state === 'public_dns_failed'
+  ) {
+    return 'failed'
+  }
+
+  return 'pending'
+}
+
 function DomainRow({
   domain,
+  selected,
+  onSelect,
   onViewDns,
   onVerify,
   onProvision,
   onDelete,
 }: {
   domain: Domain
+  selected: boolean
+  onSelect: (id: string, selected: boolean) => void
   onViewDns: (domain: Domain) => void
   onVerify: (id: string) => void
   onProvision: (id: string) => void
@@ -217,6 +239,15 @@ function DomainRow({
 
   return (
     <tr className="border-b border-border hover:bg-muted/50">
+      <td className="w-10 py-3 px-4">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={(event) => onSelect(domain.id, event.target.checked)}
+          aria-label={`Select ${domain.name}`}
+          className="rounded border-border"
+        />
+      </td>
       <td className="py-3 px-4">
         <div className="flex items-center gap-3">
           <Globe className="h-4 w-4 text-muted-foreground" />
@@ -371,6 +402,9 @@ export default function ServerDetailPage() {
     null,
   )
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
+  const [domainStatusFilter, setDomainStatusFilter] =
+    useState<DomainStatusFilter>('all')
+  const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([])
 
   const { data: server, isLoading } = useServer(serverId)
   const domainsQuery = useDomains(serverId)
@@ -391,6 +425,7 @@ export default function ServerDetailPage() {
   const deleteDomain = useDeleteDomain()
   const provisionDns = useProvisionDomainDns()
   const verifyDns = useVerifyDomainDns()
+  const bulkDomainOperation = useBulkDomainOperation()
   const deleteInbox = useDeleteInbox()
   const updateServer = useUpdateServer()
   const exportSmartleadCsv = useExportSmartleadCsv()
@@ -402,6 +437,55 @@ export default function ServerDetailPage() {
   )
   const effectiveClientId = selectedClientId ?? server?.clientId ?? ''
   const recentServerLogs = serverLogsQuery.data?.data ?? []
+  const domainStatusCounts = useMemo(() => {
+    const counts: Record<DomainStatusFilter, number> = {
+      all: domains?.length ?? 0,
+      failed: 0,
+      verified: 0,
+      pending: 0,
+    }
+
+    for (const domain of domains ?? []) {
+      counts[getDomainStatusFilter(domain)] += 1
+    }
+
+    return counts
+  }, [domains])
+  const filteredDomains = useMemo(() => {
+    if (!domains) return []
+    if (domainStatusFilter === 'all') return domains
+
+    return domains.filter(
+      (domain) => getDomainStatusFilter(domain) === domainStatusFilter,
+    )
+  }, [domains, domainStatusFilter])
+  const visibleDomainIds = useMemo(
+    () => filteredDomains.map((domain) => domain.id),
+    [filteredDomains],
+  )
+  const selectedVisibleDomainIds = useMemo(
+    () => selectedDomainIds.filter((id) => visibleDomainIds.includes(id)),
+    [selectedDomainIds, visibleDomainIds],
+  )
+  const allVisibleDomainsSelected =
+    visibleDomainIds.length > 0 &&
+    selectedVisibleDomainIds.length === visibleDomainIds.length
+  const domainFilters = [
+    { id: 'all' as const, label: 'All', count: domainStatusCounts.all },
+    { id: 'failed' as const, label: 'Failed', count: domainStatusCounts.failed },
+    {
+      id: 'verified' as const,
+      label: 'Verified',
+      count: domainStatusCounts.verified,
+    },
+    {
+      id: 'pending' as const,
+      label: 'Pending',
+      count: domainStatusCounts.pending,
+    },
+  ]
+  const isBulkDomainActionPending =
+    verifyDns.isPending || provisionDns.isPending || bulkDomainOperation.isPending
 
   const copyNameserver = async (value: string) => {
     await navigator.clipboard.writeText(value)
@@ -548,9 +632,127 @@ export default function ServerDetailPage() {
     if (!confirm('Are you sure you want to delete this domain?')) return
     try {
       await deleteDomain.mutateAsync(domainId)
+      setSelectedDomainIds((current) =>
+        current.filter((id) => id !== domainId),
+      )
       toast.success('Domain deleted')
     } catch {
       toast.error('Failed to delete domain')
+    }
+  }
+
+  const handleSelectDomain = (domainId: string, selected: boolean) => {
+    setSelectedDomainIds((current) =>
+      selected
+        ? [...new Set([...current, domainId])]
+        : current.filter((id) => id !== domainId),
+    )
+  }
+
+  const handleSelectVisibleDomains = (selected: boolean) => {
+    setSelectedDomainIds(selected ? visibleDomainIds : [])
+  }
+
+  const handleBulkVerifyDns = async () => {
+    if (selectedVisibleDomainIds.length === 0) return
+
+    let verified = 0
+    let failed = 0
+
+    for (const domainId of selectedVisibleDomainIds) {
+      try {
+        await verifyDns.mutateAsync(domainId)
+        verified += 1
+      } catch {
+        failed += 1
+      }
+    }
+
+    if (failed > 0) {
+      toast.warning(
+        `DNS verification finished: ${verified} checked, ${failed} failed`,
+      )
+      return
+    }
+
+    toast.success(
+      `Checked DNS for ${verified} domain${verified === 1 ? '' : 's'}`,
+    )
+  }
+
+  const handleBulkProvisionDns = async () => {
+    if (selectedVisibleDomainIds.length === 0) return
+
+    let repaired = 0
+    let warned = 0
+    let failed = 0
+
+    for (const domainId of selectedVisibleDomainIds) {
+      try {
+        const result = await provisionDns.mutateAsync(domainId)
+        if (result.provisioning.success) {
+          try {
+            await verifyDns.mutateAsync(domainId)
+            repaired += 1
+          } catch {
+            warned += 1
+          }
+        } else {
+          warned += 1
+        }
+      } catch {
+        failed += 1
+      }
+    }
+
+    if (failed > 0) {
+      toast.warning(
+        `DNS provisioning finished: ${repaired} repaired, ${warned} warning${
+          warned === 1 ? '' : 's'
+        }, ${failed} failed`,
+      )
+      return
+    }
+
+    if (warned > 0) {
+      toast.warning(
+        `DNS provisioning finished: ${repaired} repaired, ${warned} warning${
+          warned === 1 ? '' : 's'
+        }`,
+      )
+      return
+    }
+
+    toast.success(
+      `Repaired DNS for ${repaired} domain${repaired === 1 ? '' : 's'}`,
+    )
+  }
+
+  const handleBulkDeleteDomains = async () => {
+    if (selectedVisibleDomainIds.length === 0) return
+    if (
+      !confirm(
+        `Delete ${selectedVisibleDomainIds.length} selected domain${
+          selectedVisibleDomainIds.length === 1 ? '' : 's'
+        }? This will also delete associated mailboxes.`,
+      )
+    ) {
+      return
+    }
+
+    try {
+      const result = await bulkDomainOperation.mutateAsync({
+        action: 'delete',
+        domainIds: selectedVisibleDomainIds,
+      })
+      toast.success(
+        `Deleted ${result.updated} domain${result.updated === 1 ? '' : 's'}`,
+      )
+      setSelectedDomainIds([])
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to delete domains',
+      )
     }
   }
 
@@ -1059,9 +1261,39 @@ export default function ServerDetailPage() {
 
         {activeTab === 'domains' && (
           <div className="bg-card border border-border rounded-xl">
-            <div className="p-4 border-b border-border flex items-center justify-between">
-              <h3 className="font-semibold text-foreground">Domains</h3>
-              <div className="flex items-center gap-2">
+            <div className="p-4 border-b border-border flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div>
+                <h3 className="font-semibold text-foreground">Domains</h3>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  {domainFilters.map((filter) => (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      onClick={() => {
+                        setDomainStatusFilter(filter.id)
+                        setSelectedDomainIds([])
+                      }}
+                      className={`inline-flex h-8 items-center gap-2 rounded-lg border px-3 text-xs font-medium transition-colors ${
+                        domainStatusFilter === filter.id
+                          ? 'border-primary bg-primary text-primary-foreground'
+                          : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
+                      }`}
+                    >
+                      {filter.label}
+                      <span
+                        className={`rounded px-1.5 py-0.5 ${
+                          domainStatusFilter === filter.id
+                            ? 'bg-primary-foreground/20 text-primary-foreground'
+                            : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {filter.count}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setIsBulkDomainImportOpen(true)}
                   className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
@@ -1078,6 +1310,55 @@ export default function ServerDetailPage() {
                 </button>
               </div>
             </div>
+            {selectedVisibleDomainIds.length > 0 && (
+              <div className="border-b border-border bg-muted/20 px-4 py-3">
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <p className="text-sm font-medium text-foreground">
+                    {selectedVisibleDomainIds.length} selected
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleBulkVerifyDns}
+                      disabled={isBulkDomainActionPending}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw
+                        className={`h-4 w-4 ${verifyDns.isPending ? 'animate-spin' : ''}`}
+                      />
+                      Verify DNS
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkProvisionDns}
+                      disabled={isBulkDomainActionPending}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Wrench
+                        className={`h-4 w-4 ${provisionDns.isPending ? 'animate-spin' : ''}`}
+                      />
+                      Provision/repair
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleBulkDeleteDomains}
+                      disabled={isBulkDomainActionPending}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-destructive/30 px-3 text-sm text-destructive transition-colors hover:bg-destructive/10 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      Delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedDomainIds([])}
+                      className="h-9 px-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
             {domainsQuery.isLoading ? (
               <div className="p-8 text-center text-muted-foreground">
                 Loading domains...
@@ -1100,39 +1381,66 @@ export default function ServerDetailPage() {
                 </button>
               </div>
             ) : domains && domains.length > 0 ? (
-              <table className="w-full">
-                <thead className="bg-muted/50">
-                  <tr>
-                    <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
-                      Domain
-                    </th>
-                    <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
-                      Status
-                    </th>
-                    <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
-                      DNS Records
-                    </th>
-                    <th className="text-center py-2 px-4 text-xs font-medium text-muted-foreground">
-                      Inboxes
-                    </th>
-                    <th className="text-right py-2 px-4 text-xs font-medium text-muted-foreground">
-                      Actions
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {domains.map((domain) => (
-                    <DomainRow
-                      key={domain.id}
-                      domain={domain}
-                      onViewDns={setSelectedDnsDomain}
-                      onVerify={handleVerifyDns}
-                      onProvision={handleProvisionDns}
-                      onDelete={handleDeleteDomain}
-                    />
-                  ))}
-                </tbody>
-              </table>
+              filteredDomains.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[900px]">
+                    <thead className="bg-muted/50">
+                      <tr>
+                        <th className="w-10 text-left py-2 px-4">
+                          <input
+                            type="checkbox"
+                            checked={allVisibleDomainsSelected}
+                            onChange={(event) =>
+                              handleSelectVisibleDomains(event.target.checked)
+                            }
+                            aria-label="Select all visible domains"
+                            className="rounded border-border"
+                          />
+                        </th>
+                        <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
+                          Domain
+                        </th>
+                        <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
+                          Status
+                        </th>
+                        <th className="text-left py-2 px-4 text-xs font-medium text-muted-foreground">
+                          DNS Records
+                        </th>
+                        <th className="text-center py-2 px-4 text-xs font-medium text-muted-foreground">
+                          Inboxes
+                        </th>
+                        <th className="text-right py-2 px-4 text-xs font-medium text-muted-foreground">
+                          Actions
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredDomains.map((domain) => (
+                        <DomainRow
+                          key={domain.id}
+                          domain={domain}
+                          selected={selectedDomainIds.includes(domain.id)}
+                          onSelect={handleSelectDomain}
+                          onViewDns={setSelectedDnsDomain}
+                          onVerify={handleVerifyDns}
+                          onProvision={handleProvisionDns}
+                          onDelete={handleDeleteDomain}
+                        />
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-8 text-center">
+                  <Globe className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
+                  <p className="font-medium text-foreground">
+                    No {domainStatusFilter} domains
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Switch filters to review a different DNS state.
+                  </p>
+                </div>
+              )
             ) : (
               <div className="p-8 text-center">
                 <Globe className="h-8 w-8 text-muted-foreground mx-auto mb-2" />

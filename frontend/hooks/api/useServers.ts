@@ -765,6 +765,7 @@ export function useBulkDomainOperation() {
       invalidateDomainLists(queryClient, orgId)
       invalidateInboxLists(queryClient, orgId)
       invalidateMailboxLists(queryClient, orgId)
+      invalidateInfrastructureCounts(queryClient, orgId)
       queryClient.invalidateQueries({
         queryKey: QUERY_KEYS.workspaceClients(orgId),
       })

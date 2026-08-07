@@ -356,6 +356,7 @@ export type Invitation = {
   expiresAt: Timestamp
   createdAt: Timestamp
   inviterId: string
+  clerkInvitationId: string | null
 }
 export type IpAddress = {
   id: string
@@ -429,6 +430,7 @@ export type Member = {
   userId: string
   role: string
   createdAt: Timestamp
+  clerkMembershipId: string | null
 }
 export type Notification = {
   id: string
@@ -447,6 +449,7 @@ export type Organization = {
   logo: string | null
   createdAt: Timestamp
   metadata: string | null
+  clerkOrgId: string | null
   settings: unknown | null
 }
 export type ProviderDeliverability = {
@@ -636,6 +639,7 @@ export type User = {
   emailVerified: Generated<boolean>
   name: string | null
   image: string | null
+  clerkUserId: string | null
   stripeCustomerId: string | null
   lastActiveOrganizationId: string | null
   role: string | null

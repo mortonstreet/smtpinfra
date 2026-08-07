@@ -71,6 +71,18 @@ const mapRole = (clerkRole: string | null | undefined): string => {
 const toDate = (value: number | null | undefined) =>
   typeof value === 'number' ? new Date(value) : new Date()
 
+/**
+ * Clerk's default role set has no `owner`, so its highest role is `admin`.
+ * Taking that literally would silently demote a local owner on the first sync,
+ * with nothing on the Clerk side to ever restore it from. An explicit Clerk
+ * owner/creator role still promotes.
+ */
+const keepOwnership = (existingRole: string, incomingRole: string) =>
+  existingRole === OrganizationRole.OWNER &&
+  incomingRole === OrganizationRole.ADMIN
+    ? OrganizationRole.OWNER
+    : incomingRole
+
 // ---------------------------------------------------------------- user
 
 export const syncUser = async (data: ClerkUserData) => {
@@ -250,7 +262,9 @@ export const syncMembership = async (data: ClerkMembershipData) => {
 
   const byClerkId = await clerkSyncRepository.findMemberByClerkId(data.id)
   if (byClerkId) {
-    await clerkSyncRepository.updateMember(byClerkId.id, { role })
+    await clerkSyncRepository.updateMember(byClerkId.id, {
+      role: keepOwnership(byClerkId.role, role),
+    })
     return
   }
 
@@ -260,7 +274,7 @@ export const syncMembership = async (data: ClerkMembershipData) => {
   )
   if (existing) {
     await clerkSyncRepository.updateMember(existing.id, {
-      role,
+      role: keepOwnership(existing.role, role),
       clerkMembershipId: data.id,
     })
     return

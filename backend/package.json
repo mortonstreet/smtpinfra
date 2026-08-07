@@ -13,6 +13,7 @@
     "start:production": "node scripts/start-production.mjs",
     "migrate:deploy:production": "node scripts/run-production-migrations.mjs deploy",
     "migrate:status:production": "node scripts/run-production-migrations.mjs status",
+    "cli:backfill-clerk": "node_modules/.bin/tsx cli/backfill-clerk.ts",
     "cli:script": "node_modules/.bin/tsx cli/script.ts",
     "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts",
     "cli:bulk-register-smartlead": "node_modules/.bin/tsx cli/bulk-register-smartlead.ts",

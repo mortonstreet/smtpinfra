@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import { authChannel } from '../controllers/pusher.controller'
@@ -11,7 +11,7 @@ const router = Router()
 // Called by Pusher client when subscribing to private/presence channels
 router.post(
   '/auth',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(PusherAuthRequestSchema),
   authenticatedRoute<PusherAuthRequest>(authChannel),
 )

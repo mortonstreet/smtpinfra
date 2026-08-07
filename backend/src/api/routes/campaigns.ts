@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import * as campaignController from '../controllers/campaign.controller'
@@ -43,7 +43,7 @@ const router = Router()
 // List campaigns
 router.get(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignsRequestSchema),
   authenticatedRoute(campaignController.getCampaigns),
 )
@@ -51,7 +51,7 @@ router.get(
 // Create campaign
 router.post(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateCampaignRequestSchema),
   authenticatedRoute(campaignController.createCampaign),
 )
@@ -59,7 +59,7 @@ router.post(
 // Get campaign by ID
 router.get(
   '/:campaignId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignRequestSchema),
   authenticatedRoute(campaignController.getCampaign),
 )
@@ -67,7 +67,7 @@ router.get(
 // Update campaign
 router.patch(
   '/:campaignId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateCampaignRequestSchema),
   authenticatedRoute(campaignController.updateCampaign),
 )
@@ -75,7 +75,7 @@ router.patch(
 // Delete campaign
 router.delete(
   '/:campaignId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteCampaignRequestSchema),
   authenticatedRoute(campaignController.deleteCampaign),
 )
@@ -83,7 +83,7 @@ router.delete(
 // Duplicate campaign
 router.post(
   '/:campaignId/duplicate',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DuplicateCampaignRequestSchema),
   authenticatedRoute(campaignController.duplicateCampaign),
 )
@@ -94,28 +94,28 @@ router.post(
 
 router.post(
   '/:campaignId/start',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(StartCampaignRequestSchema),
   authenticatedRoute(campaignController.startCampaign),
 )
 
 router.post(
   '/:campaignId/pause',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(PauseCampaignRequestSchema),
   authenticatedRoute(campaignController.pauseCampaign),
 )
 
 router.post(
   '/:campaignId/resume',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ResumeCampaignRequestSchema),
   authenticatedRoute(campaignController.resumeCampaign),
 )
 
 router.post(
   '/:campaignId/stop',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(StopCampaignRequestSchema),
   authenticatedRoute(campaignController.stopCampaign),
 )
@@ -126,21 +126,21 @@ router.post(
 
 router.get(
   '/:campaignId/sequences',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetSequencesRequestSchema),
   authenticatedRoute(campaignController.getSequences),
 )
 
 router.post(
   '/:campaignId/sequences',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SaveSequencesRequestSchema),
   authenticatedRoute(campaignController.saveSequences),
 )
 
 router.delete(
   '/:campaignId/sequences/:sequenceId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteSequenceRequestSchema),
   authenticatedRoute(campaignController.deleteSequence),
 )
@@ -151,21 +151,21 @@ router.delete(
 
 router.get(
   '/:campaignId/inboxes',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignInboxesRequestSchema),
   authenticatedRoute(campaignController.getCampaignInboxes),
 )
 
 router.post(
   '/:campaignId/inboxes',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(AssignInboxesRequestSchema),
   authenticatedRoute(campaignController.assignInboxes),
 )
 
 router.delete(
   '/:campaignId/inboxes/:inboxId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RemoveInboxRequestSchema),
   authenticatedRoute(campaignController.removeInbox),
 )
@@ -176,21 +176,21 @@ router.delete(
 
 router.patch(
   '/:campaignId/schedule',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateScheduleRequestSchema),
   authenticatedRoute(campaignController.updateSchedule),
 )
 
 router.patch(
   '/:campaignId/settings',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateSettingsRequestSchema),
   authenticatedRoute(campaignController.updateSettings),
 )
 
 router.post(
   '/:campaignId/list',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(AssignListRequestSchema),
   authenticatedRoute(campaignController.assignList),
 )
@@ -201,21 +201,21 @@ router.post(
 
 router.get(
   '/:campaignId/leads',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignLeadsRequestSchema),
   authenticatedRoute(campaignController.getCampaignLeads),
 )
 
 router.post(
   '/:campaignId/leads/:leadId/pause',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(PauseLeadRequestSchema),
   authenticatedRoute(campaignController.pauseLead),
 )
 
 router.post(
   '/:campaignId/leads/:leadId/resume',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ResumeLeadRequestSchema),
   authenticatedRoute(campaignController.resumeLead),
 )
@@ -226,28 +226,28 @@ router.post(
 
 router.get(
   '/:campaignId/stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignStatsRequestSchema),
   authenticatedRoute(campaignController.getCampaignStats),
 )
 
 router.get(
   '/:campaignId/stats/sequences',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetSequenceStatsRequestSchema),
   authenticatedRoute(campaignController.getSequenceStats),
 )
 
 router.get(
   '/:campaignId/stats/variants',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetVariantStatsRequestSchema),
   authenticatedRoute(campaignController.getVariantStats),
 )
 
 router.get(
   '/:campaignId/stats/timeline',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetTimelineStatsRequestSchema),
   authenticatedRoute(campaignController.getTimelineStats),
 )
@@ -258,14 +258,14 @@ router.get(
 
 router.post(
   '/spintax/preview',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SpintaxPreviewRequestSchema),
   authenticatedRoute(campaignController.previewSpintax),
 )
 
 router.post(
   '/spintax/validate',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SpintaxValidateRequestSchema),
   authenticatedRoute(campaignController.validateSpintax),
 )
@@ -276,7 +276,7 @@ router.post(
 
 router.get(
   '/:campaignId/validation',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetCampaignRequestSchema),
   authenticatedRoute(campaignController.getCampaignValidation),
 )
@@ -287,7 +287,7 @@ router.get(
 
 router.post(
   '/:campaignId/leads/import',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(campaignController.importLeadsForCampaign),
 )
 

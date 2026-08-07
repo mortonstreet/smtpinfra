@@ -1,16 +1,18 @@
-import { useActiveOrganization, useSession } from '@/lib/auth-client';
+import { useCurrentSession } from './useCurrentSession';
 
 /**
- * Hook that provides authentication state and organization info
+ * Hook that provides authentication state and organization info.
+ *
+ * Backed by Clerk via [useCurrentSession]; the return shape is unchanged from the
+ * Better Auth version so existing consumers keep working.
  */
 export function useAuth() {
-  const { data: session, isPending: isSessionLoading } = useSession();
-  const { data: activeOrg, isPending: isOrgLoading } = useActiveOrganization();
+  const { user, organization, isLoading, isSignedIn } = useCurrentSession();
 
   return {
-    user: session?.user ?? null,
-    organization: activeOrg ?? null,
-    isLoading: isSessionLoading || isOrgLoading,
-    isAuthenticated: !!session?.user,
+    user,
+    organization,
+    isLoading,
+    isAuthenticated: isSignedIn && !!user,
   };
 }

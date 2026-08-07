@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
+import { ClerkProvider } from "@clerk/nextjs";
 import "./globals.css";
 import Providers from "./providers";
 import { Toaster } from "sonner";
@@ -35,21 +36,23 @@ export default function RootLayout({
     process.env.NEXT_PUBLIC_ENABLE_VERCEL_SPEED_INSIGHTS === "true";
 
   return (
-    <html lang="en" style={cssVariables}>
-      <body
-        className={`${geistSans.variable} ${geistMono.variable} antialiased`}
-      >
-        <Providers>{children}</Providers>
-        {enableVercelAnalytics ? <Analytics /> : null}
-        {enableSpeedInsights ? <SpeedInsights /> : null}
-        {googleAnalyticsId ? <GoogleAnalytics gaId={googleAnalyticsId} /> : null}
-        <Toaster
-          theme="light"        
-          position="bottom-right"
-          richColors
-          toastOptions={{ style: { borderRadius: 12 } }}
-        />
-      </body>
-    </html>
+    <ClerkProvider>
+      <html lang="en" style={cssVariables}>
+        <body
+          className={`${geistSans.variable} ${geistMono.variable} antialiased`}
+        >
+          <Providers>{children}</Providers>
+          {enableVercelAnalytics ? <Analytics /> : null}
+          {enableSpeedInsights ? <SpeedInsights /> : null}
+          {googleAnalyticsId ? <GoogleAnalytics gaId={googleAnalyticsId} /> : null}
+          <Toaster
+            theme="light"
+            position="bottom-right"
+            richColors
+            toastOptions={{ style: { borderRadius: 12 } }}
+          />
+        </body>
+      </html>
+    </ClerkProvider>
   );
 }

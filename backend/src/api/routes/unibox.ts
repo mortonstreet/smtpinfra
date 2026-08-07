@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import {
@@ -43,7 +43,7 @@ const router = Router()
 // Thread routes
 router.get(
   '/threads',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetThreadsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getThreadsController),
@@ -51,7 +51,7 @@ router.get(
 
 router.get(
   '/threads/:threadId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetThreadRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getThreadController),
@@ -59,7 +59,7 @@ router.get(
 
 router.patch(
   '/threads/:threadId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateThreadRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateThreadController),
@@ -68,7 +68,7 @@ router.patch(
 // Email routes
 router.get(
   '/emails',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetEmailsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getEmailsController),
@@ -76,7 +76,7 @@ router.get(
 
 router.get(
   '/emails/:emailId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetEmailRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getEmailController),
@@ -84,7 +84,7 @@ router.get(
 
 router.patch(
   '/emails/:emailId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateEmailRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateEmailController),
@@ -92,7 +92,7 @@ router.patch(
 
 router.post(
   '/emails/bulk',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkUpdateEmailsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkUpdateEmailsController),
@@ -101,7 +101,7 @@ router.post(
 // Reply route
 router.post(
   '/reply',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SendReplyRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(sendReplyController),
@@ -110,7 +110,7 @@ router.post(
 // Draft routes
 router.get(
   '/drafts',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDraftsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getDraftsController),
@@ -118,7 +118,7 @@ router.get(
 
 router.post(
   '/drafts',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateDraftRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createDraftController),
@@ -126,7 +126,7 @@ router.post(
 
 router.patch(
   '/drafts/:draftId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateDraftRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateDraftController),
@@ -134,7 +134,7 @@ router.patch(
 
 router.delete(
   '/drafts/:draftId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteDraftRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deleteDraftController),
@@ -143,7 +143,7 @@ router.delete(
 // Stats route
 router.get(
   '/stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetUniboxStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getUniboxStatsController),
@@ -152,7 +152,7 @@ router.get(
 // Search route
 router.get(
   '/search',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SearchEmailsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(searchEmailsController),

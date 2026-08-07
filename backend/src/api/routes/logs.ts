@@ -14,7 +14,7 @@ import {
 } from '@/api/controllers/log.controller'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
@@ -44,7 +44,7 @@ const withOrganizationId = <T extends z.ZodRawShape>(schema: z.ZodObject<T>) =>
 // GET /api/v1/logs?organizationId=...
 router.get(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getLogs),
@@ -53,7 +53,7 @@ router.get(
 // GET /api/v1/logs/stats?organizationId=...
 router.get(
   '/stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(z.object({ organizationId: z.string() })),
   validateMemberOfOrganization,
   authenticatedRoute(getLogStats),
@@ -62,7 +62,7 @@ router.get(
 // GET /api/v1/logs/export?organizationId=...
 router.get(
   '/export',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(ExportLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(exportLogs),
@@ -71,7 +71,7 @@ router.get(
 // DELETE /api/v1/logs/cleanup?organizationId=...
 router.delete(
   '/cleanup',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(DeleteOldLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(cleanupLogs),
@@ -84,7 +84,7 @@ router.delete(
 // GET /api/v1/logs/email?organizationId=...
 router.get(
   '/email',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetEmailSendLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getEmailSendLogs),
@@ -93,7 +93,7 @@ router.get(
 // GET /api/v1/logs/email/:id?organizationId=...
 router.get(
   '/email/:id',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetLogRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getEmailSendLogById),
@@ -106,7 +106,7 @@ router.get(
 // GET /api/v1/logs/server?organizationId=...
 router.get(
   '/server',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetServerConnectionLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getServerConnectionLogs),
@@ -115,7 +115,7 @@ router.get(
 // GET /api/v1/logs/server/:id?organizationId=...
 router.get(
   '/server/:id',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetLogRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getServerConnectionLogById),
@@ -128,7 +128,7 @@ router.get(
 // GET /api/v1/logs/bounces?organizationId=...
 router.get(
   '/bounces',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetBounceLogsRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getBounceLogs),
@@ -137,7 +137,7 @@ router.get(
 // GET /api/v1/logs/bounces/:id?organizationId=...
 router.get(
   '/bounces/:id',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetLogRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getBounceLogById),
@@ -146,7 +146,7 @@ router.get(
 // GET /api/v1/logs/:id?organizationId=...
 router.get(
   '/:id',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(withOrganizationId(GetLogRequestSchema)),
   validateMemberOfOrganization,
   authenticatedRoute(getLogById),

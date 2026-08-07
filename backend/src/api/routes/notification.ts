@@ -6,7 +6,7 @@ import {
   markAllAsRead,
 } from '@/api/controllers/notification.controller'
 import { authenticatedRoute } from './utils'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import {
   GetNotificationsRequest,
@@ -20,7 +20,7 @@ const router = Router()
 // Get paginated notifications (cursor-based for infinite scroll)
 router.get(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetNotificationsRequestSchema),
   authenticatedRoute<GetNotificationsRequest>(getNotifications),
 )
@@ -28,14 +28,14 @@ router.get(
 // Get unread count
 router.get(
   '/unread-count',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute<{}>(getUnreadCount),
 )
 
 // Mark single notification as read
 router.post(
   '/mark-read',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(MarkNotificationReadRequestSchema),
   authenticatedRoute<MarkNotificationReadRequest>(markAsRead),
 )
@@ -43,7 +43,7 @@ router.post(
 // Mark all notifications as read
 router.post(
   '/mark-all-read',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute<{}>(markAllAsRead),
 )
 

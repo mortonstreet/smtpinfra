@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { authenticatedRoute } from './utils'
 import * as blocklistController from '../controllers/blocklist.controller'
 
@@ -8,17 +8,17 @@ const router = Router()
 // Unsubscribe list routes
 router.get(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(blocklistController.getUnsubscribeList),
 )
 router.post(
   '/',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(blocklistController.addToUnsubscribeList),
 )
 router.delete(
   '/:id',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(blocklistController.removeFromUnsubscribeList),
 )
 

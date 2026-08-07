@@ -1,5 +1,6 @@
 import express from 'express'
 import cors from 'cors'
+import { clerkMiddleware } from '@clerk/express'
 import { errorHandler } from './middlewares/errorHandler'
 import { requestLogger } from './middlewares/requestLogger'
 import { initializeAuth } from './middlewares/auth'
@@ -34,6 +35,18 @@ app.use(
 // consumes the body and auth POSTs (e.g. send-verification-otp) hang then 500.
 app.use('/api/webhooks', webhookRoutes)
 app.use('/api/auth', authRoutes)
+
+// Populates the Clerk auth state that getAuth() reads inside withClerkAuth.
+// Mounted after the webhook route so it never touches that raw body, and it
+// only reads headers/cookies — unauthenticated requests still fall through to
+// the route's own 401.
+app.use(
+  clerkMiddleware({
+    secretKey: config.clerk.secretKey,
+    publishableKey: config.clerk.publishableKey,
+    authorizedParties: config.clerk.authorizedParties,
+  }),
+)
 
 app.use(express.json())
 app.use(requestLogger)

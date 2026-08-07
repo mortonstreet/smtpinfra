@@ -1,65 +1,65 @@
 import { Router } from 'express'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { authenticatedRoute } from './utils'
 import * as leadController from '../controllers/lead.controller'
 
 const router = Router()
 
 // Lead routes
-router.get('/', withBetterAuth, authenticatedRoute(leadController.getLeads))
+router.get('/', withClerkAuth, authenticatedRoute(leadController.getLeads))
 router.get(
   '/search',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.searchByEmail),
 )
 router.post(
   '/bulk',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.bulkAction),
 )
 
 router.get(
   '/:leadId',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.getLead),
 )
 router.get(
   '/:leadId/activity',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.getLeadWithActivity),
 )
 router.patch(
   '/:leadId',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.updateLead),
 )
 router.delete(
   '/:leadId',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.deleteLead),
 )
 
 // Tags
 router.post(
   '/:leadId/tags',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.addTags),
 )
 router.delete(
   '/:leadId/tags',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.removeTags),
 )
 
 // Block/Unsubscribe
 router.post(
   '/:leadId/block',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.blockLead),
 )
 router.post(
   '/:leadId/unsubscribe',
-  withBetterAuth,
+  withClerkAuth,
   authenticatedRoute(leadController.unsubscribeLead),
 )
 

@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { withBetterAuth } from '../middlewares/auth'
+import { withClerkAuth } from '../middlewares/auth'
 import { adminOnlyRoute } from './utils'
 import {
   getAdminStats,
@@ -15,16 +15,16 @@ import {
 
 const router = Router()
 
-router.get('/stats', withBetterAuth, adminOnlyRoute<{}>(getAdminStats))
-router.get('/users', withBetterAuth, adminOnlyRoute<{}>(getAdminUsers))
+router.get('/stats', withClerkAuth, adminOnlyRoute<{}>(getAdminStats))
+router.get('/users', withClerkAuth, adminOnlyRoute<{}>(getAdminUsers))
 router.get(
   '/organizations',
-  withBetterAuth,
+  withClerkAuth,
   adminOnlyRoute<{}>(getAdminOrganizations),
 )
 router.post(
   '/organizations/:organizationId/credits',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(AddOrganizationCreditsRequestSchema),
   adminOnlyRoute<AddOrganizationCreditsRequest>(addOrganizationCredits),
 )

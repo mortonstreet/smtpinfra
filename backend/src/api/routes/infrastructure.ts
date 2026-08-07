@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import {
@@ -42,7 +42,7 @@ const router = Router()
 
 router.get(
   '/:organizationId/providers',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListInfrastructureProvidersRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listInfrastructureProvidersController),
@@ -50,7 +50,7 @@ router.get(
 
 router.post(
   '/:organizationId/providers',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpsertInfrastructureProviderRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(upsertInfrastructureProviderController),
@@ -58,7 +58,7 @@ router.post(
 
 router.post(
   '/:organizationId/providers/:providerId/verify',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(VerifyInfrastructureProviderRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(verifyInfrastructureProviderController),
@@ -66,7 +66,7 @@ router.post(
 
 router.get(
   '/:organizationId/porkbun/domains',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListPorkbunDomainsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listPorkbunDomainsController),
@@ -74,7 +74,7 @@ router.get(
 
 router.get(
   '/:organizationId/dns-targets',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListDnsTargetsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listDnsTargetsController),
@@ -82,7 +82,7 @@ router.get(
 
 router.post(
   '/:organizationId/dns-targets',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpsertDnsTargetRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(upsertDnsTargetController),
@@ -90,7 +90,7 @@ router.post(
 
 router.post(
   '/:organizationId/clients/:clientId/dns-namespace',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(EnsureClientDnsNamespaceRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(ensureClientDnsNamespaceController),
@@ -98,7 +98,7 @@ router.post(
 
 router.post(
   '/:organizationId/provision/hetzner-mail-server',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ProvisionHetznerMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(provisionHetznerMailServerController),
@@ -106,7 +106,7 @@ router.post(
 
 router.post(
   '/:organizationId/provision/mail-server',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ProvisionMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(provisionMailServerController),
@@ -114,7 +114,7 @@ router.post(
 
 router.post(
   '/:organizationId/deprovision/hetzner-mail-server',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeprovisionHetznerMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deprovisionHetznerMailServerController),
@@ -122,7 +122,7 @@ router.post(
 
 router.post(
   '/:organizationId/deprovision/mail-server',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeprovisionMailServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deprovisionMailServerController),
@@ -130,7 +130,7 @@ router.post(
 
 router.get(
   '/:organizationId/provisioning-jobs',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListProvisioningJobsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listProvisioningJobsController),
@@ -138,7 +138,7 @@ router.get(
 
 router.get(
   '/:organizationId/provisioning-jobs/:jobId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetProvisioningJobRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getProvisioningJobController),
@@ -146,7 +146,7 @@ router.get(
 
 router.post(
   '/:organizationId/deliverability-signals',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateDeliverabilitySignalRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createDeliverabilitySignalController),

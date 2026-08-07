@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import {
@@ -42,7 +42,7 @@ const router = Router()
 
 router.get(
   '/:organizationId/overview',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListIpReputationsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getOverviewStats),
@@ -54,7 +54,7 @@ router.get(
 
 router.get(
   '/:organizationId/infra/status',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblOrganizationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.getStatus),
@@ -62,7 +62,7 @@ router.get(
 
 router.get(
   '/:organizationId/infra/status/:target',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblTargetRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.getTargetStatus),
@@ -70,7 +70,7 @@ router.get(
 
 router.get(
   '/:organizationId/infra/events',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblEventsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.getEvents),
@@ -78,7 +78,7 @@ router.get(
 
 router.get(
   '/:organizationId/infra/targets',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblOrganizationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.getTargets),
@@ -86,7 +86,7 @@ router.get(
 
 router.post(
   '/:organizationId/infra/targets',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblTargetCreateRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.addTarget),
@@ -94,7 +94,7 @@ router.post(
 
 router.delete(
   '/:organizationId/infra/targets/:target',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblTargetRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.removeTarget),
@@ -102,7 +102,7 @@ router.delete(
 
 router.post(
   '/:organizationId/infra/discover',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblDiscoverRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.discover),
@@ -110,7 +110,7 @@ router.post(
 
 router.post(
   '/:organizationId/infra/check',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblRunCheckRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.runCheck),
@@ -118,7 +118,7 @@ router.post(
 
 router.post(
   '/:organizationId/infra/check/infrastructure',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblInfrastructureCheckRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.checkInfrastructure),
@@ -126,7 +126,7 @@ router.post(
 
 router.get(
   '/:organizationId/infra/delist/:target/:rbl',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RblDelistRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(rblMonitorController.getDelistUrl),
@@ -138,7 +138,7 @@ router.get(
 
 router.get(
   '/:organizationId/ips',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListIpReputationsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listIpReputations),
@@ -146,7 +146,7 @@ router.get(
 
 router.get(
   '/:organizationId/ips/:ipId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetIpReputationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getIpReputation),
@@ -154,7 +154,7 @@ router.get(
 
 router.get(
   '/:organizationId/ips/:ipId/history',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetIpReputationHistoryRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getIpReputationHistory),
@@ -162,7 +162,7 @@ router.get(
 
 router.post(
   '/:organizationId/ips/:ipId/check',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(TriggerBlacklistCheckRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.triggerBlacklistCheck),
@@ -174,7 +174,7 @@ router.post(
 
 router.get(
   '/:organizationId/domains',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listDomainHealths),
@@ -182,7 +182,7 @@ router.get(
 
 router.get(
   '/:organizationId/domains/:domainId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDomainHealth),
@@ -190,7 +190,7 @@ router.get(
 
 router.get(
   '/:organizationId/domains/:domainId/history',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDomainHealthHistoryRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDomainHealthHistory),
@@ -198,7 +198,7 @@ router.get(
 
 router.post(
   '/:organizationId/domains/:domainId/check',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(TriggerDnsCheckRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.triggerDnsCheck),
@@ -210,7 +210,7 @@ router.post(
 
 router.get(
   '/:organizationId/warmup',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListWarmupOverviewRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listWarmupOverview),
@@ -218,7 +218,7 @@ router.get(
 
 router.get(
   '/:organizationId/warmup/:inboxId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetWarmupStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getWarmupStats),
@@ -226,7 +226,7 @@ router.get(
 
 router.get(
   '/:organizationId/warmup/:inboxId/history',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetWarmupHistoryRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getWarmupHistory),
@@ -238,7 +238,7 @@ router.get(
 
 router.get(
   '/:organizationId/deliverability',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListDeliverabilityRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listDeliverability),
@@ -246,7 +246,7 @@ router.get(
 
 router.get(
   '/:organizationId/deliverability/:provider',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetProviderDeliverabilityRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getProviderDeliverability),
@@ -258,7 +258,7 @@ router.get(
 
 router.get(
   '/:organizationId/alerts',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListAlertsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listAlerts),
@@ -266,7 +266,7 @@ router.get(
 
 router.post(
   '/:organizationId/alerts/:alertId/acknowledge',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(AcknowledgeAlertRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.acknowledgeAlert),
@@ -274,7 +274,7 @@ router.post(
 
 router.delete(
   '/:organizationId/alerts/:alertId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DismissAlertRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.dismissAlert),

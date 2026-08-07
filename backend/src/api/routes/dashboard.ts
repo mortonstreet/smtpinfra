@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import {
@@ -25,7 +25,7 @@ const router = Router()
 // GET /api/dashboard/:organizationId/overview
 router.get(
   '/:organizationId/overview',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDashboardOverviewRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getOverviewController),
@@ -34,7 +34,7 @@ router.get(
 // GET /api/dashboard/:organizationId/timeline
 router.get(
   '/:organizationId/timeline',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDashboardTimelineRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getTimelineController),
@@ -43,7 +43,7 @@ router.get(
 // GET /api/dashboard/:organizationId/campaigns
 router.get(
   '/:organizationId/campaigns',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDashboardCampaignsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getCampaignsController),
@@ -52,7 +52,7 @@ router.get(
 // GET /api/dashboard/:organizationId/infrastructure
 router.get(
   '/:organizationId/infrastructure',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDashboardInfrastructureRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getInfrastructureController),
@@ -61,7 +61,7 @@ router.get(
 // GET /api/dashboard/:organizationId/export
 router.get(
   '/:organizationId/export',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ExportDashboardRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(exportDashboardController),

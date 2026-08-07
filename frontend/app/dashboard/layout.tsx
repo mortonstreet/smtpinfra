@@ -1,6 +1,6 @@
 // app/dashboard/layout.tsx
 "use client";
-import { authClient, useSession, signOut } from "@/lib/auth-client";
+import { useAuth as useClerkAuth, useClerk } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -20,33 +20,28 @@ const layoutMap = {
 } as const;
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const { data: session } = useSession();
+  const { isLoaded, isSignedIn } = useClerkAuth();
+  const { signOut } = useClerk();
   const router = useRouter();
-  const [authChecked, setAuthChecked] = useState(false);
   const [manualShowCreateModal, setManualShowCreateModal] = useState(false);
   const [modalAllowClose, setModalAllowClose] = useState(false);
   const { isLoading: isLoadingOrgs } = useOrganizations();
   const { data: organizations } = useOrganizations();
 
   // Derive whether to show modal from data
-  const hasNoOrgs = authChecked && !isLoadingOrgs && session && organizations?.data?.length === 0;
+  const hasNoOrgs = isSignedIn && !isLoadingOrgs && organizations?.data?.length === 0;
   const showCreateModal = hasNoOrgs || manualShowCreateModal;
 
-  // Do a single definitive server-side session check on mount instead of relying
-  // on the atom store's initial state (which starts as null, causing a redirect loop).
+  // Clerk resolves the session itself, so this is just the redirect for the case
+  // where middleware was bypassed (e.g. a client-side navigation after sign-out).
   useEffect(() => {
-    authClient.getSession().then(({ data }) => {
-      if (!data?.session) {
-        toast.error("Please login to access the dashboard");
-        router.push("/login");
-      } else {
-        setAuthChecked(true);
-      }
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (isLoaded && !isSignedIn) {
+      toast.error("Please login to access the dashboard");
+      router.push("/login");
+    }
+  }, [isLoaded, isSignedIn, router]);
 
-  if (!authChecked) {
+  if (!isLoaded) {
     return (
       <div className="min-h-screen grid place-items-center bg-background">
         <div className="text-muted-foreground">Loading...</div>
@@ -54,13 +49,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
     );
   }
 
-  if (!session) {
+  if (!isSignedIn) {
     return null;
   }
 
   const handleLogout = async () => {
-    await signOut();
-    router.push("/login");
+    await signOut({ redirectUrl: "/login" });
   };
 
   const handleCreateSuccess = () => {

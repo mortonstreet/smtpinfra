@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
   validateMemberOfOrganizationIs,
 } from '../middlewares/auth'
@@ -47,7 +47,7 @@ const router = Router()
 // Workspace Settings Routes
 router.get(
   '/:organizationId/settings',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetWorkspaceSettingsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getWorkspaceSettingsController),
@@ -55,7 +55,7 @@ router.get(
 
 router.patch(
   '/:organizationId/settings',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateWorkspaceSettingsRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -66,7 +66,7 @@ router.patch(
 
 router.get(
   '/:organizationId/clients',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListClientsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listClientsController),
@@ -74,7 +74,7 @@ router.get(
 
 router.post(
   '/:organizationId/clients',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateClientRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -85,7 +85,7 @@ router.post(
 
 router.patch(
   '/:organizationId/clients/:clientId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateClientRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -96,7 +96,7 @@ router.patch(
 
 router.delete(
   '/:organizationId/clients/:clientId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteClientRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -107,7 +107,7 @@ router.delete(
 
 router.post(
   '/:organizationId/clients/:clientId/smartlead/verify',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(VerifyClientSmartleadRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -119,7 +119,7 @@ router.post(
 // Integration Routes
 router.get(
   '/:organizationId/integrations',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListIntegrationsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listIntegrationsController),
@@ -127,7 +127,7 @@ router.get(
 
 router.post(
   '/:organizationId/integrations',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateIntegrationRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -138,7 +138,7 @@ router.post(
 
 router.patch(
   '/:organizationId/integrations/:provider',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateIntegrationRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -149,7 +149,7 @@ router.patch(
 
 router.delete(
   '/:organizationId/integrations/:provider',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteIntegrationRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -160,7 +160,7 @@ router.delete(
 
 router.post(
   '/:organizationId/integrations/:provider/verify',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(VerifyIntegrationRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,
@@ -172,7 +172,7 @@ router.post(
 // API Key Routes
 router.get(
   '/:organizationId/api-keys',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ListApiKeysRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listApiKeysController),
@@ -180,7 +180,7 @@ router.get(
 
 router.post(
   '/:organizationId/api-keys',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateApiKeyRequestSchema),
   validateMemberOfOrganization, // All members can create API keys
   authenticatedRoute(createApiKeyController),
@@ -188,7 +188,7 @@ router.post(
 
 router.delete(
   '/:organizationId/api-keys/:keyId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteApiKeyRequestSchema),
   validateMemberOfOrganizationIs([
     OrganizationRole.ADMIN,

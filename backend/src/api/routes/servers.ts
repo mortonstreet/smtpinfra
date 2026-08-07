@@ -2,7 +2,7 @@ import { Router } from 'express'
 import { validateAndMerge } from '../middlewares/validationMiddleware'
 import { authenticatedRoute } from './utils'
 import {
-  withBetterAuth,
+  withClerkAuth,
   validateMemberOfOrganization,
 } from '../middlewares/auth'
 import {
@@ -88,7 +88,7 @@ const router = Router()
 // Server routes
 router.get(
   '/:organizationId/servers',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetServersRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getServersController),
@@ -96,7 +96,7 @@ router.get(
 
 router.get(
   '/:organizationId/servers/:serverId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getServerController),
@@ -104,7 +104,7 @@ router.get(
 
 router.post(
   '/:organizationId/servers',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createServerController),
@@ -112,7 +112,7 @@ router.post(
 
 router.patch(
   '/:organizationId/servers/:serverId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateServerController),
@@ -120,7 +120,7 @@ router.patch(
 
 router.delete(
   '/:organizationId/servers/:serverId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deleteServerController),
@@ -128,7 +128,7 @@ router.delete(
 
 router.post(
   '/:organizationId/servers/:serverId/test',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(TestServerConnectionRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(testServerConnectionController),
@@ -136,7 +136,7 @@ router.post(
 
 router.post(
   '/:organizationId/servers/:serverId/provisioning-test',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(TestServerProvisioningRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(testServerProvisioningController),
@@ -144,7 +144,7 @@ router.post(
 
 router.get(
   '/:organizationId/servers/:serverId/mail-health',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetServerMailHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getServerMailHealthController),
@@ -152,7 +152,7 @@ router.get(
 
 router.post(
   '/:organizationId/servers/:serverId/bootstrap',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BootstrapExistingServerRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bootstrapExistingServerController),
@@ -161,7 +161,7 @@ router.post(
 // Domain routes
 router.get(
   '/:organizationId/domains',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDomainsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getDomainsController),
@@ -169,7 +169,7 @@ router.get(
 
 router.get(
   '/:organizationId/domains/:domainId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getDomainController),
@@ -177,7 +177,7 @@ router.get(
 
 router.post(
   '/:organizationId/domains',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createDomainController),
@@ -185,7 +185,7 @@ router.post(
 
 router.post(
   '/:organizationId/domains/import',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkImportDomainsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkImportDomainsController),
@@ -193,7 +193,7 @@ router.post(
 
 router.post(
   '/:organizationId/domains/bulk',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkDomainOperationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkDomainOperationController),
@@ -201,7 +201,7 @@ router.post(
 
 router.patch(
   '/:organizationId/domains/:domainId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateDomainController),
@@ -209,7 +209,7 @@ router.patch(
 
 router.delete(
   '/:organizationId/domains/:domainId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteDomainRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deleteDomainController),
@@ -217,7 +217,7 @@ router.delete(
 
 router.post(
   '/:organizationId/domains/:domainId/provision',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(VerifyDomainDnsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reprovisionDomainDnsController),
@@ -225,7 +225,7 @@ router.post(
 
 router.post(
   '/:organizationId/domains/:domainId/verify',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(VerifyDomainDnsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(verifyDomainDnsController),
@@ -234,7 +234,7 @@ router.post(
 // Inbox routes
 router.get(
   '/:organizationId/inboxes',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetInboxesRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getInboxesController),
@@ -242,7 +242,7 @@ router.get(
 
 router.get(
   '/:organizationId/inboxes/:inboxId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getInboxController),
@@ -250,7 +250,7 @@ router.get(
 
 router.post(
   '/:organizationId/inboxes',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(CreateInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createInboxController),
@@ -258,7 +258,7 @@ router.post(
 
 router.post(
   '/:organizationId/inboxes/import',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkImportInboxesRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkImportInboxesController),
@@ -266,7 +266,7 @@ router.post(
 
 router.patch(
   '/:organizationId/inboxes/:inboxId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(UpdateInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(updateInboxController),
@@ -274,7 +274,7 @@ router.patch(
 
 router.delete(
   '/:organizationId/inboxes/:inboxId',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(DeleteInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(deleteInboxController),
@@ -283,7 +283,7 @@ router.delete(
 // Warmup management routes
 router.patch(
   '/:organizationId/inboxes/:inboxId/warmup',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ConfigureWarmupRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(configureWarmupController),
@@ -291,7 +291,7 @@ router.patch(
 
 router.post(
   '/:organizationId/inboxes/:inboxId/warmup/toggle',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ToggleWarmupRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(toggleWarmupController),
@@ -299,7 +299,7 @@ router.post(
 
 router.get(
   '/:organizationId/inboxes/:inboxId/warmup-stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetInboxWarmupStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getWarmupStatsController),
@@ -307,7 +307,7 @@ router.get(
 
 router.get(
   '/:organizationId/inboxes/:inboxId/daily-stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetDailyStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getDailyStatsController),
@@ -315,7 +315,7 @@ router.get(
 
 router.get(
   '/:organizationId/inboxes/:inboxId/issues',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetInboxIssuesRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getInboxIssuesController),
@@ -323,7 +323,7 @@ router.get(
 
 router.post(
   '/:organizationId/inboxes/:inboxId/test',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(TestInboxConnectionRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(testInboxConnectionController),
@@ -331,7 +331,7 @@ router.post(
 
 router.post(
   '/:organizationId/inboxes/bulk',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkInboxOperationRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkInboxOperationController),
@@ -339,7 +339,7 @@ router.post(
 
 router.post(
   '/:organizationId/inboxes/smartlead/register',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(BulkRegisterSmartleadRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(bulkRegisterSmartleadController),
@@ -347,7 +347,7 @@ router.post(
 
 router.post(
   '/:organizationId/inboxes/smartlead/export',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(ExportSmartleadCsvRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(exportSmartleadCsvController),
@@ -356,7 +356,7 @@ router.post(
 // Mailboxes aggregated view routes
 router.get(
   '/:organizationId/mailboxes',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetMailboxesRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getMailboxesController),
@@ -364,7 +364,7 @@ router.get(
 
 router.get(
   '/:organizationId/mailboxes/stats',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(GetMailboxesStatsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(getMailboxesStatsController),
@@ -372,7 +372,7 @@ router.get(
 
 router.post(
   '/:organizationId/mailboxes/smartlead/refresh',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(RefreshMailboxesSmartleadRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(refreshMailboxesSmartleadController),
@@ -380,7 +380,7 @@ router.post(
 
 router.post(
   '/:organizationId/inboxes/:inboxId/send',
-  withBetterAuth,
+  withClerkAuth,
   validateAndMerge(SendInboxEmailRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(sendInboxEmailController),

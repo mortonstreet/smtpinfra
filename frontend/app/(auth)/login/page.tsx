@@ -5,20 +5,26 @@ import Button from "@/components/ui/button";
 import Input from "@/components/ui/input";
 import { toast } from "sonner";
 import { useRouter, useSearchParams } from "next/navigation";
-import { authClient } from "@/lib/auth-client";
+import { useAuth, useSignIn, useSignUp } from "@clerk/nextjs";
 import { ArrowRight, Pencil } from "lucide-react";
 
-function getErrorMessage(error: unknown, fallback: string) {
-  if (error instanceof Error && error.message) {
-    return error.message;
-  }
+/**
+ * Clerk's v7 flow methods return `{ error }` rather than throwing, and the error
+ * carries a stable `code` plus a `longMessage` meant for end users. Prefer the
+ * latter; `message` is documented as developer-facing and unstable.
+ */
+type MaybeClerkError = {
+  code?: string;
+  longMessage?: string;
+  message?: string;
+} | null;
 
-  if (
-    error &&
-    typeof error === "object" &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
+function getErrorMessage(error: unknown, fallback: string) {
+  const clerkError = error as MaybeClerkError;
+  if (clerkError?.longMessage) return clerkError.longMessage;
+  if (clerkError?.message) return clerkError.message;
+
+  if (error instanceof Error && error.message) {
     return error.message;
   }
 
@@ -29,6 +35,9 @@ function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [step, setStep] = useState<"email" | "otp">("email");
+  // Whether the code we sent belongs to a sign-in or a brand new sign-up, which
+  // decides how the code has to be verified.
+  const [mode, setMode] = useState<"sign-in" | "sign-up">("sign-in");
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
   const [isLoading, setIsLoading] = useState(false);
@@ -38,28 +47,16 @@ function LoginPageContent() {
   const inviteId = searchParams.get("inviteId");
   const redirectUrl = searchParams.get("redirect");
 
+  const { isLoaded: isSessionLoaded, isSignedIn } = useAuth();
+  const { signIn } = useSignIn();
+  const { signUp } = useSignUp();
+
   // Redirect to dashboard if already authenticated
-  const { data: session, isPending: isSessionPending } = authClient.useSession();
   useEffect(() => {
-    if (!isSessionPending && session) {
+    if (isSessionLoaded && isSignedIn) {
       router.replace(redirectUrl || "/dashboard");
     }
-  }, [session, isSessionPending, redirectUrl, router]);
-
-  // Always do a fresh server-side session check on mount to avoid stale cache issues
-  useEffect(() => {
-    authClient
-      .getSession()
-      .then(({ data }) => {
-        if (data?.session) {
-          router.replace(redirectUrl || "/dashboard");
-        }
-      })
-      .catch(() => {
-        // Do not block login UI if the session probe fails.
-      });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isSessionLoaded, isSignedIn, redirectUrl, router]);
 
   // Countdown timer for resend
   useEffect(() => {
@@ -80,52 +77,72 @@ function LoginPageContent() {
     async (e?: React.FormEvent) => {
       e?.preventDefault();
       if (!email) return toast.error("Please enter your email address.");
+      if (!signIn || !signUp) return;
 
       setIsLoading(true);
       try {
-        const result = await authClient.emailOtp.sendVerificationOtp({
-          email,
-          type: "sign-in",
+        const { error: signInError } = await signIn.emailCode.sendCode({
+          emailAddress: email,
         });
-        if (result.error) {
-          toast.error(result.error.message || "Failed to send verification code");
+
+        if (!signInError) {
+          setMode("sign-in");
+        } else if (signInError.code === "form_identifier_not_found") {
+          // No Clerk account yet — create one, honouring the "one will be
+          // created for you" promise on the form.
+          const { error: createError } = await signUp.create({
+            emailAddress: email,
+          });
+          if (createError) throw createError;
+
+          const { error: sendError } = await signUp.verifications.sendEmailCode();
+          if (sendError) throw sendError;
+
+          setMode("sign-up");
         } else {
-          setStep("otp");
-          setResendCountdown(30);
+          throw signInError;
         }
+
+        setStep("otp");
+        setResendCountdown(30);
       } catch (error) {
-        toast.error(getErrorMessage(error, "An error occurred. Please try again."));
+        toast.error(
+          getErrorMessage(error, "An error occurred. Please try again."),
+        );
       } finally {
         setIsLoading(false);
       }
     },
-    [email]
+    [email, signIn, signUp],
   );
 
   async function handleVerifyOTP() {
     const code = otp.join("");
-    if (code.length !== 6) return toast.error("Please enter the full 6-digit code.");
+    if (code.length !== 6)
+      return toast.error("Please enter the full 6-digit code.");
+    if (!signIn || !signUp) return;
 
     setIsLoading(true);
     try {
-      const result = await authClient.signIn.emailOtp({
-        email,
-        otp: code,
-      });
-      if (result.error) {
-        toast.error(result.error.message || "Invalid verification code");
-        setOtp(["", "", "", "", "", ""]);
-        inputRefs.current[0]?.focus();
-      } else {
-        toast.success("Signed in successfully!");
-        if (redirectUrl) {
-          router.push(redirectUrl);
-        } else {
-          router.push("/dashboard");
-        }
-      }
+      const { error: verifyError } =
+        mode === "sign-in"
+          ? await signIn.emailCode.verifyCode({ code })
+          : await signUp.verifications.verifyEmailCode({ code });
+
+      if (verifyError) throw verifyError;
+
+      // finalize() promotes the completed attempt to the active session.
+      const { error: finalizeError } =
+        mode === "sign-in" ? await signIn.finalize() : await signUp.finalize();
+
+      if (finalizeError) throw finalizeError;
+
+      toast.success("Signed in successfully!");
+      router.push(redirectUrl || "/dashboard");
     } catch (error) {
-      toast.error(getErrorMessage(error, "An error occurred. Please try again."));
+      toast.error(getErrorMessage(error, "Invalid verification code"));
+      setOtp(["", "", "", "", "", ""]);
+      inputRefs.current[0]?.focus();
     } finally {
       setIsLoading(false);
     }
@@ -166,7 +183,10 @@ function LoginPageContent() {
 
   function handleOTPPaste(e: React.ClipboardEvent) {
     e.preventDefault();
-    const pasted = e.clipboardData.getData("text").replace(/\D/g, "").slice(0, 6);
+    const pasted = e.clipboardData
+      .getData("text")
+      .replace(/\D/g, "")
+      .slice(0, 6);
     if (pasted.length > 0) {
       const newOtp = [...otp];
       for (let i = 0; i < pasted.length; i++) {
@@ -188,7 +208,7 @@ function LoginPageContent() {
   }
 
   // ─── Step 2: OTP Verification ───
-  if (isSessionPending) {
+  if (!isSessionLoaded) {
     return (
       <div className="min-h-screen grid place-items-center bg-background">
         <div className="text-muted-foreground">Loading...</div>
@@ -200,7 +220,9 @@ function LoginPageContent() {
     return (
       <div className="min-h-screen grid place-items-center bg-background p-6">
         <div className="w-full max-w-sm mx-auto text-center">
-          <h1 className="text-2xl font-bold text-foreground">Check your email</h1>
+          <h1 className="text-2xl font-bold text-foreground">
+            Check your email
+          </h1>
           <p className="text-muted-foreground mt-1">to continue to SMTP INFRA</p>
 
           <div className="flex items-center justify-center gap-2 mt-2">
@@ -269,7 +291,9 @@ function LoginPageContent() {
           <LogoIcon size={56} />
         </div>
 
-        <h1 className="text-2xl font-bold text-foreground">Sign in to SMTP INFRA</h1>
+        <h1 className="text-2xl font-bold text-foreground">
+          Sign in to SMTP INFRA
+        </h1>
         <p className="text-muted-foreground mt-1 mb-8">
           Welcome back! Please sign in to continue
         </p>
@@ -290,7 +314,12 @@ function LoginPageContent() {
             placeholder="Enter your email address"
             required
           />
-          <Button type="submit" disabled={isLoading} className="w-full mt-4" size="lg">
+          <Button
+            type="submit"
+            disabled={isLoading}
+            className="w-full mt-4"
+            size="lg"
+          >
             {isLoading ? "Sending code..." : "Continue"}
             {!isLoading && <ArrowRight className="h-4 w-4 ml-1" />}
           </Button>

@@ -1,31 +1,46 @@
 "use client";
-import { useSession } from "@/lib/auth-client";
-import { useRouter, usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
 
-export default function AuthLayout({ children }: { children: React.ReactNode }) {
-  const { data: session, isPending } = useSession();
+function AuthLayoutContent({ children }: { children: React.ReactNode }) {
+  const { isLoaded, isSignedIn } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
 
-  // Check if user is on a page that allows logged-in users
+  // Pages a signed-in user is still allowed to sit on.
   const isAcceptInvitationPage = pathname?.startsWith("/accept-invitation");
-  const isVerifyWithInvitation = pathname?.startsWith("/verify") && 
-    typeof window !== "undefined" && window.location.search.includes("inviteId");
+  const isVerifyWithInvitation =
+    pathname?.startsWith("/verify") && searchParams.has("inviteId");
+
+  const shouldRedirect =
+    isLoaded && isSignedIn && !isAcceptInvitationPage && !isVerifyWithInvitation;
 
   useEffect(() => {
-    // Redirect logged-in users to dashboard unless they're on specific pages
-    if (!isPending && session && !isAcceptInvitationPage && !isVerifyWithInvitation) {
+    if (shouldRedirect) {
       router.push("/dashboard");
     }
-  }, [session, isPending, router, isAcceptInvitationPage, isVerifyWithInvitation]);
+  }, [shouldRedirect, router]);
 
-  // Never unmount children during isPending — doing so destroys in-progress form
-  // state (e.g. the OTP step) when better-auth refetches the session on tab focus.
-  // Logged-in users will be redirected by the useEffect above once isPending settles.
-  if (!isPending && session && !isAcceptInvitationPage && !isVerifyWithInvitation) {
-    return null; // Will redirect, so return nothing
+  // Never unmount children while Clerk is still loading — doing so destroys
+  // in-progress form state (e.g. the OTP step) when the session revalidates on
+  // tab focus.
+  if (shouldRedirect) {
+    return null;
   }
 
   return <>{children}</>;
+}
+
+export default function AuthLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <Suspense fallback={<>{children}</>}>
+      <AuthLayoutContent>{children}</AuthLayoutContent>
+    </Suspense>
+  );
 }

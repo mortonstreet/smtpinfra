@@ -31,6 +31,7 @@ import {
   type BulkInboxImportDomainResult,
   type BulkInboxImportAttempt,
   type Domain,
+  type Inbox,
 } from '@/hooks/api/useServers'
 import { useActiveOrganization } from '@/lib/auth-client'
 import { post } from '@/lib/api'
@@ -45,6 +46,7 @@ interface BulkImportInboxesModalProps {
   serverId?: string
   clientId?: string
   domainOptions?: Domain[]
+  existingInboxes?: Inbox[]
   initialDomainIds?: string[]
 }
 
@@ -686,6 +688,7 @@ export default function BulkImportInboxesModal({
   serverId,
   clientId,
   domainOptions,
+  existingInboxes,
   initialDomainIds,
 }: BulkImportInboxesModalProps) {
   const queryClient = useQueryClient()
@@ -696,6 +699,8 @@ export default function BulkImportInboxesModal({
   const [primaryDomain, setPrimaryDomain] = useState('')
   const [domainList, setDomainList] = useState('')
   const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([])
+  const [hasManualDomainSelection, setHasManualDomainSelection] =
+    useState(false)
   const [csvContent, setCsvContent] = useState('')
   const [inboxNames, setInboxNames] =
     useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
@@ -724,14 +729,6 @@ export default function BulkImportInboxesModal({
         'verified',
     )
   }, [domainOptions])
-  const verifiedDomainIdsKey = useMemo(
-    () => verifiedDomainOptions.map((domain) => domain.id).join('|'),
-    [verifiedDomainOptions],
-  )
-  const initialDomainIdsKey = useMemo(
-    () => (initialDomainIds ?? []).join('|'),
-    [initialDomainIds],
-  )
   const usesVerifiedDomainPicker = verifiedDomainOptions.length > 0
 
   const runImportRequest = async (data: InboxImportRequest) => {
@@ -848,32 +845,6 @@ export default function BulkImportInboxesModal({
     ],
   )
 
-  useEffect(() => {
-    if (!isOpen || isSubmitting || result) return
-
-    const verifiedIds = new Set(
-      verifiedDomainOptions.map((domain) => domain.id),
-    )
-    const initialSelection = Array.from(
-      new Set(
-        (initialDomainIds ?? []).filter((domainId) =>
-          verifiedIds.has(domainId),
-        ),
-      ),
-    )
-    setSelectedDomainIds(initialSelection)
-    setDomainList('')
-    setResult(null)
-  }, [
-    initialDomainIds,
-    initialDomainIdsKey,
-    isOpen,
-    isSubmitting,
-    result,
-    verifiedDomainIdsKey,
-    verifiedDomainOptions,
-  ])
-
   const completeInboxNames = useMemo(() => {
     const seen = new Set<string>()
 
@@ -907,13 +878,140 @@ export default function BulkImportInboxesModal({
     [completeInboxNames],
   )
 
+  const existingInboxEmails = useMemo(
+    () =>
+      new Set(
+        (existingInboxes ?? []).map((inbox) => inbox.email.toLowerCase()),
+      ),
+    [existingInboxes],
+  )
+  const hasExistingInboxDetails = Boolean(existingInboxes)
+  const scopedVerifiedDomainIds = useMemo(() => {
+    const verifiedIds = new Set(
+      verifiedDomainOptions.map((domain) => domain.id),
+    )
+    const scopedIds = (initialDomainIds ?? []).filter((domainId) =>
+      verifiedIds.has(domainId),
+    )
+
+    return scopedIds.length > 0
+      ? Array.from(new Set(scopedIds))
+      : verifiedDomainOptions.map((domain) => domain.id)
+  }, [initialDomainIds, verifiedDomainOptions])
+  const domainWorkItems = useMemo(() => {
+    return verifiedDomainOptions.map((domain) => {
+      const domainName = domain.name.toLowerCase()
+      const expectedEmails = previewLocalParts.map(
+        (localPart) => `${localPart}@${domainName}`,
+      )
+      const existingExpectedCount = hasExistingInboxDetails
+        ? expectedEmails.filter((email) => existingInboxEmails.has(email))
+            .length
+        : Math.min(toCount(domain.inboxCount), expectedEmails.length)
+      const missingCount = Math.max(
+        0,
+        expectedEmails.length - existingExpectedCount,
+      )
+
+      return {
+        domain,
+        expectedEmails,
+        existingExpectedCount,
+        missingCount,
+        isComplete: expectedEmails.length > 0 && missingCount === 0,
+      }
+    })
+  }, [
+    existingInboxEmails,
+    hasExistingInboxDetails,
+    previewLocalParts,
+    verifiedDomainOptions,
+  ])
+  const sortedDomainWorkItems = useMemo(
+    () =>
+      [...domainWorkItems].sort((a, b) => {
+        if (a.isComplete === b.isComplete) return 0
+        return a.isComplete ? 1 : -1
+      }),
+    [domainWorkItems],
+  )
+  const domainWorkById = useMemo(
+    () => new Map(domainWorkItems.map((item) => [item.domain.id, item])),
+    [domainWorkItems],
+  )
+  const remainingDomainIds = useMemo(() => {
+    const scopedIds = new Set(scopedVerifiedDomainIds)
+
+    return domainWorkItems
+      .filter((item) => scopedIds.has(item.domain.id) && item.missingCount > 0)
+      .map((item) => item.domain.id)
+  }, [domainWorkItems, scopedVerifiedDomainIds])
+  const remainingDomainIdsKey = useMemo(
+    () => remainingDomainIds.join('|'),
+    [remainingDomainIds],
+  )
+  const remainingDomainIdSet = useMemo(
+    () => new Set(remainingDomainIds),
+    [remainingDomainIds],
+  )
+  const selectedRemainingDomainCount = selectedDomainIds.filter((domainId) =>
+    remainingDomainIdSet.has(domainId),
+  ).length
+  const allRemainingDomainsSelected =
+    remainingDomainIds.length > 0 &&
+    selectedRemainingDomainCount === remainingDomainIds.length
+  const selectedDomainWorkItems = useMemo(
+    () =>
+      selectedDomainIds
+        .map((domainId) => domainWorkById.get(domainId))
+        .filter((item): item is (typeof domainWorkItems)[number] =>
+          Boolean(item),
+        ),
+    [domainWorkById, selectedDomainIds],
+  )
+  const selectedMissingInboxCount = selectedDomainWorkItems.reduce(
+    (total, item) => total + item.missingCount,
+    0,
+  )
+  const selectedAttemptInboxCount =
+    selectedDomainWorkItems.length * previewLocalParts.length
+  const completeDomainCount = domainWorkItems.filter(
+    (item) => item.isComplete,
+  ).length
+
+  useEffect(() => {
+    if (
+      !isOpen ||
+      isSubmitting ||
+      result ||
+      hasManualDomainSelection ||
+      !usesVerifiedDomainPicker
+    ) {
+      return
+    }
+
+    setSelectedDomainIds(remainingDomainIds)
+    setDomainList('')
+    setResult(null)
+  }, [
+    hasManualDomainSelection,
+    isOpen,
+    isSubmitting,
+    remainingDomainIds,
+    remainingDomainIdsKey,
+    result,
+    usesVerifiedDomainPicker,
+  ])
+
   const previewInboxes = useMemo(() => {
     if (uniqueDomains.length === 0) return []
     const first = uniqueDomains[0]
     return previewLocalParts.map((localPart) => `${localPart}@${first}`)
   }, [uniqueDomains, previewLocalParts])
 
-  const plannedInboxCount = uniqueDomains.length * previewLocalParts.length
+  const plannedInboxCount = usesVerifiedDomainPicker
+    ? selectedMissingInboxCount
+    : uniqueDomains.length * previewLocalParts.length
   const progressSummary = result ?? liveResult
   const completedProgressDomains = progressSummary?.results.length ?? 0
   const showFloatingProgressPanel = Boolean(
@@ -932,7 +1030,8 @@ export default function BulkImportInboxesModal({
       uniqueDomains.length > 0 &&
         effectiveServerId &&
         !hasPartialInboxName &&
-        previewLocalParts.length > 0,
+        previewLocalParts.length > 0 &&
+        plannedInboxCount > 0,
     )
   }, [
     csvContent,
@@ -941,6 +1040,7 @@ export default function BulkImportInboxesModal({
     effectiveServerId,
     hasPartialInboxName,
     previewLocalParts.length,
+    plannedInboxCount,
   ])
 
   const handleClose = () => {
@@ -951,6 +1051,7 @@ export default function BulkImportInboxesModal({
     setImportMode('standard')
     setDomainList('')
     setSelectedDomainIds([])
+    setHasManualDomainSelection(false)
     setCsvContent('')
     setInboxNames(INITIAL_INBOX_NAMES)
     setNextInboxNameId(2)
@@ -972,6 +1073,7 @@ export default function BulkImportInboxesModal({
   }
 
   const handleSelectVerifiedDomain = (domainId: string, selected: boolean) => {
+    setHasManualDomainSelection(true)
     setSelectedDomainIds((current) =>
       selected
         ? [...new Set([...current, domainId])]
@@ -981,9 +1083,8 @@ export default function BulkImportInboxesModal({
   }
 
   const handleSelectAllVerifiedDomains = (selected: boolean) => {
-    setSelectedDomainIds(
-      selected ? verifiedDomainOptions.map((domain) => domain.id) : [],
-    )
+    setHasManualDomainSelection(true)
+    setSelectedDomainIds(selected ? remainingDomainIds : [])
     setResult(null)
   }
 
@@ -1160,7 +1261,9 @@ export default function BulkImportInboxesModal({
     setImportProgress({
       totalBatches: domainBatches.length,
       totalDomains: uniqueDomains.length,
-      plannedInboxes: plannedInboxCount,
+      plannedInboxes: usesVerifiedDomainPicker
+        ? selectedAttemptInboxCount
+        : plannedInboxCount,
       completedBatches: 0,
       activeBatches: [],
     })
@@ -1520,62 +1623,81 @@ export default function BulkImportInboxesModal({
                               type="button"
                               onClick={() =>
                                 handleSelectAllVerifiedDomains(
-                                  selectedDomainIds.length !==
-                                    verifiedDomainOptions.length,
+                                  !allRemainingDomainsSelected,
                                 )
                               }
+                              disabled={remainingDomainIds.length === 0}
                               className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50"
                             >
-                              {selectedDomainIds.length ===
-                              verifiedDomainOptions.length
+                              {allRemainingDomainsSelected
                                 ? 'Clear all'
-                                : 'Select all'}
+                                : 'Select remaining'}
                             </button>
                           </div>
                         </div>
                         <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
-                          {verifiedDomainOptions.map((domain) => {
+                          {sortedDomainWorkItems.map((item) => {
                             const selected = selectedDomainIds.includes(
-                              domain.id,
+                              item.domain.id,
                             )
+                            const disabled = item.isComplete
 
                             return (
                               <label
-                                key={domain.id}
-                                className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-muted/30"
+                                key={item.domain.id}
+                                className={`flex items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0 ${
+                                  disabled
+                                    ? 'cursor-not-allowed bg-muted/20 text-muted-foreground'
+                                    : 'cursor-pointer hover:bg-muted/30'
+                                }`}
                               >
                                 <input
                                   type="checkbox"
                                   checked={selected}
+                                  disabled={disabled}
                                   onChange={(event) =>
                                     handleSelectVerifiedDomain(
-                                      domain.id,
+                                      item.domain.id,
                                       event.target.checked,
                                     )
                                   }
                                   className="rounded border-border"
                                 />
                                 <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-                                  {domain.name}
+                                  {item.domain.name}
                                 </span>
-                                <span className="text-xs text-muted-foreground">
-                                  {toCount(domain.inboxCount)} inbox
-                                  {toCount(domain.inboxCount) === 1 ? '' : 'es'}
+                                <span
+                                  className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
+                                    item.isComplete
+                                      ? 'bg-green-100 text-green-700'
+                                      : 'bg-amber-100 text-amber-700'
+                                  }`}
+                                >
+                                  {item.isComplete
+                                    ? 'Complete'
+                                    : `${item.missingCount} remaining`}
                                 </span>
                               </label>
                             )
                           })}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          {uniqueDomains.length} of{' '}
-                          {verifiedDomainOptions.length} verified domain
-                          {verifiedDomainOptions.length !== 1 ? 's' : ''}{' '}
-                          selected.{' '}
-                          {uniqueDomains.length > 0 && (
+                          {selectedRemainingDomainCount} of{' '}
+                          {remainingDomainIds.length} domain
+                          {remainingDomainIds.length !== 1 ? 's' : ''} needing
+                          inboxes selected.{' '}
+                          {completeDomainCount > 0 && (
+                            <>{completeDomainCount} already complete. </>
+                          )}
+                          {plannedInboxCount > 0 ? (
                             <span className="font-medium text-foreground">
-                              {plannedInboxCount} inbox
+                              {plannedInboxCount} new inbox
                               {plannedInboxCount !== 1 ? 'es' : ''} will be
-                              created or skipped idempotently.
+                              generated.
+                            </span>
+                          ) : (
+                            <span className="font-medium text-foreground">
+                              No remaining inboxes for the current name pattern.
                             </span>
                           )}
                         </p>
@@ -1827,6 +1949,10 @@ export default function BulkImportInboxesModal({
                   type="button"
                   onClick={() => {
                     setResult(null)
+                    setLiveResult(null)
+                    setImportProgress(null)
+                    setIsProgressPanelDismissed(false)
+                    setHasManualDomainSelection(false)
                     setDomainList('')
                     setCsvContent('')
                   }}

@@ -58,7 +58,6 @@ import {
 import { DBServerConnectionLog } from '@shared/types/src'
 import { toast } from 'sonner'
 import AddDomainModal from '@/components/servers/AddDomainModal'
-import AddInboxModal from '@/components/servers/AddInboxModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import BulkImportInboxesModal from '@/components/servers/BulkImportInboxesModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
@@ -392,8 +391,8 @@ export default function ServerDetailPage() {
   const [activeTab, setActiveTab] = useState<Tab>('overview')
   const [isAddDomainOpen, setIsAddDomainOpen] = useState(false)
   const [isBulkDomainImportOpen, setIsBulkDomainImportOpen] = useState(false)
-  const [isAddInboxOpen, setIsAddInboxOpen] = useState(false)
   const [isBulkInboxImportOpen, setIsBulkInboxImportOpen] = useState(false)
+  const [bulkInboxDomainIds, setBulkInboxDomainIds] = useState<string[]>([])
   const [editingSsh, setEditingSsh] = useState(false)
   const [selectedClientId, setSelectedClientId] = useState<string | undefined>(
     undefined,
@@ -490,6 +489,20 @@ export default function ServerDetailPage() {
     () => selectedDomainIds.filter((id) => visibleDomainIds.includes(id)),
     [selectedDomainIds, visibleDomainIds],
   )
+  const verifiedDomains = useMemo(
+    () =>
+      (domains ?? []).filter(
+        (domain) => getDomainStatusFilter(domain) === 'verified',
+      ),
+    [domains],
+  )
+  const selectedVerifiedDomainIds = useMemo(() => {
+    const selectedIds = new Set(selectedVisibleDomainIds)
+
+    return verifiedDomains
+      .filter((domain) => selectedIds.has(domain.id))
+      .map((domain) => domain.id)
+  }, [selectedVisibleDomainIds, verifiedDomains])
   const allVisibleDomainsSelected =
     visibleDomainIds.length > 0 &&
     selectedVisibleDomainIds.length === visibleDomainIds.length
@@ -525,6 +538,42 @@ export default function ServerDetailPage() {
     if (configuredNameserverHosts.length === 0) return
     await navigator.clipboard.writeText(configuredNameserverHosts.join('\n'))
     toast.success('Nameservers copied')
+  }
+
+  const openBulkInboxImport = (domainIds?: string[]) => {
+    const initialIds =
+      domainIds && domainIds.length > 0
+        ? domainIds
+        : verifiedDomains.map((domain) => domain.id)
+
+    if (initialIds.length === 0) {
+      toast.error('Verify at least one domain before generating inboxes')
+      return
+    }
+
+    setBulkInboxDomainIds(initialIds)
+    setIsBulkInboxImportOpen(true)
+  }
+
+  const closeBulkInboxImport = () => {
+    setIsBulkInboxImportOpen(false)
+    setBulkInboxDomainIds([])
+  }
+
+  const handleCopyVerifiedDomains = async () => {
+    if (verifiedDomains.length === 0) {
+      toast.error('No verified domains to copy')
+      return
+    }
+
+    await navigator.clipboard.writeText(
+      verifiedDomains.map((domain) => domain.name).join('\n'),
+    )
+    toast.success(
+      `Copied ${verifiedDomains.length} verified domain${
+        verifiedDomains.length === 1 ? '' : 's'
+      }`,
+    )
   }
 
   const handleTestConnection = async () => {
@@ -1118,15 +1167,16 @@ export default function ServerDetailPage() {
                     server.
                   </p>
                   <button
-                    onClick={() => setIsBulkInboxImportOpen(true)}
-                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
+                    onClick={() => openBulkInboxImport()}
+                    disabled={verifiedDomains.length === 0}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    <Upload className="h-4 w-4" />
-                    Step 2: Import Inboxes
+                    <Mail className="h-4 w-4" />
+                    Step 2: Generate Inboxes
                   </button>
                   <p className="px-1 text-xs text-muted-foreground">
-                    Create mailboxes after the imported domains are delegated
-                    and DNS-ready.
+                    Create mailbox patterns for the verified domains on this
+                    server.
                   </p>
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <button
@@ -1155,13 +1205,6 @@ export default function ServerDetailPage() {
                       >
                         <Plus className="h-4 w-4" />
                         Add One Domain
-                      </button>
-                      <button
-                        onClick={() => setIsAddInboxOpen(true)}
-                        className="w-full flex items-center gap-2 px-3 py-2 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                      >
-                        <Mail className="h-4 w-4" />
-                        Add One Inbox
                       </button>
                     </div>
                   </div>
@@ -1335,6 +1378,24 @@ export default function ServerDetailPage() {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
+                  type="button"
+                  onClick={handleCopyVerifiedDomains}
+                  disabled={verifiedDomains.length === 0}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Copy className="h-4 w-4" />
+                  Copy verified
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBulkInboxImport()}
+                  disabled={verifiedDomains.length === 0}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Mail className="h-4 w-4" />
+                  Generate inboxes
+                </button>
+                <button
                   onClick={() => setIsBulkDomainImportOpen(true)}
                   className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
                 >
@@ -1357,6 +1418,22 @@ export default function ServerDetailPage() {
                     {selectedVisibleDomainIds.length} selected
                   </p>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openBulkInboxImport(selectedVerifiedDomainIds)
+                      }
+                      disabled={selectedVerifiedDomainIds.length === 0}
+                      className="inline-flex h-9 items-center gap-2 rounded-lg border border-border px-3 text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <Mail className="h-4 w-4" />
+                      Generate inboxes
+                      {selectedVerifiedDomainIds.length > 0 && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+                          {selectedVerifiedDomainIds.length}
+                        </span>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={handleBulkVerifyDns}
@@ -1499,22 +1576,16 @@ export default function ServerDetailPage() {
 
         {activeTab === 'inboxes' && (
           <div className="bg-card border border-border rounded-xl">
-            <div className="p-4 border-b border-border flex items-center justify-between">
+            <div className="p-4 border-b border-border flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <h3 className="font-semibold text-foreground">Inboxes</h3>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => setIsBulkInboxImportOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors"
+                  onClick={() => openBulkInboxImport()}
+                  disabled={verifiedDomains.length === 0}
+                  className="flex items-center gap-2 px-3 py-1.5 text-sm bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Upload className="h-4 w-4" />
-                  Import inboxes
-                </button>
-                <button
-                  onClick={() => setIsAddInboxOpen(true)}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add one
+                  <Mail className="h-4 w-4" />
+                  Generate inboxes
                 </button>
                 <button
                   onClick={handleExportSmartleadCsv}
@@ -1587,11 +1658,12 @@ export default function ServerDetailPage() {
                 <Mail className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
                 <p className="text-muted-foreground">No inboxes yet</p>
                 <button
-                  onClick={() => setIsBulkInboxImportOpen(true)}
-                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90"
+                  onClick={() => openBulkInboxImport()}
+                  disabled={verifiedDomains.length === 0}
+                  className="mt-4 inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <Upload className="h-4 w-4" />
-                  Import inboxes
+                  <Mail className="h-4 w-4" />
+                  Generate inboxes
                 </button>
               </div>
             )}
@@ -2215,21 +2287,14 @@ export default function ServerDetailPage() {
           clientId={server.clientId ?? undefined}
         />
 
-        <AddInboxModal
-          key={`server-${serverId}-inbox-${server.clientId ?? 'none'}`}
-          isOpen={isAddInboxOpen}
-          onClose={() => setIsAddInboxOpen(false)}
-          serverId={serverId}
-          clientId={server.clientId ?? undefined}
-          domains={domains}
-        />
-
         <BulkImportInboxesModal
           key={`server-${serverId}-bulk-inbox-${server.clientId ?? 'none'}`}
           isOpen={isBulkInboxImportOpen}
-          onClose={() => setIsBulkInboxImportOpen(false)}
+          onClose={closeBulkInboxImport}
           serverId={serverId}
           clientId={server.clientId ?? undefined}
+          domainOptions={domains}
+          initialDomainIds={bulkInboxDomainIds}
         />
 
         <LogDetailModal

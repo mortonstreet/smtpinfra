@@ -15,6 +15,7 @@ import {
   Globe,
   Download,
   Loader2,
+  ShieldCheck,
 } from 'lucide-react'
 import { DailyLimitBadge } from './DailyLimitBadge'
 import { WarmupToggle } from './WarmupToggle'
@@ -421,6 +422,8 @@ interface BulkActionsBarProps {
   onDisableWarmup: () => void
   onPause: () => void
   onResume: () => void
+  onRepairConnection: () => void
+  isRepairingConnection?: boolean
   onExportSmartleadCsv: () => void
   isExportingSmartleadCsv?: boolean
   onRegisterSmartlead: () => void
@@ -434,6 +437,8 @@ export function BulkActionsBar({
   onDisableWarmup,
   onPause,
   onResume,
+  onRepairConnection,
+  isRepairingConnection = false,
   onExportSmartleadCsv,
   isExportingSmartleadCsv = false,
   onRegisterSmartlead,
@@ -464,6 +469,22 @@ export function BulkActionsBar({
         <Button
           variant="outline"
           size="sm"
+          onClick={onRepairConnection}
+          disabled={isRepairingConnection}
+          title="Repair stored credentials, then test SMTP and IMAP for selected inboxes"
+        >
+          {isRepairingConnection ? (
+            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          ) : (
+            <ShieldCheck className="mr-1 h-3 w-3" />
+          )}
+          {isRepairingConnection
+            ? 'Repairing SMTP/IMAP...'
+            : 'Repair SMTP/IMAP'}
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
           onClick={onExportSmartleadCsv}
           disabled={isExportingSmartleadCsv}
           title="Export selected inboxes to a Smartlead-ready CSV"
@@ -474,7 +495,7 @@ export function BulkActionsBar({
             <Download className="mr-1 h-3 w-3" />
           )}
           {isExportingSmartleadCsv
-            ? 'Exporting CSV...'
+            ? 'Checking SMTP/IMAP...'
             : 'Export Smartlead CSV'}
         </Button>
         <Button

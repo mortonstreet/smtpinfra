@@ -189,6 +189,36 @@ def fail2ban_status():
     return status
 
 
+def listener_status():
+    expected = {
+        "smtp_25": "25",
+        "smtps_465": "465",
+        "submission_587": "587",
+        "imaps_993": "993",
+    }
+    result = run("ss -H -ltn", timeout=10)
+    status = {
+        key: {"port": port, "listening": False}
+        for key, port in expected.items()
+    }
+    if result["code"] != 0:
+        for item in status.values():
+            item["error"] = result["stderr"] or result["stdout"] or "ss failed"
+        return status
+
+    for line in result["stdout"].splitlines():
+        fields = line.split()
+        if len(fields) < 4:
+            continue
+        local_address = fields[3]
+        port = local_address.rsplit(":", 1)[-1]
+        for item in status.values():
+            if port == item["port"]:
+                item["listening"] = True
+
+    return status
+
+
 def main():
     services = {
         name: service_status(name)
@@ -197,12 +227,17 @@ def main():
     queue = parse_queue()
     tls = cert_status()
     fail2ban = fail2ban_status()
+    listeners = listener_status()
     milter_config = {
         "smtpdMilters": postconf_value("smtpd_milters"),
         "nonSmtpdMilters": postconf_value("non_smtpd_milters"),
     }
     critical_services = ["postfix", "dovecot", "opendkim", "opendmarc", "pdns", "rspamd", "fail2ban"]
     service_failures = [name for name in critical_services if not services[name]["active"]]
+    listener_failures = [
+        name for name, item in listeners.items()
+        if not item["listening"]
+    ]
     warnings = []
 
     if tls["mode"] != "letsencrypt":
@@ -211,6 +246,8 @@ def main():
         warnings.append("deferred Postfix queue is not empty")
     if service_failures:
         warnings.append("inactive services: " + ", ".join(service_failures))
+    if listener_failures:
+        warnings.append("missing mail listeners: " + ", ".join(listener_failures))
 
     status = "healthy" if not warnings else "degraded"
     payload = {
@@ -224,11 +261,12 @@ def main():
             "fail2ban": fail2ban,
             "milters": milter_config,
         },
+        "listeners": listeners,
         "warnings": warnings,
     }
 
     print(json.dumps(payload, sort_keys=True))
-    return 0 if not service_failures else 2
+    return 0 if not service_failures and not listener_failures else 2
 
 
 if __name__ == "__main__":
@@ -386,6 +424,21 @@ fi
 SMTPINFRA_ACME
 chmod 0755 /usr/local/sbin/smtpinfra-issue-mail-cert
 
+cat > /etc/dovecot/conf.d/99-smtpinfra-listeners.conf <<'SMTPINFRA_DOVECOT_LISTENERS'
+protocols = imap lmtp
+listen = *, ::
+
+service imap-login {
+  inet_listener imap {
+    port = 143
+  }
+  inet_listener imaps {
+    port = 993
+    ssl = yes
+  }
+}
+SMTPINFRA_DOVECOT_LISTENERS
+
 install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
 cat > /etc/letsencrypt/renewal-hooks/deploy/smtpinfra-reload-mail <<'SMTPINFRA_RENEW_HOOK'
 #!/usr/bin/env bash
@@ -430,6 +483,8 @@ postconf -e "milter_default_action = accept"
 postconf -e "milter_protocol = 6"
 postconf -e "smtpd_milters = $milters"
 postconf -e "non_smtpd_milters = $milters"
+postconf -M smtp/inet="smtp inet n - y - - smtpd"
+postconf -M submission/inet="submission inet n - y - - smtpd"
 postconf -M smtps/inet="smtps inet n - y - - smtpd"
 postconf -P "smtps/inet/syslog_name=postfix/smtps"
 postconf -P "smtps/inet/smtpd_tls_wrappermode=yes"

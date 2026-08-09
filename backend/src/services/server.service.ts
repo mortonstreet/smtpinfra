@@ -14,6 +14,7 @@ import {
   deprovisionDomain as deprovisionDomainDns,
 } from '@/services/dns-provision.service'
 import {
+  ensureHetznerMailFirewallForIp,
   publishPlatformARecord,
   setHetznerReverseDnsForIp,
   updatePorkbunDomainNameservers,
@@ -123,6 +124,7 @@ export interface ServerBootstrapStep {
     | 'sudo'
     | 'platform_dns'
     | 'reverse_dns'
+    | 'mail_firewall'
     | 'mail_bootstrap'
     | 'provisioning_test'
   success: boolean
@@ -370,6 +372,7 @@ const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 30
 const INITIAL_MANAGED_PROVISIONING_WINDOW_MS = 30 * 60 * 1000
 const BULK_INBOX_IMPORT_JOB_CONCURRENCY = 3
 const BULK_INBOX_IMPORT_JOB_RETENTION_MS = 24 * 60 * 60 * 1000
+const SMARTLEAD_CSV_EXPORT_PREFLIGHT_CONCURRENCY = 4
 
 const bulkInboxImportJobs = new Map<string, BulkInboxImportJob>()
 
@@ -1339,6 +1342,129 @@ function buildSmartleadCsvRow(inbox: InboxRecord, server: ServerRecord) {
     usesDifferentImap ? imap.username : '',
     usesDifferentImap ? imap.password : '',
   ] as const
+}
+
+type SmartleadCsvExportReadyInbox = {
+  inbox: InboxRecord
+  server: ServerRecord
+  repaired: boolean
+}
+
+function formatInboxConnectionProbeFailures(result: {
+  smtp: InboxConnectionProbeResult
+  imap: InboxConnectionProbeResult
+}) {
+  const failures = [
+    result.smtp.success
+      ? undefined
+      : `SMTP: ${result.smtp.error ?? 'authentication failed'}`,
+    result.imap.success
+      ? undefined
+      : `IMAP: ${result.imap.error ?? 'authentication failed'}`,
+  ].filter(Boolean)
+
+  return failures.length ? failures.join('; ') : undefined
+}
+
+function assertInboxConnectionReadyForExport(
+  inbox: InboxRecord,
+  result: {
+    smtp: InboxConnectionProbeResult
+    imap: InboxConnectionProbeResult
+  },
+) {
+  const failure = formatInboxConnectionProbeFailures(result)
+  if (failure) {
+    throw new Error(`${inbox.email}: ${failure}`)
+  }
+}
+
+async function getInboxAndServerForSmartleadExport(
+  organizationId: string,
+  inboxId: string,
+) {
+  const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    throw new Error(`Inbox not found for export: ${inboxId}`)
+  }
+
+  const server = await serverRepository.findById(organizationId, inbox.serverId)
+  if (!server) {
+    throw new Error(`Server not found for inbox ${inbox.email}`)
+  }
+
+  return { inbox, server }
+}
+
+async function ensureInboxReadyForSmartleadCsvExport(
+  organizationId: string,
+  inboxId: string,
+  repairBeforeExport: boolean,
+): Promise<SmartleadCsvExportReadyInbox> {
+  let { inbox, server } = await getInboxAndServerForSmartleadExport(
+    organizationId,
+    inboxId,
+  )
+
+  const initialTest = await testInboxConnection(organizationId, inbox.id)
+  if (initialTest.smtp.success && initialTest.imap.success) {
+    server =
+      (await serverRepository.findById(organizationId, inbox.serverId)) ??
+      server
+    return { inbox, server, repaired: false }
+  }
+
+  if (!repairBeforeExport) {
+    assertInboxConnectionReadyForExport(inbox, initialTest)
+  }
+
+  logger.warn(
+    {
+      inboxId: inbox.id,
+      email: inbox.email,
+      failure: formatInboxConnectionProbeFailures(initialTest),
+    },
+    'Smartlead CSV export preflight failed; repairing mailbox credentials',
+  )
+
+  const smtpCredentials = parseRecordObject(inbox.smtpCredentials)
+  const imapCredentials = parseRecordObject(inbox.imapCredentials)
+  const smtpUsername = getStringValue(smtpCredentials.username)
+  const smtpPassword = getStringValue(smtpCredentials.password)
+  const imapUsername = getStringValue(imapCredentials.username)
+  const imapPassword = getStringValue(imapCredentials.password)
+
+  const provisioning = await completeInboxProvisioning(inbox.id, {
+    organizationId,
+    serverId: inbox.serverId,
+    email: inbox.email,
+    ...(smtpUsername && smtpPassword
+      ? { smtpCredentials: { username: smtpUsername, password: smtpPassword } }
+      : {}),
+    ...(imapUsername && imapPassword
+      ? { imapCredentials: { username: imapUsername, password: imapPassword } }
+      : {}),
+  })
+
+  if (!provisioning.success) {
+    throw new Error(
+      `${inbox.email}: credential repair failed: ${
+        provisioning.error ?? 'mailbox provisioning failed'
+      }`,
+    )
+  }
+
+  const refreshed = await getInboxAndServerForSmartleadExport(
+    organizationId,
+    inbox.id,
+  )
+  inbox = refreshed.inbox
+  server = refreshed.server
+
+  const repairedTest = await testInboxConnection(organizationId, inbox.id)
+  assertInboxConnectionReadyForExport(inbox, repairedTest)
+
+  return { inbox, server, repaired: true }
 }
 
 async function testImapConnection(
@@ -3454,9 +3580,13 @@ export const bootstrapExistingServer = async (
     } = {},
   ): Promise<ServerBootstrapResult> => {
     const blockingSteps = steps.filter((step) =>
-      ['ssh', 'sudo', 'mail_bootstrap', 'provisioning_test'].includes(
-        step.step,
-      ),
+      [
+        'ssh',
+        'sudo',
+        'mail_firewall',
+        'mail_bootstrap',
+        'provisioning_test',
+      ].includes(step.step),
     )
     const success =
       result.success ??
@@ -3599,6 +3729,36 @@ export const bootstrapExistingServer = async (
   }
 
   if (data.installMailStack) {
+    const provider = server.provider?.trim().toLowerCase()
+    if (provider === 'hetzner' && server.ipAddress) {
+      try {
+        const firewall = await ensureHetznerMailFirewallForIp(
+          data.organizationId,
+          server.ipAddress,
+          `${server.name || server.hostname}-mail`,
+        )
+        steps.push({
+          step: 'mail_firewall',
+          success: firewall.success,
+          detail: firewall.success
+            ? `Hetzner mail firewall applied to server ${firewall.hetznerServerId}`
+            : firewall.skipped
+              ? 'Skipped'
+              : undefined,
+          ...(!firewall.success ? { error: firewall.error } : {}),
+        })
+      } catch (error) {
+        steps.push({
+          step: 'mail_firewall',
+          success: false,
+          error:
+            error instanceof Error
+              ? error.message
+              : 'Hetzner mail firewall sync failed',
+        })
+      }
+    }
+
     const script = buildExistingServerBootstrapScript(server.hostname)
     const encodedScript = Buffer.from(script).toString('base64')
     const result = await execSsh(
@@ -3633,6 +3793,7 @@ export const bootstrapExistingServer = async (
       mailboxRemoveCommand: '/usr/local/bin/dovecot-remove-mailbox',
     }
     const currentSmtpConfig = parseRecordObject(server.smtpConfig)
+    const currentImapConfig = parseRecordObject(server.imapConfig)
 
     await serverRepository.update(data.organizationId, data.serverId, {
       provider: server.provider ?? 'hetzner',
@@ -3641,6 +3802,13 @@ export const bootstrapExistingServer = async (
         host: server.hostname,
         port: 587,
         secure: false,
+        tls: true,
+      },
+      imapConfig: {
+        ...currentImapConfig,
+        host: server.hostname,
+        port: 993,
+        secure: true,
         tls: true,
       },
       sshConfig: nextSshConfig,
@@ -6551,10 +6719,55 @@ export const testInboxConnection = async (
 
 export const bulkInboxOperation = async (
   organizationId: string,
-  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume',
+  action:
+    | 'enable_warmup'
+    | 'disable_warmup'
+    | 'repair_connection'
+    | 'delete'
+    | 'pause'
+    | 'resume',
   inboxIds: string[],
 ) => {
   let affected = 0
+  const failed: Array<{ inboxId: string; email?: string; error: string }> = []
+  const captureFailure = async (inboxId: string, error: unknown) => {
+    const inbox = await inboxRepository
+      .findById(organizationId, inboxId)
+      .catch(() => null)
+    const message =
+      error instanceof Error ? error.message : `Failed to ${action} inbox`
+
+    failed.push({
+      inboxId,
+      email: inbox?.email,
+      error: message,
+    })
+    logger.warn(
+      { error: message, inboxId, email: inbox?.email, action },
+      'Bulk inbox operation item failed',
+    )
+  }
+
+  if (action === 'repair_connection') {
+    await mapWithConcurrency(
+      inboxIds,
+      SMARTLEAD_CSV_EXPORT_PREFLIGHT_CONCURRENCY,
+      async (inboxId) => {
+        try {
+          await ensureInboxReadyForSmartleadCsvExport(
+            organizationId,
+            inboxId,
+            true,
+          )
+          affected++
+        } catch (error) {
+          await captureFailure(inboxId, error)
+        }
+      },
+    )
+
+    return { success: failed.length === 0, affected, failed }
+  }
 
   for (const inboxId of inboxIds) {
     try {
@@ -6585,12 +6798,11 @@ export const bulkInboxOperation = async (
           break
       }
     } catch (error) {
-      // Log error but continue with other inboxes
-      console.error(`Failed to ${action} inbox ${inboxId}:`, error)
+      await captureFailure(inboxId, error)
     }
   }
 
-  return { success: true, affected }
+  return { success: failed.length === 0, affected, failed }
 }
 
 async function mapWithConcurrency<T, R>(
@@ -7025,25 +7237,62 @@ export const exportSmartleadCsv = async (
   data: string
 }> => {
   const inboxIds = [...new Set(data.inboxIds)]
-  const rows: Array<ReadonlyArray<string | number | boolean>> = []
+  const failures: Array<{ inboxId: string; error: string }> = []
+  const readyInboxes = await mapWithConcurrency(
+    inboxIds,
+    SMARTLEAD_CSV_EXPORT_PREFLIGHT_CONCURRENCY,
+    async (inboxId) => {
+      try {
+        return await ensureInboxReadyForSmartleadCsvExport(
+          data.organizationId,
+          inboxId,
+          data.repairBeforeExport !== false,
+        )
+      } catch (error) {
+        failures.push({
+          inboxId,
+          error: error instanceof Error ? error.message : 'Preflight failed',
+        })
+        return null
+      }
+    },
+  )
 
-  for (const inboxId of inboxIds) {
-    const inbox = await inboxRepository.findById(data.organizationId, inboxId)
-    if (!inbox) {
-      throw new Error(`Inbox not found for export: ${inboxId}`)
-    }
-
-    const server = await serverRepository.findById(
-      data.organizationId,
-      inbox.serverId,
+  if (failures.length > 0) {
+    throw new Error(
+      [
+        `Smartlead CSV export blocked: ${failures.length} inbox${failures.length === 1 ? '' : 'es'} failed SMTP/IMAP preflight after credential repair.`,
+        failures
+          .slice(0, 10)
+          .map((failure) => failure.error)
+          .join(' | '),
+        failures.length > 10
+          ? `...and ${failures.length - 10} more.`
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join(' '),
     )
-    if (!server) {
-      throw new Error(`Server not found for inbox ${inbox.email}`)
-    }
-
-    rows.push(buildSmartleadCsvRow(inbox, server))
   }
 
+  const passedInboxes = readyInboxes.filter(
+    (item): item is SmartleadCsvExportReadyInbox => Boolean(item),
+  )
+  const repairedCount = passedInboxes.filter((item) => item.repaired).length
+
+  if (repairedCount > 0) {
+    await createLogSafe({
+      organizationId: data.organizationId,
+      level: 'info',
+      category: 'inbox',
+      message: `Repaired ${repairedCount} mailbox credential${repairedCount === 1 ? '' : 's'} before Smartlead CSV export`,
+      metadata: { repairedCount, exportCount: passedInboxes.length },
+    })
+  }
+
+  const rows = passedInboxes.map(({ inbox, server }) =>
+    buildSmartleadCsvRow(inbox, server),
+  )
   const csv = [SMARTLEAD_CSV_HEADERS, ...rows]
     .map((row) => row.map(escapeCsvCell).join(','))
     .join('\r\n')

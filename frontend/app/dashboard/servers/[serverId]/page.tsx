@@ -1603,7 +1603,7 @@ export default function ServerDetailPage() {
                     <Download className="h-4 w-4" />
                   )}
                   {exportSmartleadCsv.isPending
-                    ? 'Preparing CSV...'
+                    ? 'Checking SMTP/IMAP...'
                     : 'Export Smartlead CSV'}
                 </button>
               </div>
@@ -1614,12 +1614,13 @@ export default function ServerDetailPage() {
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-foreground">
-                      Preparing Smartlead CSV
+                      Checking SMTP/IMAP before export
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      Exporting {inboxes?.length ?? 0} inbox
+                      Testing and repairing credentials for{' '}
+                      {inboxes?.length ?? 0} inbox
                       {(inboxes?.length ?? 0) === 1 ? '' : 'es'}. The download
-                      will start when the file is ready.
+                      starts only after every inbox passes.
                     </p>
                   </div>
                   <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">

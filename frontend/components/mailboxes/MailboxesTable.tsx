@@ -632,6 +632,12 @@ export function BulkActionsBar({
 }: BulkActionsBarProps) {
   if (selectedCount <= 0) return null
   const isConnectionBusy = isScanningConnection || isRepairingConnection
+  const primaryHealthLabel = isScanningConnection
+    ? 'Scanning SMTP/IMAP...'
+    : isRepairingConnection
+      ? 'Repairing SMTP/IMAP...'
+      : 'Scan SMTP/IMAP'
+  const actionsDisabled = isConnectionBusy || isExportingSmartleadCsv
 
   return (
     <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
@@ -639,67 +645,55 @@ export function BulkActionsBar({
         {selectedCount} mailbox{selectedCount !== 1 ? 'es' : ''} selected
       </span>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
-            >
-              {isConnectionBusy ? (
-                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-              ) : (
-                <ShieldCheck className="mr-1 h-3 w-3" />
-              )}
-              Health
-              <ChevronDown className="ml-1 h-3 w-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
-            <DropdownMenuItem
-              onClick={onScanConnection}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
-            >
-              <TestTube className="mr-2 h-3.5 w-3.5" />
-              Scan SMTP/IMAP
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={onRepairConnection}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
-            >
-              <ShieldCheck className="mr-2 h-3.5 w-3.5" />
-              Repair SMTP/IMAP
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onScanConnection}
+          disabled={actionsDisabled}
+        >
+          {isConnectionBusy ? (
+            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          ) : (
+            <TestTube className="mr-1 h-3 w-3" />
+          )}
+          {primaryHealthLabel}
+        </Button>
 
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <Button
               variant="outline"
               size="sm"
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
-              {isExportingSmartleadCsv ? (
-                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-              ) : (
-                <Download className="mr-1 h-3 w-3" />
-              )}
-              Smartlead
+              <MoreVertical className="mr-1 h-3 w-3" />
+              More actions
               <ChevronDown className="ml-1 h-3 w-3" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
+          <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuItem
+              onClick={onRepairConnection}
+              disabled={actionsDisabled}
+            >
+              <ShieldCheck className="mr-2 h-3.5 w-3.5" />
+              Repair SMTP/IMAP
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={onExportSmartleadCsv}
-              disabled={isExportingSmartleadCsv || isConnectionBusy}
+              disabled={actionsDisabled}
             >
-              <Download className="mr-2 h-3.5 w-3.5" />
+              {isExportingSmartleadCsv ? (
+                <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="mr-2 h-3.5 w-3.5" />
+              )}
               Export CSV
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={onRegisterSmartlead}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
               <img
                 src="/smartlead-icon.svg"
@@ -709,60 +703,45 @@ export function BulkActionsBar({
               />
               Push to Smartlead
             </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
-            >
-              <RefreshCw className="mr-1 h-3 w-3" />
-              Warmup
-              <ChevronDown className="ml-1 h-3 w-3" />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={onEnableWarmup}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
               <RefreshCw className="mr-2 h-3.5 w-3.5" />
               Enable warmup
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={onDisableWarmup}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
               Disable warmup
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
               onClick={onPause}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
               Pause sending
             </DropdownMenuItem>
             <DropdownMenuItem
               onClick={onResume}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
+              disabled={actionsDisabled}
             >
               Resume sending
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onDelete}
+              disabled={actionsDisabled}
+              className="text-destructive focus:text-destructive"
+            >
+              <Trash2 className="mr-2 h-3.5 w-3.5" />
+              Delete selected
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onDelete}
-          className="text-destructive hover:text-destructive"
-        >
-          <Trash2 className="mr-1 h-3 w-3" />
-          Delete
-        </Button>
         <Button variant="ghost" size="sm" onClick={onClear}>
           Clear
         </Button>

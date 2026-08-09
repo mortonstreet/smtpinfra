@@ -557,7 +557,6 @@ export default function ServerDetailPage() {
 
   const closeBulkInboxImport = () => {
     setIsBulkInboxImportOpen(false)
-    setBulkInboxDomainIds([])
   }
 
   const handleCopyVerifiedDomains = async () => {
@@ -2290,6 +2289,7 @@ export default function ServerDetailPage() {
         <BulkImportInboxesModal
           key={`server-${serverId}-bulk-inbox-${server.clientId ?? 'none'}`}
           isOpen={isBulkInboxImportOpen}
+          onOpen={() => setIsBulkInboxImportOpen(true)}
           onClose={closeBulkInboxImport}
           serverId={serverId}
           clientId={server.clientId ?? undefined}

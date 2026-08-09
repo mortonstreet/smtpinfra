@@ -9,6 +9,12 @@ import {
   Filter,
   Upload,
   Loader2,
+  Activity,
+  MoreHorizontal,
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  X,
 } from 'lucide-react'
 import {
   useMailboxes,
@@ -39,6 +45,37 @@ import {
 import AddInboxModal from '@/components/servers/AddInboxModal'
 import BulkImportInboxesModal from '@/components/servers/BulkImportInboxesModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+
+const CONNECTION_OPERATION_BATCH_SIZE = 5
+const CONNECTION_OPERATION_RETRY_DELAY_MS = 1200
+
+type ConnectionOperationAction = 'check_connection' | 'repair_connection'
+
+type ConnectionOperationFailure = {
+  inboxId: string
+  email?: string
+  error: string
+}
+
+type ConnectionOperationProgress = {
+  action: ConnectionOperationAction
+  total: number
+  completed: number
+  passed: number
+  failed: ConnectionOperationFailure[]
+  batchIndex: number
+  batchTotal: number
+  currentBatchSize: number
+  done: boolean
+  error?: string
+}
 
 function StatsCard({
   label,
@@ -55,6 +92,157 @@ function StatsCard({
       <p className="text-2xl font-semibold text-foreground">{value}</p>
       {subtext && (
         <p className="text-xs text-muted-foreground mt-1">{subtext}</p>
+      )}
+    </div>
+  )
+}
+
+function splitIntoBatches<T>(items: T[], batchSize: number) {
+  const batches: T[][] = []
+  for (let index = 0; index < items.length; index += batchSize) {
+    batches.push(items.slice(index, index + batchSize))
+  }
+  return batches
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function connectionOperationLabel(action: ConnectionOperationAction) {
+  return action === 'repair_connection'
+    ? 'Repairing SMTP/IMAP'
+    : 'Scanning SMTP/IMAP'
+}
+
+function isFetchFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return /failed to fetch|networkerror|load failed/i.test(message)
+}
+
+function ConnectionOperationProgressPanel({
+  progress,
+  onDismiss,
+}: {
+  progress: ConnectionOperationProgress
+  onDismiss: () => void
+}) {
+  const percent =
+    progress.total > 0
+      ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+      : 0
+  const latestFailures = progress.failed.slice(-4).reverse()
+  const label = connectionOperationLabel(progress.action)
+  const Icon = progress.action === 'repair_connection' ? ShieldCheck : Activity
+
+  return (
+    <div className="fixed bottom-6 right-6 z-50 w-[min(440px,calc(100vw-32px))] rounded-xl border border-border bg-background p-4 shadow-lg">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <Icon
+              className={`h-4 w-4 ${
+                progress.done
+                  ? progress.failed.length > 0
+                    ? 'text-amber-600'
+                    : 'text-green-600'
+                  : 'animate-pulse text-primary'
+              }`}
+            />
+            <p className="text-sm font-medium text-foreground">
+              {progress.done ? `${label} finished` : label}
+            </p>
+          </div>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {progress.completed} of {progress.total} inboxes checked
+            {!progress.done && progress.batchTotal > 0
+              ? ` - batch ${progress.batchIndex}/${progress.batchTotal}`
+              : ''}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="text-sm font-semibold text-foreground">
+            {percent}%
+          </span>
+          {progress.done && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              aria-label="Dismiss SMTP/IMAP progress"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
+        <div
+          className="h-full rounded-full bg-primary transition-all duration-300 ease-out"
+          style={{ width: `${percent}%` }}
+        />
+      </div>
+
+      <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+        <div className="rounded-md bg-muted/40 px-2 py-1.5">
+          <p className="text-sm font-semibold text-green-600">
+            {progress.passed}
+          </p>
+          <p className="text-[11px] text-muted-foreground">Passed</p>
+        </div>
+        <div className="rounded-md bg-muted/40 px-2 py-1.5">
+          <p className="text-sm font-semibold text-red-600">
+            {progress.failed.length}
+          </p>
+          <p className="text-[11px] text-muted-foreground">Failing</p>
+        </div>
+        <div className="rounded-md bg-muted/40 px-2 py-1.5">
+          <p className="text-sm font-semibold text-foreground">
+            {progress.done ? 0 : progress.currentBatchSize}
+          </p>
+          <p className="text-[11px] text-muted-foreground">Active</p>
+        </div>
+      </div>
+
+      {progress.error && (
+        <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive">
+          {progress.error}
+        </div>
+      )}
+
+      {latestFailures.length > 0 && (
+        <div className="mt-3 rounded-md border border-border bg-muted/20 p-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-foreground">
+              Recent failures
+            </p>
+            <p className="text-[11px] text-muted-foreground">
+              {progress.failed.length} total
+            </p>
+          </div>
+          <div className="max-h-28 space-y-1 overflow-y-auto">
+            {latestFailures.map((failure) => (
+              <div
+                key={`${failure.inboxId}-${failure.error}`}
+                title={failure.error}
+                className="flex items-center gap-2 rounded bg-background/70 px-2 py-1.5 text-xs"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-destructive" />
+                <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                  {failure.email ?? failure.inboxId}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {progress.done && progress.failed.length === 0 && (
+        <div className="mt-3 flex items-center gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-1.5 text-xs text-emerald-700">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          SMTP and IMAP passed for every checked inbox.
+        </div>
       )}
     </div>
   )
@@ -84,6 +272,8 @@ export default function MailboxesPage() {
   const [bulkActionPending, setBulkActionPending] = useState<string | null>(
     null,
   )
+  const [connectionProgress, setConnectionProgress] =
+    useState<ConnectionOperationProgress | null>(null)
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
   const selectedServerId = serverFilter === 'all' ? undefined : serverFilter
 
@@ -179,6 +369,9 @@ export default function MailboxesPage() {
       smartleadCampaignCount: m.smartleadCampaignCount,
       smartleadSmtpSuccess: m.smartleadSmtpSuccess,
       smartleadImapSuccess: m.smartleadImapSuccess,
+      smtpHealth: m.smtpHealth,
+      imapHealth: m.imapHealth,
+      connectionLastCheckedAt: m.connectionLastCheckedAt,
     }))
   }, [filteredMailboxes])
   const visibleSelectedIds = useMemo(
@@ -416,39 +609,177 @@ export default function MailboxesPage() {
     }
   }
 
-  const handleBulkRepairConnection = async () => {
-    if (visibleSelectedIds.length === 0) {
-      toast.error('Select inboxes to repair')
+  const runConnectionOperation = async (
+    inboxIds: string[],
+    action: ConnectionOperationAction,
+    scopeLabel: string,
+  ) => {
+    const uniqueInboxIds = [...new Set(inboxIds)]
+    if (uniqueInboxIds.length === 0) {
+      toast.error('No inboxes available')
       return
     }
 
-    setBulkActionPending('repair_connection')
-    try {
-      const result = await bulkOperation.mutateAsync({
-        action: 'repair_connection',
-        inboxIds: visibleSelectedIds,
-      })
-      const failures = result.failed ?? []
+    const batches = splitIntoBatches(
+      uniqueInboxIds,
+      CONNECTION_OPERATION_BATCH_SIZE,
+    )
+    let completed = 0
+    let passed = 0
+    const failed: ConnectionOperationFailure[] = []
 
-      if (failures.length > 0) {
-        const firstFailure = failures[0]
+    setBulkActionPending(action)
+    setConnectionProgress({
+      action,
+      total: uniqueInboxIds.length,
+      completed: 0,
+      passed: 0,
+      failed: [],
+      batchIndex: 0,
+      batchTotal: batches.length,
+      currentBatchSize: 0,
+      done: false,
+    })
+
+    try {
+      for (const [index, batch] of batches.entries()) {
+        setConnectionProgress((current) =>
+          current
+            ? {
+                ...current,
+                batchIndex: index + 1,
+                currentBatchSize: batch.length,
+              }
+            : current,
+        )
+
+        let result: Awaited<ReturnType<typeof bulkOperation.mutateAsync>>
+        try {
+          result = await bulkOperation.mutateAsync({
+            action,
+            inboxIds: batch,
+          })
+        } catch (error) {
+          if (!isFetchFailure(error)) throw error
+
+          await wait(CONNECTION_OPERATION_RETRY_DELAY_MS)
+          try {
+            result = await bulkOperation.mutateAsync({
+              action,
+              inboxIds: batch,
+            })
+          } catch (retryError) {
+            const retryMessage =
+              retryError instanceof Error
+                ? retryError.message
+                : 'API request failed'
+            throw new Error(
+              `${connectionOperationLabel(action)} could not reach the API on batch ${index + 1}/${batches.length}: ${retryMessage}`,
+            )
+          }
+        }
+        completed += batch.length
+        passed += result.affected
+        failed.push(...(result.failed ?? []))
+
+        setConnectionProgress((current) =>
+          current
+            ? {
+                ...current,
+                completed,
+                passed,
+                failed: [...failed],
+                currentBatchSize: 0,
+              }
+            : current,
+        )
+      }
+
+      setConnectionProgress((current) =>
+        current
+          ? {
+              ...current,
+              completed: uniqueInboxIds.length,
+              passed,
+              failed: [...failed],
+              currentBatchSize: 0,
+              done: true,
+            }
+          : current,
+      )
+
+      if (failed.length > 0) {
+        const firstFailure = failed[0]
         toast.error(
-          `SMTP/IMAP repair checked ${result.affected} inbox(es); ${failures.length} still failing. ${
+          `${connectionOperationLabel(action)} checked ${passed} inbox(es); ${failed.length} failing. ${
             firstFailure.email ? `${firstFailure.email}: ` : ''
           }${firstFailure.error}`,
         )
         return
       }
 
-      toast.success(
-        `SMTP/IMAP ready for ${result.affected} selected mailbox(es)`,
+      toast.success(`SMTP/IMAP ready for ${passed} ${scopeLabel}`)
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : `Failed to ${connectionOperationLabel(action).toLowerCase()}`
+      setConnectionProgress((current) =>
+        current
+          ? {
+              ...current,
+              done: true,
+              error: message,
+              currentBatchSize: 0,
+            }
+          : current,
+      )
+      toast.error(message)
+    } finally {
+      setBulkActionPending(null)
+    }
+  }
+
+  const handleBulkScanConnection = async () => {
+    await runConnectionOperation(
+      visibleSelectedIds,
+      'check_connection',
+      'selected mailbox(es)',
+    )
+  }
+
+  const handleScanFilteredConnections = async () => {
+    await runConnectionOperation(
+      filteredMailboxes.map((mailbox) => mailbox.id),
+      'check_connection',
+      'filtered mailbox(es)',
+    )
+  }
+
+  const handleBulkRepairConnection = async () => {
+    if (visibleSelectedIds.length === 0) {
+      toast.error('Select inboxes to repair')
+      return
+    }
+
+    await runConnectionOperation(
+      visibleSelectedIds,
+      'repair_connection',
+      'selected mailbox(es)',
+    )
+  }
+
+  const handleRepairFilteredConnections = async () => {
+    try {
+      await runConnectionOperation(
+        filteredMailboxes.map((mailbox) => mailbox.id),
+        'repair_connection',
+        'filtered mailbox(es)',
       )
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : 'Failed to repair SMTP/IMAP',
       )
-    } finally {
-      setBulkActionPending(null)
     }
   }
 
@@ -505,6 +836,14 @@ export default function MailboxesPage() {
     }
   }
 
+  const isConnectionOperationActive = Boolean(
+    connectionProgress && !connectionProgress.done,
+  )
+  const isScanningConnection =
+    bulkActionPending === 'check_connection' && isConnectionOperationActive
+  const isRepairingConnection =
+    bulkActionPending === 'repair_connection' && isConnectionOperationActive
+
   if (isLoading) {
     return (
       <div className="mx-auto w-full max-w-7xl py-2 sm:py-4">
@@ -550,29 +889,57 @@ export default function MailboxesPage() {
               <Plus className="h-4 w-4" />
               Add one
             </button>
-            <button
-              onClick={handleExportSmartleadCsv}
-              disabled={
-                smartleadExportIds.length === 0 || exportSmartleadCsv.isPending
-              }
-              title={
-                visibleSelectedIds.length > 0
-                  ? `Export ${visibleSelectedIds.length} selected inboxes in Smartlead CSV format`
-                  : `Export ${smartleadExportIds.length} filtered inboxes in Smartlead CSV format`
-              }
-              className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {exportSmartleadCsv.isPending ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Download className="h-4 w-4" />
-              )}
-              {exportSmartleadCsv.isPending
-                ? 'Checking SMTP/IMAP...'
-                : visibleSelectedIds.length > 0
-                  ? 'Export Selected CSV'
-                  : 'Export Smartlead CSV'}
-            </button>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors"
+                  disabled={isConnectionOperationActive}
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                  More
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-64">
+                <DropdownMenuItem
+                  onClick={handleScanFilteredConnections}
+                  disabled={
+                    filteredMailboxes.length === 0 ||
+                    isConnectionOperationActive ||
+                    exportSmartleadCsv.isPending
+                  }
+                >
+                  <Activity className="mr-2 h-4 w-4" />
+                  Scan filtered SMTP/IMAP
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={handleRepairFilteredConnections}
+                  disabled={
+                    filteredMailboxes.length === 0 ||
+                    isConnectionOperationActive ||
+                    exportSmartleadCsv.isPending
+                  }
+                >
+                  <ShieldCheck className="mr-2 h-4 w-4" />
+                  Repair filtered SMTP/IMAP
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={handleExportSmartleadCsv}
+                  disabled={
+                    smartleadExportIds.length === 0 ||
+                    exportSmartleadCsv.isPending ||
+                    isConnectionOperationActive
+                  }
+                >
+                  {exportSmartleadCsv.isPending ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="mr-2 h-4 w-4" />
+                  )}
+                  Export Smartlead CSV
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         </div>
 
@@ -712,10 +1079,10 @@ export default function MailboxesPage() {
           onDisableWarmup={handleBulkDisableWarmup}
           onPause={handleBulkPause}
           onResume={handleBulkResume}
+          onScanConnection={handleBulkScanConnection}
+          isScanningConnection={isScanningConnection}
           onRepairConnection={handleBulkRepairConnection}
-          isRepairingConnection={
-            bulkActionPending === 'repair_connection' && bulkOperation.isPending
-          }
+          isRepairingConnection={isRepairingConnection}
           onExportSmartleadCsv={handleExportSmartleadCsv}
           isExportingSmartleadCsv={exportSmartleadCsv.isPending}
           onRegisterSmartlead={handleOpenSmartleadModal}
@@ -772,6 +1139,13 @@ export default function MailboxesPage() {
             onTestConnection={handleTestConnection}
             onSendEmail={handleSendEmail}
             onViewDns={handleViewDns}
+          />
+        )}
+
+        {connectionProgress && (
+          <ConnectionOperationProgressPanel
+            progress={connectionProgress}
+            onDismiss={() => setConnectionProgress(null)}
           />
         )}
 

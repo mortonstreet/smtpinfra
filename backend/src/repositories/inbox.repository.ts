@@ -622,6 +622,17 @@ function toFiniteNumber(value: unknown): number | null {
   return null
 }
 
+function parseConnectionProbe(value: unknown) {
+  const probe = parseJsonObject(value)
+  if (typeof probe.success !== 'boolean') return null
+
+  return {
+    success: probe.success,
+    error: typeof probe.error === 'string' ? probe.error : undefined,
+    latencyMs: toFiniteNumber(probe.latencyMs) ?? undefined,
+  }
+}
+
 // Get mailboxes with computed stats for the aggregated view
 export const getMailboxesWithStats = async (
   organizationId: string,
@@ -825,6 +836,13 @@ export const getMailboxesWithStats = async (
     const stats = parseJsonObject(inbox.stats)
     const smartlead = parseJsonObject(stats.smartlead)
     const smartleadSync = parseJsonObject(smartlead.sync)
+    const connectionHealth = parseJsonObject(stats.connectionHealth)
+    const connectionCheckedAt =
+      typeof connectionHealth.checkedAt === 'string'
+        ? connectionHealth.checkedAt
+        : undefined
+    const smtpHealth = parseConnectionProbe(connectionHealth.smtp)
+    const imapHealth = parseConnectionProbe(connectionHealth.imap)
     const smartleadDailySent = toFiniteNumber(smartlead.dailySentCount)
     const smartleadDailyLimit = toFiniteNumber(smartlead.messagePerDay)
     const smartleadWarmupReputation = toFiniteNumber(smartlead.warmupReputation)
@@ -909,6 +927,9 @@ export const getMailboxesWithStats = async (
           ? smartlead.imapSuccess
           : null,
       smartleadWarmupStatus,
+      smtpHealth,
+      imapHealth,
+      connectionLastCheckedAt: connectionCheckedAt,
     }
   })
 }

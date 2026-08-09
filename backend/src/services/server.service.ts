@@ -6713,6 +6713,17 @@ export const testInboxConnection = async (
     imap: imapProbe,
   }
 
+  const stats = parseRecordObject(inbox.stats)
+  await inboxRepository.update(organizationId, inboxId, {
+    stats: {
+      ...stats,
+      connectionHealth: {
+        checkedAt: new Date().toISOString(),
+        smtp: result.smtp,
+        imap: result.imap,
+      },
+    },
+  })
   await syncInboxConnectionIssues(organizationId, inboxId, result)
   return result
 }
@@ -6722,6 +6733,7 @@ export const bulkInboxOperation = async (
   action:
     | 'enable_warmup'
     | 'disable_warmup'
+    | 'check_connection'
     | 'repair_connection'
     | 'delete'
     | 'pause'
@@ -6746,6 +6758,35 @@ export const bulkInboxOperation = async (
       { error: message, inboxId, email: inbox?.email, action },
       'Bulk inbox operation item failed',
     )
+  }
+
+  if (action === 'check_connection') {
+    await mapWithConcurrency(
+      inboxIds,
+      SMARTLEAD_CSV_EXPORT_PREFLIGHT_CONCURRENCY,
+      async (inboxId) => {
+        try {
+          const inbox = await inboxRepository.findById(organizationId, inboxId)
+          const result = await testInboxConnection(organizationId, inboxId)
+          const failure = formatInboxConnectionProbeFailures(result)
+
+          if (failure) {
+            failed.push({
+              inboxId,
+              email: inbox?.email,
+              error: `${inbox?.email ? `${inbox.email}: ` : ''}${failure}`,
+            })
+            return
+          }
+
+          affected++
+        } catch (error) {
+          await captureFailure(inboxId, error)
+        }
+      },
+    )
+
+    return { success: failed.length === 0, affected, failed }
   }
 
   if (action === 'repair_connection') {

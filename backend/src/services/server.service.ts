@@ -2567,19 +2567,27 @@ local_part="\${email%@*}"
 domain="\${email#*@}"
 password="$(openssl rand -base64 18 | tr -d '\\n')"
 hash="$(doveadm pw -s SHA512-CRYPT -p "$password")"
+
+lock_file=/var/lock/smtpinfra-mailbox.lock
+install -d /var/lock
+exec 9>"$lock_file"
+flock 9
+
 install -d -m 0750 -o vmail -g vmail "/var/mail/vhosts/$domain/$local_part"
 touch /etc/dovecot/users
-grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
-printf '%s:%s::::::\\n' "$email" "$hash" >> /etc/dovecot/users.tmp
-mv /etc/dovecot/users.tmp /etc/dovecot/users
+users_tmp="$(mktemp /etc/dovecot/users.XXXXXX)"
+awk -F: -v email="$email" '$1 != email { print }' /etc/dovecot/users > "$users_tmp" || true
+printf '%s:%s::::::\\n' "$email" "$hash" >> "$users_tmp"
+mv "$users_tmp" /etc/dovecot/users
 chown root:dovecot /etc/dovecot/users
 chmod 0640 /etc/dovecot/users
 mkdir -p /etc/postfix/virtual
 touch /etc/postfix/virtual/domains /etc/postfix/virtual/mailboxes
 grep -qxF "$domain OK" /etc/postfix/virtual/domains || printf '%s OK\\n' "$domain" >> /etc/postfix/virtual/domains
-grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
-printf '%s %s/%s/\\n' "$email" "$domain" "$local_part" >> /etc/postfix/virtual/mailboxes.tmp
-mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+mailboxes_tmp="$(mktemp /etc/postfix/virtual/mailboxes.XXXXXX)"
+awk -v email="$email" '$1 != email { print }' /etc/postfix/virtual/mailboxes > "$mailboxes_tmp" || true
+printf '%s %s/%s/\\n' "$email" "$domain" "$local_part" >> "$mailboxes_tmp"
+mv "$mailboxes_tmp" /etc/postfix/virtual/mailboxes
 postmap /etc/postfix/virtual/domains
 postmap /etc/postfix/virtual/mailboxes
 systemctl reload postfix || true
@@ -2594,15 +2602,23 @@ set -euo pipefail
 email="$1"
 local_part="\${email%@*}"
 domain="\${email#*@}"
+
+lock_file=/var/lock/smtpinfra-mailbox.lock
+install -d /var/lock
+exec 9>"$lock_file"
+flock 9
+
 if [ -f /etc/dovecot/users ]; then
-  grep -v "^$email:" /etc/dovecot/users > /etc/dovecot/users.tmp || true
-  mv /etc/dovecot/users.tmp /etc/dovecot/users
+  users_tmp="$(mktemp /etc/dovecot/users.XXXXXX)"
+  awk -F: -v email="$email" '$1 != email { print }' /etc/dovecot/users > "$users_tmp" || true
+  mv "$users_tmp" /etc/dovecot/users
   chown root:dovecot /etc/dovecot/users
   chmod 0640 /etc/dovecot/users
 fi
 if [ -f /etc/postfix/virtual/mailboxes ]; then
-  grep -v "^$email[[:space:]]" /etc/postfix/virtual/mailboxes > /etc/postfix/virtual/mailboxes.tmp || true
-  mv /etc/postfix/virtual/mailboxes.tmp /etc/postfix/virtual/mailboxes
+  mailboxes_tmp="$(mktemp /etc/postfix/virtual/mailboxes.XXXXXX)"
+  awk -v email="$email" '$1 != email { print }' /etc/postfix/virtual/mailboxes > "$mailboxes_tmp" || true
+  mv "$mailboxes_tmp" /etc/postfix/virtual/mailboxes
   postmap /etc/postfix/virtual/mailboxes || true
 fi
 if [ -d "/var/mail/vhosts/$domain/$local_part" ]; then

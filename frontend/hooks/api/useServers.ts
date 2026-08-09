@@ -311,6 +311,7 @@ interface CreateDomainData {
   name: string
   primaryDomain?: string
   dnsRecords?: Record<string, unknown>
+  updateRegistrarNameservers?: boolean
 }
 
 interface UpdateDomainData {
@@ -386,6 +387,7 @@ interface BulkImportDomainsData {
   skipExisting?: boolean
   waitForProvisioning?: boolean
   autoCreateInboxes?: boolean
+  updateRegistrarNameservers?: boolean
   inboxNames?: Array<{
     firstName: string
     lastName: string
@@ -827,7 +829,15 @@ export function useProvisionDomainDns() {
   const orgId = activeOrganization?.data?.id
 
   return useMutation({
-    mutationFn: async (domainId: string) => {
+    mutationFn: async (
+      input:
+        | string
+        | {
+            domainId: string
+            updateRegistrarNameservers?: boolean
+          },
+    ) => {
+      const domainId = typeof input === 'string' ? input : input.domainId
       return await post<{
         domain?: Domain
         provisioning: {
@@ -840,9 +850,17 @@ export function useProvisionDomainDns() {
             target?: string
           }>
         }
-      }>(ENDPOINTS.DOMAINS.PROVISION(orgId!, domainId))
+      }>(
+        ENDPOINTS.DOMAINS.PROVISION(orgId!, domainId),
+        typeof input === 'string'
+          ? undefined
+          : {
+              updateRegistrarNameservers: input.updateRegistrarNameservers,
+            },
+      )
     },
-    onSuccess: (_, domainId) => {
+    onSuccess: (_, input) => {
+      const domainId = typeof input === 'string' ? input : input.domainId
       invalidateDomainLists(queryClient, orgId)
       invalidateInfrastructureCounts(queryClient, orgId)
       queryClient.invalidateQueries({

@@ -228,6 +228,7 @@ export const CreateDomainRequestSchema = z.object({
   name: DomainNameSchema,
   primaryDomain: ForwardingPrimaryDomainSchema.optional(),
   dnsRecords: DnsRecordsSchema.optional(),
+  updateRegistrarNameservers: z.boolean().optional(),
 })
 
 export const UpdateDomainRequestSchema = z.object({
@@ -245,6 +246,7 @@ export const DeleteDomainRequestSchema = z.object({
 export const VerifyDomainDnsRequestSchema = z.object({
   organizationId: z.string(),
   domainId: z.string(),
+  updateRegistrarNameservers: z.boolean().optional(),
 })
 
 export const BulkDomainInboxNameSchema = z.object({
@@ -261,6 +263,7 @@ export const BulkImportDomainsRequestSchema = z.object({
   skipExisting: z.boolean().default(true),
   waitForProvisioning: z.boolean().default(false),
   autoCreateInboxes: z.boolean().default(true),
+  updateRegistrarNameservers: z.boolean().optional(),
   inboxNames: z.array(BulkDomainInboxNameSchema).max(4).optional(),
   inboxFirstName: z.string().trim().min(1).optional(),
   inboxLastName: z.string().trim().min(1).optional(),

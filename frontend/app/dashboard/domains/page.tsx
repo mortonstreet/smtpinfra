@@ -46,6 +46,28 @@ function useDebouncedValue<T>(value: T, delay: number) {
   return debouncedValue
 }
 
+const BULK_PROVISION_CONCURRENCY = 3
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  task: (item: T) => Promise<void>,
+) {
+  let nextIndex = 0
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (nextIndex < items.length) {
+        const item = items[nextIndex]
+        nextIndex += 1
+        await task(item)
+      }
+    },
+  )
+
+  await Promise.all(workers)
+}
+
 function DnsStatusBadge({ domain }: { domain: Domain }) {
   const status = getDomainDnsStatusSummary(domain.dnsStatus, domain.verifiedAt)
   const isVerified = status.state === 'verified'
@@ -323,7 +345,10 @@ export default function DomainsPage() {
 
   const handleProvision = async (domainId: string) => {
     try {
-      const result = await provisionDns.mutateAsync(domainId)
+      const result = await provisionDns.mutateAsync({
+        domainId,
+        updateRegistrarNameservers: true,
+      })
       if (result.provisioning.success) {
         toast.success('DNS repaired')
         return
@@ -442,18 +467,25 @@ export default function DomainsPage() {
     let warned = 0
     let failed = 0
 
-    for (const domainId of selectedVisibleIds) {
-      try {
-        const result = await provisionDns.mutateAsync(domainId)
-        if (result.provisioning.success) {
-          repaired += 1
-        } else {
-          warned += 1
+    await runWithConcurrency(
+      selectedVisibleIds,
+      BULK_PROVISION_CONCURRENCY,
+      async (domainId) => {
+        try {
+          const result = await provisionDns.mutateAsync({
+            domainId,
+            updateRegistrarNameservers: true,
+          })
+          if (result.provisioning.success) {
+            repaired += 1
+          } else {
+            warned += 1
+          }
+        } catch {
+          failed += 1
         }
-      } catch {
-        failed += 1
-      }
-    }
+      },
+    )
 
     if (failed > 0) {
       toast.warning(

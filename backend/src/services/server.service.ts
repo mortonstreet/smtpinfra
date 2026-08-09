@@ -7457,6 +7457,15 @@ export const sendInboxEmail = async (
       logger.error({ error, inboxId }, 'Failed to update inbox failed stats')
     }
 
+    try {
+      await testInboxConnection(organizationId, inboxId)
+    } catch (error) {
+      logger.warn(
+        { error, inboxId },
+        'Failed to refresh inbox health after send failure',
+      )
+    }
+
     return sendResult
   }
 

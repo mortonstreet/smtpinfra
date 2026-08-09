@@ -77,6 +77,19 @@ type ConnectionOperationProgress = {
   error?: string
 }
 
+type ConnectionHealthFilter =
+  | 'all'
+  | 'healthy'
+  | 'failing'
+  | 'smtp_failed'
+  | 'imap_failed'
+  | 'unscanned'
+
+type MailboxConnectionHealth = Pick<
+  MailboxWithStats,
+  'smtpHealth' | 'imapHealth'
+>
+
 function StatsCard({
   label,
   value,
@@ -118,6 +131,35 @@ function connectionOperationLabel(action: ConnectionOperationAction) {
 function isFetchFailure(error: unknown) {
   const message = error instanceof Error ? error.message : String(error)
   return /failed to fetch|networkerror|load failed/i.test(message)
+}
+
+function getMailboxConnectionHealth(mailbox: MailboxConnectionHealth) {
+  const smtp = mailbox.smtpHealth
+  const imap = mailbox.imapHealth
+
+  if (!smtp || !imap) return 'unscanned'
+  if (smtp.success && imap.success) return 'healthy'
+  return 'failing'
+}
+
+function matchesConnectionHealthFilter(
+  mailbox: MailboxConnectionHealth,
+  filter: ConnectionHealthFilter,
+) {
+  if (filter === 'all') return true
+  if (filter === 'healthy') {
+    return getMailboxConnectionHealth(mailbox) === 'healthy'
+  }
+  if (filter === 'failing') {
+    return getMailboxConnectionHealth(mailbox) === 'failing'
+  }
+  if (filter === 'smtp_failed') {
+    return mailbox.smtpHealth ? !mailbox.smtpHealth.success : false
+  }
+  if (filter === 'imap_failed') {
+    return mailbox.imapHealth ? !mailbox.imapHealth.success : false
+  }
+  return getMailboxConnectionHealth(mailbox) === 'unscanned'
 }
 
 function ConnectionOperationProgressPanel({
@@ -267,6 +309,8 @@ export default function MailboxesPage() {
   const [searchQuery, setSearchQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [warmupFilter, setWarmupFilter] = useState<string>('all')
+  const [connectionHealthFilter, setConnectionHealthFilter] =
+    useState<ConnectionHealthFilter>('all')
   const [clientFilter, setClientFilter] = useState<string>('all')
   const [serverFilter, setServerFilter] = useState<string>('all')
   const [bulkActionPending, setBulkActionPending] = useState<string | null>(
@@ -310,8 +354,7 @@ export default function MailboxesPage() {
     ).sort((a, b) => a.name.localeCompare(b.name))
   }, [mailboxes])
 
-  // Filter mailboxes
-  const filteredMailboxes = useMemo(() => {
+  const scopedMailboxes = useMemo(() => {
     if (!mailboxes) return []
 
     return mailboxes.filter((m) => {
@@ -343,6 +386,50 @@ export default function MailboxesPage() {
       return true
     })
   }, [mailboxes, searchQuery, statusFilter, warmupFilter, serverFilter])
+
+  const connectionHealthCounts = useMemo(() => {
+    return scopedMailboxes.reduce(
+      (counts, mailbox) => {
+        const health = getMailboxConnectionHealth(mailbox)
+        counts[health]++
+        if (mailbox.smtpHealth && !mailbox.smtpHealth.success) {
+          counts.smtpFailed++
+        }
+        if (mailbox.imapHealth && !mailbox.imapHealth.success) {
+          counts.imapFailed++
+        }
+        return counts
+      },
+      {
+        healthy: 0,
+        failing: 0,
+        unscanned: 0,
+        smtpFailed: 0,
+        imapFailed: 0,
+      },
+    )
+  }, [scopedMailboxes])
+
+  const overallConnectionHealthCounts = useMemo(() => {
+    return (mailboxes ?? []).reduce(
+      (counts, mailbox) => {
+        const health = getMailboxConnectionHealth(mailbox)
+        counts[health]++
+        return counts
+      },
+      {
+        healthy: 0,
+        failing: 0,
+        unscanned: 0,
+      },
+    )
+  }, [mailboxes])
+
+  const filteredMailboxes = useMemo(() => {
+    return scopedMailboxes.filter((mailbox) =>
+      matchesConnectionHealthFilter(mailbox, connectionHealthFilter),
+    )
+  }, [connectionHealthFilter, scopedMailboxes])
 
   // Convert to table row data
   const tableData: MailboxRowData[] = useMemo(() => {
@@ -956,25 +1043,31 @@ export default function MailboxesPage() {
 
         {/* Stats */}
         {stats && (
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
             <StatsCard label="Total Mailboxes" value={stats.totalMailboxes} />
             <StatsCard
-              label="Warmup Enabled"
-              value={stats.warmupEnabled}
-              subtext={`${((stats.warmupEnabled / (stats.totalMailboxes || 1)) * 100).toFixed(0)}% of total`}
+              label="SMTP/IMAP Healthy"
+              value={overallConnectionHealthCounts.healthy}
+              subtext="Last scan passed both"
             />
             <StatsCard
-              label="Avg Reputation"
-              value={
-                stats.avgWarmupReputation != null
-                  ? `${stats.avgWarmupReputation}%`
-                  : 'N/A'
+              label="SMTP/IMAP Failing"
+              value={overallConnectionHealthCounts.failing}
+              subtext={
+                overallConnectionHealthCounts.failing > 0
+                  ? 'Needs repair before export'
+                  : 'No transport failures'
               }
             />
             <StatsCard
-              label="Issues"
+              label="Not Scanned"
+              value={overallConnectionHealthCounts.unscanned}
+              subtext="Run health scan"
+            />
+            <StatsCard
+              label="Open Issues"
               value={stats.withIssues}
-              subtext={stats.withIssues > 0 ? 'Need attention' : 'All healthy'}
+              subtext="DNS, auth, or transport"
             />
           </div>
         )}
@@ -1060,6 +1153,32 @@ export default function MailboxesPage() {
               <option value="disabled">Disabled</option>
             </select>
             <select
+              value={connectionHealthFilter}
+              onChange={(e) =>
+                setConnectionHealthFilter(
+                  e.target.value as ConnectionHealthFilter,
+                )
+              }
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="all">All SMTP/IMAP</option>
+              <option value="healthy">
+                Healthy ({connectionHealthCounts.healthy})
+              </option>
+              <option value="failing">
+                Failing ({connectionHealthCounts.failing})
+              </option>
+              <option value="smtp_failed">
+                SMTP failed ({connectionHealthCounts.smtpFailed})
+              </option>
+              <option value="imap_failed">
+                IMAP failed ({connectionHealthCounts.imapFailed})
+              </option>
+              <option value="unscanned">
+                Not scanned ({connectionHealthCounts.unscanned})
+              </option>
+            </select>
+            <select
               value={warmupFilter}
               onChange={(e) => setWarmupFilter(e.target.value)}
               className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
@@ -1097,6 +1216,7 @@ export default function MailboxesPage() {
             <h3 className="text-lg font-semibold text-foreground mb-2">
               {searchQuery ||
               statusFilter !== 'all' ||
+              connectionHealthFilter !== 'all' ||
               warmupFilter !== 'all' ||
               clientFilter !== 'all' ||
               serverFilter !== 'all'
@@ -1106,6 +1226,7 @@ export default function MailboxesPage() {
             <p className="text-muted-foreground mb-6">
               {searchQuery ||
               statusFilter !== 'all' ||
+              connectionHealthFilter !== 'all' ||
               warmupFilter !== 'all' ||
               clientFilter !== 'all' ||
               serverFilter !== 'all'
@@ -1114,6 +1235,7 @@ export default function MailboxesPage() {
             </p>
             {!searchQuery &&
               statusFilter === 'all' &&
+              connectionHealthFilter === 'all' &&
               warmupFilter === 'all' &&
               clientFilter === 'all' &&
               serverFilter === 'all' && (

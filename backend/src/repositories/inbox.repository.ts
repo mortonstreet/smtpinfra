@@ -985,7 +985,9 @@ export const getMailboxesOverviewStats = async (
       .$if(Boolean(clientId), (qb) =>
         qb.where('inbox.clientId', '=', clientId!),
       )
-      .select((eb) => eb.fn.countAll().as('count'))
+      .select(
+        sql<number>`count(distinct inbox_issue."inboxId")::int`.as('count'),
+      )
       .executeTakeFirst()
   } catch (error) {
     if (!isLegacyClientSchemaError(error)) {
@@ -996,7 +998,9 @@ export const getMailboxesOverviewStats = async (
       .innerJoin('inbox', 'inbox.id', 'inbox_issue.inboxId')
       .where('inbox_issue.organizationId', '=', organizationId)
       .where('inbox_issue.resolvedAt', 'is', null)
-      .select((eb) => eb.fn.countAll().as('count'))
+      .select(
+        sql<number>`count(distinct inbox_issue."inboxId")::int`.as('count'),
+      )
       .executeTakeFirst()
   }
 

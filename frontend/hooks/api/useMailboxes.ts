@@ -778,6 +778,13 @@ export function useBulkMailboxOperation() {
         queryKey: QUERY_KEYS.mailboxesStats(orgId),
       })
     },
+    onError: () => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.inboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+    },
   })
 }
 

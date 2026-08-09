@@ -70,6 +70,7 @@ type ConnectionOperationProgress = {
   completed: number
   passed: number
   failed: ConnectionOperationFailure[]
+  fallbackCount: number
   batchIndex: number
   batchTotal: number
   currentBatchSize: number
@@ -131,6 +132,20 @@ function connectionOperationLabel(action: ConnectionOperationAction) {
 function isFetchFailure(error: unknown) {
   const message = error instanceof Error ? error.message : String(error)
   return /failed to fetch|networkerror|load failed/i.test(message)
+}
+
+function isRecoverableBulkRequestFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    isFetchFailure(error) ||
+    /timeout|timed out|bad gateway|gateway timeout|service unavailable|502|503|504|520|521|522|523|524/i.test(
+      message,
+    )
+  )
+}
+
+function bulkRequestFailureMessage(error: unknown) {
+  return error instanceof Error ? error.message : 'API request failed'
 }
 
 function getMailboxConnectionHealth(mailbox: MailboxConnectionHealth) {
@@ -200,6 +215,9 @@ function ConnectionOperationProgressPanel({
             {!progress.done && progress.batchTotal > 0
               ? ` - batch ${progress.batchIndex}/${progress.batchTotal}`
               : ''}
+            {progress.fallbackCount > 0
+              ? ` - ${progress.fallbackCount} batch fallback${progress.fallbackCount === 1 ? '' : 's'}`
+              : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -253,6 +271,13 @@ function ConnectionOperationProgressPanel({
         </div>
       )}
 
+      {!progress.error && progress.fallbackCount > 0 && (
+        <div className="mt-3 rounded-md border border-amber-500/25 bg-amber-500/10 px-2 py-1.5 text-xs text-amber-700">
+          One or more bulk API requests dropped, so the run continued with
+          individual inbox checks.
+        </div>
+      )}
+
       {latestFailures.length > 0 && (
         <div className="mt-3 rounded-md border border-border bg-muted/20 p-2">
           <div className="mb-1.5 flex items-center justify-between gap-2">
@@ -264,15 +289,18 @@ function ConnectionOperationProgressPanel({
             </p>
           </div>
           <div className="max-h-28 space-y-1 overflow-y-auto">
-            {latestFailures.map((failure) => (
+            {latestFailures.map((failure, failureIndex) => (
               <div
-                key={`${failure.inboxId}-${failure.error}`}
+                key={`${failure.inboxId}-${failure.error}-${failureIndex}`}
                 title={failure.error}
                 className="flex items-center gap-2 rounded bg-background/70 px-2 py-1.5 text-xs"
               >
                 <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-destructive" />
                 <span className="min-w-0 flex-1 truncate font-mono text-foreground">
                   {failure.email ?? failure.inboxId}
+                </span>
+                <span className="max-w-[160px] truncate text-muted-foreground">
+                  {failure.error}
                 </span>
               </div>
             ))}
@@ -713,7 +741,66 @@ export default function MailboxesPage() {
     )
     let completed = 0
     let passed = 0
+    let fallbackCount = 0
     const failed: ConnectionOperationFailure[] = []
+    const mailboxEmailById = new Map(
+      (mailboxes ?? []).map((mailbox) => [mailbox.id, mailbox.email]),
+    )
+
+    const updateConnectionProgress = (done = false, error?: string) => {
+      setConnectionProgress((current) =>
+        current
+          ? {
+              ...current,
+              completed,
+              passed,
+              failed: [...failed],
+              fallbackCount,
+              currentBatchSize: done ? 0 : current.currentBatchSize,
+              done,
+              error,
+            }
+          : current,
+      )
+    }
+
+    const markRequestFailure = (inboxId: string, error: unknown) => {
+      const message = bulkRequestFailureMessage(error)
+      failed.push({
+        inboxId,
+        email: mailboxEmailById.get(inboxId),
+        error: `API request dropped: ${message}`,
+      })
+    }
+
+    const runIndividualFallback = async (batch: string[]) => {
+      fallbackCount++
+      setConnectionProgress((current) =>
+        current
+          ? {
+              ...current,
+              fallbackCount,
+              currentBatchSize: 1,
+            }
+          : current,
+      )
+
+      for (const inboxId of batch) {
+        try {
+          const result = await bulkOperation.mutateAsync({
+            action,
+            inboxIds: [inboxId],
+          })
+          passed += result.affected
+          failed.push(...(result.failed ?? []))
+        } catch (singleError) {
+          markRequestFailure(inboxId, singleError)
+        } finally {
+          completed++
+          updateConnectionProgress()
+        }
+      }
+    }
 
     setBulkActionPending(action)
     setConnectionProgress({
@@ -722,6 +809,7 @@ export default function MailboxesPage() {
       completed: 0,
       passed: 0,
       failed: [],
+      fallbackCount: 0,
       batchIndex: 0,
       batchTotal: batches.length,
       currentBatchSize: 0,
@@ -747,7 +835,7 @@ export default function MailboxesPage() {
             inboxIds: batch,
           })
         } catch (error) {
-          if (!isFetchFailure(error)) throw error
+          if (!isRecoverableBulkRequestFailure(error)) throw error
 
           await wait(CONNECTION_OPERATION_RETRY_DELAY_MS)
           try {
@@ -756,13 +844,9 @@ export default function MailboxesPage() {
               inboxIds: batch,
             })
           } catch (retryError) {
-            const retryMessage =
-              retryError instanceof Error
-                ? retryError.message
-                : 'API request failed'
-            throw new Error(
-              `${connectionOperationLabel(action)} could not reach the API on batch ${index + 1}/${batches.length}: ${retryMessage}`,
-            )
+            if (!isRecoverableBulkRequestFailure(retryError)) throw retryError
+            await runIndividualFallback(batch)
+            continue
           }
         }
         completed += batch.length
@@ -776,24 +860,15 @@ export default function MailboxesPage() {
                 completed,
                 passed,
                 failed: [...failed],
+                fallbackCount,
                 currentBatchSize: 0,
               }
             : current,
         )
       }
 
-      setConnectionProgress((current) =>
-        current
-          ? {
-              ...current,
-              completed: uniqueInboxIds.length,
-              passed,
-              failed: [...failed],
-              currentBatchSize: 0,
-              done: true,
-            }
-          : current,
-      )
+      completed = uniqueInboxIds.length
+      updateConnectionProgress(true)
 
       if (failed.length > 0) {
         const firstFailure = failed[0]
@@ -811,16 +886,7 @@ export default function MailboxesPage() {
         error instanceof Error
           ? error.message
           : `Failed to ${connectionOperationLabel(action).toLowerCase()}`
-      setConnectionProgress((current) =>
-        current
-          ? {
-              ...current,
-              done: true,
-              error: message,
-              currentBatchSize: 0,
-            }
-          : current,
-      )
+      updateConnectionProgress(true, message)
       toast.error(message)
     } finally {
       setBulkActionPending(null)
@@ -1065,7 +1131,7 @@ export default function MailboxesPage() {
               subtext="Run health scan"
             />
             <StatsCard
-              label="Open Issues"
+              label="Inboxes With Issues"
               value={stats.withIssues}
               subtext="DNS, auth, or transport"
             />

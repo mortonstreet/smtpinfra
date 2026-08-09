@@ -16,12 +16,29 @@ import {
   Download,
   Loader2,
   ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  Clock3,
+  MoreHorizontal,
 } from 'lucide-react'
 import { DailyLimitBadge } from './DailyLimitBadge'
 import { WarmupToggle } from './WarmupToggle'
 import { WarmupReputationBadge } from './WarmupReputationBadge'
 import { MailboxIssueIndicator } from './MailboxIssueBadge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+
+interface ConnectionProbeHealth {
+  success: boolean
+  error?: string
+  latencyMs?: number
+}
 
 export interface MailboxRowData {
   id: string
@@ -52,6 +69,9 @@ export interface MailboxRowData {
   smartleadCampaignCount?: number | null
   smartleadSmtpSuccess?: boolean | null
   smartleadImapSuccess?: boolean | null
+  smtpHealth?: ConnectionProbeHealth | null
+  imapHealth?: ConnectionProbeHealth | null
+  connectionLastCheckedAt?: string
 }
 
 interface MailboxesTableProps {
@@ -109,6 +129,61 @@ function SmartleadRowSyncBadge({ mailbox }: { mailbox: MailboxRowData }) {
     >
       <RefreshCw className={`h-3 w-3 ${isActive ? 'animate-spin' : ''}`} />
       <span className="truncate">{label}</span>
+    </span>
+  )
+}
+
+function formatConnectionCheckedAt(value?: string) {
+  if (!value) return 'Not scanned'
+
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Last scan time unknown'
+
+  return `Last checked ${date.toLocaleString()}`
+}
+
+function ConnectionHealthBadge({
+  label,
+  probe,
+  checkedAt,
+}: {
+  label: 'SMTP' | 'IMAP'
+  probe?: ConnectionProbeHealth | null
+  checkedAt?: string
+}) {
+  if (!probe) {
+    return (
+      <span
+        title={`${label} has not been scanned yet`}
+        className="inline-flex w-fit items-center gap-1 rounded border border-border bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+      >
+        <Clock3 className="h-3 w-3" />
+        {label} new
+      </span>
+    )
+  }
+
+  const titleParts = [formatConnectionCheckedAt(checkedAt)]
+  if (probe.latencyMs != null) titleParts.push(`${probe.latencyMs}ms`)
+  if (!probe.success && probe.error) titleParts.push(probe.error)
+
+  return (
+    <span
+      title={titleParts.join(' · ')}
+      className={`inline-flex w-fit max-w-32 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] ${
+        probe.success
+          ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700'
+          : 'border-destructive/30 bg-destructive/10 text-destructive'
+      }`}
+    >
+      {probe.success ? (
+        <CheckCircle2 className="h-3 w-3" />
+      ) : (
+        <AlertTriangle className="h-3 w-3" />
+      )}
+      <span className="truncate">
+        {label} {probe.success ? 'OK' : 'fail'}
+      </span>
     </span>
   )
 }
@@ -313,6 +388,22 @@ function MailboxRow({
         )}
       </td>
 
+      {/* SMTP / IMAP Health */}
+      <td className="py-3 px-4">
+        <div className="flex flex-col gap-1">
+          <ConnectionHealthBadge
+            label="SMTP"
+            probe={mailbox.smtpHealth}
+            checkedAt={mailbox.connectionLastCheckedAt}
+          />
+          <ConnectionHealthBadge
+            label="IMAP"
+            probe={mailbox.imapHealth}
+            checkedAt={mailbox.connectionLastCheckedAt}
+          />
+        </div>
+      </td>
+
       {/* Issue */}
       <td className="py-3 px-4">
         <MailboxIssueIndicator
@@ -358,8 +449,8 @@ export function MailboxesTable({
     selectedIds.length > 0 && selectedIds.length < mailboxes.length
 
   return (
-    <div className="overflow-hidden rounded-lg border bg-card">
-      <table className="w-full">
+    <div className="overflow-x-auto rounded-lg border bg-card">
+      <table className="w-full min-w-[980px]">
         <thead>
           <tr className="border-b bg-muted/50">
             <th className="py-3 px-4 text-left">
@@ -387,6 +478,9 @@ export function MailboxesTable({
             </th>
             <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Reputation
+            </th>
+            <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              SMTP / IMAP
             </th>
             <th className="py-3 px-4 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground">
               Status
@@ -422,6 +516,8 @@ interface BulkActionsBarProps {
   onDisableWarmup: () => void
   onPause: () => void
   onResume: () => void
+  onScanConnection: () => void
+  isScanningConnection?: boolean
   onRepairConnection: () => void
   isRepairingConnection?: boolean
   onExportSmartleadCsv: () => void
@@ -437,6 +533,8 @@ export function BulkActionsBar({
   onDisableWarmup,
   onPause,
   onResume,
+  onScanConnection,
+  isScanningConnection = false,
   onRepairConnection,
   isRepairingConnection = false,
   onExportSmartleadCsv,
@@ -446,31 +544,33 @@ export function BulkActionsBar({
   onClear,
 }: BulkActionsBarProps) {
   if (selectedCount <= 0) return null
+  const isConnectionBusy = isScanningConnection || isRepairingConnection
 
   return (
     <div className="flex items-center justify-between rounded-lg border bg-muted/50 px-4 py-3">
       <span className="text-sm font-medium text-foreground">
         {selectedCount} mailbox{selectedCount !== 1 ? 'es' : ''} selected
       </span>
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" onClick={onEnableWarmup}>
-          <RefreshCw className="mr-1 h-3 w-3" />
-          Enable Warmup
-        </Button>
-        <Button variant="outline" size="sm" onClick={onDisableWarmup}>
-          Disable Warmup
-        </Button>
-        <Button variant="outline" size="sm" onClick={onPause}>
-          Pause
-        </Button>
-        <Button variant="outline" size="sm" onClick={onResume}>
-          Resume
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={onScanConnection}
+          disabled={isConnectionBusy || isExportingSmartleadCsv}
+          title="Scan SMTP and IMAP health for selected inboxes"
+        >
+          {isScanningConnection ? (
+            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+          ) : (
+            <TestTube className="mr-1 h-3 w-3" />
+          )}
+          {isScanningConnection ? 'Scanning SMTP/IMAP...' : 'Scan SMTP/IMAP'}
         </Button>
         <Button
           variant="outline"
           size="sm"
           onClick={onRepairConnection}
-          disabled={isRepairingConnection}
+          disabled={isConnectionBusy || isExportingSmartleadCsv}
           title="Repair stored credentials, then test SMTP and IMAP for selected inboxes"
         >
           {isRepairingConnection ? (
@@ -486,7 +586,7 @@ export function BulkActionsBar({
           variant="outline"
           size="sm"
           onClick={onExportSmartleadCsv}
-          disabled={isExportingSmartleadCsv}
+          disabled={isExportingSmartleadCsv || isConnectionBusy}
           title="Export selected inboxes to a Smartlead-ready CSV"
         >
           {isExportingSmartleadCsv ? (
@@ -498,20 +598,55 @@ export function BulkActionsBar({
             ? 'Checking SMTP/IMAP...'
             : 'Export Smartlead CSV'}
         </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRegisterSmartlead}
-          title="Push selected inboxes to Smartlead"
-        >
-          <img
-            src="/smartlead-icon.svg"
-            alt=""
-            aria-hidden="true"
-            className="mr-1 h-4 w-4 rounded"
-          />
-          Smartlead
-        </Button>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="sm">
+              <MoreHorizontal className="mr-1 h-3 w-3" />
+              More actions
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem
+              onClick={onEnableWarmup}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <RefreshCw className="mr-2 h-3.5 w-3.5" />
+              Enable warmup
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={onDisableWarmup}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              Disable warmup
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onPause}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              Pause sending
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={onResume}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              Resume sending
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              onClick={onRegisterSmartlead}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <img
+                src="/smartlead-icon.svg"
+                alt=""
+                aria-hidden="true"
+                className="mr-2 h-4 w-4 rounded"
+              />
+              Push to Smartlead
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <Button
           variant="outline"
           size="sm"

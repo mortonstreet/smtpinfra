@@ -472,6 +472,7 @@ export const BulkInboxOperationRequestSchema = z.object({
   action: z.enum([
     'enable_warmup',
     'disable_warmup',
+    'check_connection',
     'repair_connection',
     'delete',
     'pause',

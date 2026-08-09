@@ -22,6 +22,12 @@ export interface WarmupConfig {
   smartleadAccountId?: number
 }
 
+export interface ConnectionProbeHealth {
+  success: boolean
+  error?: string
+  latencyMs?: number
+}
+
 export interface MailboxWithStats {
   id: string
   organizationId: string
@@ -62,6 +68,9 @@ export interface MailboxWithStats {
   smartleadSmtpSuccess?: boolean | null
   smartleadImapSuccess?: boolean | null
   smartleadWarmupStatus?: string
+  smtpHealth?: ConnectionProbeHealth | null
+  imapHealth?: ConnectionProbeHealth | null
+  connectionLastCheckedAt?: string
 }
 
 export interface WarmupStats {
@@ -105,6 +114,7 @@ interface BulkOperation {
   action:
     | 'enable_warmup'
     | 'disable_warmup'
+    | 'check_connection'
     | 'repair_connection'
     | 'delete'
     | 'pause'
@@ -951,6 +961,7 @@ export function useExportSmartleadCsv() {
 export function useTestMailboxConnection() {
   const activeOrganization = useActiveOrganization()
   const orgId = activeOrganization?.data?.id
+  const queryClient = useQueryClient()
 
   return useMutation({
     mutationFn: async (inboxId: string) => {
@@ -958,6 +969,12 @@ export function useTestMailboxConnection() {
         ENDPOINTS.INBOXES.TEST(orgId!, inboxId),
       )
       return result
+    },
+    onSuccess: (_, inboxId) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inbox(orgId, inboxId),
+      })
     },
   })
 }

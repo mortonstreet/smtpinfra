@@ -2294,6 +2294,7 @@ export default function ServerDetailPage() {
           serverId={serverId}
           clientId={server.clientId ?? undefined}
           domainOptions={domains}
+          existingInboxes={inboxes}
           initialDomainIds={bulkInboxDomainIds}
         />
 

@@ -20,6 +20,7 @@ import {
   XCircle,
   Clock,
   Wrench,
+  Loader2,
 } from 'lucide-react'
 import {
   useServer,
@@ -1596,13 +1597,37 @@ export default function ServerDetailPage() {
                   className="flex items-center gap-2 px-3 py-1.5 text-sm border border-border rounded-lg hover:bg-muted transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                   title="Export every inbox on this server in Smartlead CSV format"
                 >
-                  <Download className="h-4 w-4" />
+                  {exportSmartleadCsv.isPending ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
                   {exportSmartleadCsv.isPending
-                    ? 'Exporting...'
+                    ? 'Preparing CSV...'
                     : 'Export Smartlead CSV'}
                 </button>
               </div>
             </div>
+            {exportSmartleadCsv.isPending && (
+              <div className="border-b border-border bg-muted/20 px-4 py-3">
+                <div className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2">
+                  <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium text-foreground">
+                      Preparing Smartlead CSV
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Exporting {inboxes?.length ?? 0} inbox
+                      {(inboxes?.length ?? 0) === 1 ? '' : 'es'}. The download
+                      will start when the file is ready.
+                    </p>
+                  </div>
+                  <div className="h-1.5 w-24 overflow-hidden rounded-full bg-muted">
+                    <div className="h-full w-1/2 animate-pulse rounded-r-full bg-primary" />
+                  </div>
+                </div>
+              </div>
+            )}
             {inboxesQuery.isLoading ? (
               <div className="p-8 text-center text-muted-foreground">
                 Loading inboxes...

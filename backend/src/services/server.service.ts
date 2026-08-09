@@ -265,6 +265,61 @@ export interface BulkInboxImportResult {
   }
 }
 
+export interface BulkInboxImportDomainResult {
+  domain: string
+  status: 'created' | 'skipped' | 'failed'
+  detail: string
+  publicDnsVerified?: boolean
+  dnsRecords?: DomainProvisionResult['dnsRecords']
+  dnsSteps?: DomainProvisionResult['steps']
+  inboxes?: {
+    created: number
+    skipped: number
+    failed: number
+    emails: string[]
+    results: BulkInboxImportResult[]
+  }
+}
+
+export interface BulkInboxImportSummary {
+  success: boolean
+  domains: {
+    created: number
+    skipped: number
+    failed: number
+  }
+  inboxes: {
+    created: number
+    skipped: number
+    failed: number
+  }
+  results: BulkInboxImportDomainResult[]
+}
+
+export type BulkInboxImportJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+
+export interface BulkInboxImportJob {
+  id: string
+  organizationId: string
+  serverId?: string
+  clientId?: string
+  status: BulkInboxImportJobStatus
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  completedAt?: string
+  totalDomains: number
+  plannedInboxes: number
+  completedDomains: number
+  activeDomains: string[]
+  summary: BulkInboxImportSummary
+  error?: string
+}
+
 export interface BulkSmartleadRegistrationResult {
   inboxId: string
   email?: string
@@ -313,6 +368,10 @@ const SMARTLEAD_CSV_DEFAULT_TOTAL_WARMUP_PER_DAY = 15
 const SMARTLEAD_CSV_DEFAULT_DAILY_RAMP_UP = 5
 const SMARTLEAD_CSV_DEFAULT_REPLY_RATE_PERCENTAGE = 30
 const INITIAL_MANAGED_PROVISIONING_WINDOW_MS = 30 * 60 * 1000
+const BULK_INBOX_IMPORT_JOB_CONCURRENCY = 3
+const BULK_INBOX_IMPORT_JOB_RETENTION_MS = 24 * 60 * 60 * 1000
+
+const bulkInboxImportJobs = new Map<string, BulkInboxImportJob>()
 
 function parseObject<T>(value: unknown): T | null {
   if (!value) return null
@@ -4841,7 +4900,7 @@ async function createStandardInboxesForDomain(data: {
           rowNumber: data.rowNumber,
           email,
           status: 'skipped',
-          detail: 'Inbox already exists',
+          detail: `Inbox already exists (${existing.id})`,
         })
         continue
       }
@@ -5740,21 +5799,90 @@ async function bulkImportInboxesFromCsv(data: BulkImportInboxesRequest) {
   }
 }
 
-export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
+function createEmptyBulkInboxImportSummary(): BulkInboxImportSummary {
+  return {
+    success: true,
+    domains: {
+      created: 0,
+      skipped: 0,
+      failed: 0,
+    },
+    inboxes: {
+      created: 0,
+      skipped: 0,
+      failed: 0,
+    },
+    results: [],
+  }
+}
+
+function mergeBulkInboxImportSummary(
+  target: BulkInboxImportSummary,
+  source: BulkInboxImportSummary,
+) {
+  target.success = target.success && source.success
+  target.domains.created += source.domains.created
+  target.domains.skipped += source.domains.skipped
+  target.domains.failed += source.domains.failed
+  target.inboxes.created += source.inboxes.created
+  target.inboxes.skipped += source.inboxes.skipped
+  target.inboxes.failed += source.inboxes.failed
+  target.results.push(...source.results)
+}
+
+function getBulkInboxImportDomainNames(data: BulkImportInboxesRequest) {
+  return Array.from(
+    new Set(
+      (data.domains ?? '')
+        .split(/\r?\n/)
+        .map((line) => line.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  )
+}
+
+function getBulkInboxImportPlannedInboxCount(domainCount: number) {
+  return domainCount * 4
+}
+
+function pruneBulkInboxImportJobs() {
+  const cutoff = Date.now() - BULK_INBOX_IMPORT_JOB_RETENTION_MS
+
+  for (const [jobId, job] of bulkInboxImportJobs) {
+    if (
+      (job.status === 'completed' || job.status === 'failed') &&
+      new Date(job.updatedAt).getTime() < cutoff
+    ) {
+      bulkInboxImportJobs.delete(jobId)
+    }
+  }
+}
+
+function updateBulkInboxImportJob(
+  jobId: string,
+  update: (job: BulkInboxImportJob) => void,
+) {
+  const job = bulkInboxImportJobs.get(jobId)
+  if (!job) return
+
+  update(job)
+  job.updatedAt = new Date().toISOString()
+}
+
+export const bulkImportInboxes = async (
+  data: BulkImportInboxesRequest,
+): Promise<BulkInboxImportSummary> => {
   if (data.csvContent?.trim()) {
     return await bulkImportInboxesFromCsv(data)
   }
 
-  const domainNames = (data.domains ?? '')
-    .split(/\r?\n/)
-    .map((line) => line.trim().toLowerCase())
-    .filter(Boolean)
+  const domainNames = getBulkInboxImportDomainNames(data)
 
   if (domainNames.length === 0) {
     throw new Error('No domains provided')
   }
 
-  const uniqueDomains = Array.from(new Set(domainNames))
+  const uniqueDomains = domainNames
 
   const [servers, existingDomains, clients] = await Promise.all([
     serverRepository.findAll(data.organizationId),
@@ -5781,23 +5909,7 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     existingDomains.map((d) => [d.name.toLowerCase(), d]),
   )
 
-  interface DomainResult {
-    domain: string
-    status: 'created' | 'skipped' | 'failed'
-    detail: string
-    publicDnsVerified?: boolean
-    dnsRecords?: DomainProvisionResult['dnsRecords']
-    dnsSteps?: DomainProvisionResult['steps']
-    inboxes?: {
-      created: number
-      skipped: number
-      failed: number
-      emails: string[]
-      results: BulkInboxImportResult[]
-    }
-  }
-
-  const results: DomainResult[] = []
+  const results: BulkInboxImportDomainResult[] = []
   let domainsCreated = 0
   let domainsSkipped = 0
   let domainsFailed = 0
@@ -6011,6 +6123,148 @@ export const bulkImportInboxes = async (data: BulkImportInboxesRequest) => {
     },
     results,
   }
+}
+
+function failedBulkInboxImportSummary(
+  domain: string,
+  detail: string,
+): BulkInboxImportSummary {
+  return {
+    success: false,
+    domains: {
+      created: 0,
+      skipped: 0,
+      failed: 1,
+    },
+    inboxes: {
+      created: 0,
+      skipped: 0,
+      failed: 0,
+    },
+    results: [
+      {
+        domain,
+        status: 'failed',
+        detail,
+      },
+    ],
+  }
+}
+
+async function runBulkInboxImportJob(
+  jobId: string,
+  data: BulkImportInboxesRequest,
+  domains: string[],
+) {
+  const domainOrder = new Map(domains.map((domain, index) => [domain, index]))
+  const standardImportData: BulkImportInboxesRequest = { ...data }
+  delete standardImportData.csvContent
+
+  updateBulkInboxImportJob(jobId, (job) => {
+    job.status = 'running'
+    job.startedAt = new Date().toISOString()
+  })
+
+  try {
+    await mapWithConcurrency(
+      domains,
+      BULK_INBOX_IMPORT_JOB_CONCURRENCY,
+      async (domain) => {
+        updateBulkInboxImportJob(jobId, (job) => {
+          job.activeDomains = [...new Set([...job.activeDomains, domain])]
+        })
+
+        let result: BulkInboxImportSummary
+        try {
+          result = await bulkImportInboxes({
+            ...standardImportData,
+            domains: domain,
+          })
+        } catch (error) {
+          result = failedBulkInboxImportSummary(
+            domain,
+            error instanceof Error ? error.message : 'Import failed',
+          )
+        }
+
+        updateBulkInboxImportJob(jobId, (job) => {
+          mergeBulkInboxImportSummary(job.summary, result)
+          job.summary.results.sort(
+            (a, b) =>
+              (domainOrder.get(a.domain) ?? Number.MAX_SAFE_INTEGER) -
+              (domainOrder.get(b.domain) ?? Number.MAX_SAFE_INTEGER),
+          )
+          job.completedDomains = job.summary.results.length
+          job.activeDomains = job.activeDomains.filter(
+            (item) => item !== domain,
+          )
+        })
+      },
+    )
+
+    updateBulkInboxImportJob(jobId, (job) => {
+      job.status = 'completed'
+      job.completedAt = new Date().toISOString()
+      job.activeDomains = []
+      job.summary.success =
+        job.summary.domains.failed === 0 && job.summary.inboxes.failed === 0
+    })
+  } catch (error) {
+    updateBulkInboxImportJob(jobId, (job) => {
+      job.status = 'failed'
+      job.completedAt = new Date().toISOString()
+      job.activeDomains = []
+      job.error = error instanceof Error ? error.message : 'Import failed'
+      job.summary.success = false
+    })
+  }
+}
+
+export const startBulkImportInboxesJob = async (
+  data: BulkImportInboxesRequest,
+) => {
+  if (data.csvContent?.trim()) {
+    throw new Error('CSV inbox imports cannot be run as background jobs yet')
+  }
+
+  const domains = getBulkInboxImportDomainNames(data)
+  if (domains.length === 0) {
+    throw new Error('No domains provided')
+  }
+
+  pruneBulkInboxImportJobs()
+
+  const now = new Date().toISOString()
+  const job: BulkInboxImportJob = {
+    id: randomUUID(),
+    organizationId: data.organizationId,
+    ...(data.serverId ? { serverId: data.serverId } : {}),
+    ...(data.clientId ? { clientId: data.clientId } : {}),
+    status: 'queued',
+    createdAt: now,
+    updatedAt: now,
+    totalDomains: domains.length,
+    plannedInboxes: getBulkInboxImportPlannedInboxCount(domains.length),
+    completedDomains: 0,
+    activeDomains: [],
+    summary: createEmptyBulkInboxImportSummary(),
+  }
+
+  bulkInboxImportJobs.set(job.id, job)
+
+  void runBulkInboxImportJob(job.id, data, domains)
+
+  return job
+}
+
+export const getBulkImportInboxesJob = (
+  organizationId: string,
+  jobId: string,
+) => {
+  const job = bulkInboxImportJobs.get(jobId)
+  if (!job || job.organizationId !== organizationId) return null
+
+  return job
 }
 
 export const updateInbox = async (

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   ChevronDown,
+  Info,
   RefreshCw,
   Search,
   ShieldAlert,
@@ -136,6 +137,10 @@ function StatusDot({
 }
 
 function ResultPill({ target }: { target: RblTargetSummary }) {
+  const signal = targetSignal(target)
+  const advisoryListed = targetAdvisoryCount(target)
+  const actionableListed = targetActionableListingCount(target)
+
   if (!target.last_checked) {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-dashed border-border px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -144,15 +149,26 @@ function ResultPill({ target }: { target: RblTargetSummary }) {
       </span>
     )
   }
-  if (target.listed_count > 0) {
+
+  if (signal === 'listed') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white">
         <StatusDot tone="listed" pulse />
-        {target.listed_count} listed
+        {actionableListed} listed
       </span>
     )
   }
-  if (target.error_count > 0) {
+
+  if (signal === 'advisory') {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-900">
+        <Info className="size-3" />
+        {advisoryListed} advisory
+      </span>
+    )
+  }
+
+  if (signal === 'error') {
     return (
       <span className="inline-flex items-center gap-1.5 rounded-sm border border-amber-300 bg-amber-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-amber-900">
         <StatusDot tone="error" />
@@ -169,6 +185,9 @@ function ResultPill({ target }: { target: RblTargetSummary }) {
 }
 
 function SourceRowDot({ source }: { source: RblTargetRblStatus }) {
+  if (source.listed && isAdvisoryDomainRbl(source.rbl)) {
+    return <Info className="size-3 text-amber-600" />
+  }
   if (source.listed) return <StatusDot tone="listed" />
   if (source.status === 'error' || source.error)
     return <StatusDot tone="error" />
@@ -188,6 +207,37 @@ function sourceReason(source: RblTargetRblStatus) {
   if (source.error) return source.error
   if (source.status === 'unknown') return 'No result yet'
   return 'No issues detected'
+}
+
+const ADVISORY_DOMAIN_RBLS = [/uribl/i, /surbl/i]
+
+function isAdvisoryDomainRbl(name: string) {
+  return ADVISORY_DOMAIN_RBLS.some((pattern) => pattern.test(name))
+}
+
+function targetSignal(target: RblTargetSummary) {
+  const listedNames = target.listed_on ?? []
+  const advisoryListed = listedNames.filter(isAdvisoryDomainRbl).length
+  const actionableListed =
+    listedNames.length > 0
+      ? listedNames.length - advisoryListed
+      : target.listed_count
+
+  if (actionableListed > 0) return 'listed'
+  if (advisoryListed > 0) return 'advisory'
+  if (target.error_count > 0) return 'error'
+  if (!target.last_checked) return 'pending'
+  return 'clean'
+}
+
+function targetAdvisoryCount(target: RblTargetSummary) {
+  return (target.listed_on ?? []).filter(isAdvisoryDomainRbl).length
+}
+
+function targetActionableListingCount(target: RblTargetSummary) {
+  const listedNames = target.listed_on ?? []
+  if (listedNames.length === 0) return target.listed_count
+  return listedNames.filter((name) => !isAdvisoryDomainRbl(name)).length
 }
 
 // ------------------------------------------------------------------
@@ -591,6 +641,8 @@ function SourceBreakdown({
   }
 
   const listed = sources.filter((s) => s.listed)
+  const advisoryListed = listed.filter((s) => isAdvisoryDomainRbl(s.rbl))
+  const actionableListed = listed.filter((s) => !isAdvisoryDomainRbl(s.rbl))
   const errored = sources.filter(
     (s) => !s.listed && (s.error || s.status === 'error'),
   )
@@ -602,7 +654,13 @@ function SourceBreakdown({
     (s) => !s.listed && !s.error && s.status === 'unknown',
   )
 
-  const ordered = [...listed, ...errored, ...pending, ...clean]
+  const ordered = [
+    ...actionableListed,
+    ...advisoryListed,
+    ...errored,
+    ...pending,
+    ...clean,
+  ]
 
   return (
     <div className="border-t border-border bg-[linear-gradient(180deg,rgba(0,0,0,0.015),transparent)]">
@@ -610,12 +668,18 @@ function SourceBreakdown({
         <div className="flex items-center gap-3">
           <MonoLabel>SOURCE BREAKDOWN</MonoLabel>
           <span className="font-mono text-[11px] text-muted-foreground">
-            {sources.length} sources · {listed.length} listed · {errored.length}{' '}
-            errors
+            {sources.length} sources · {actionableListed.length} actionable ·{' '}
+            {advisoryListed.length} advisory · {errored.length} errors
           </span>
         </div>
       </div>
-      <div className="mt-3 overflow-x-auto px-3 pb-5">
+      {advisoryListed.length > 0 && (
+        <div className="mx-6 mt-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+          URIBL/SURBL-style domain listings are treated as advisory signals here
+          so they do not drown out higher-signal IP or DNSBL issues.
+        </div>
+      )}
+      <div className="mt-3 max-h-[360px] overflow-auto px-3 pb-5">
         <table className="w-full min-w-[720px] border-collapse font-mono text-[12px]">
           <thead>
             <tr className="text-left text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
@@ -634,7 +698,12 @@ function SourceBreakdown({
                 key={source.rbl}
                 className={cn(
                   'group/row border-t border-border/60 transition-colors hover:bg-background',
-                  source.listed && 'bg-red-50/40',
+                  source.listed &&
+                    !isAdvisoryDomainRbl(source.rbl) &&
+                    'bg-red-50/40',
+                  source.listed &&
+                    isAdvisoryDomainRbl(source.rbl) &&
+                    'bg-amber-50/40',
                 )}
               >
                 <td className="px-3 py-2.5">
@@ -643,7 +712,12 @@ function SourceBreakdown({
                     <span
                       className={cn(
                         'font-semibold tracking-wider',
-                        source.listed && 'text-red-600',
+                        source.listed &&
+                          !isAdvisoryDomainRbl(source.rbl) &&
+                          'text-red-600',
+                        source.listed &&
+                          isAdvisoryDomainRbl(source.rbl) &&
+                          'text-amber-700',
                         (source.error || source.status === 'error') &&
                           'text-amber-700',
                       )}
@@ -689,6 +763,8 @@ function SourceBreakdown({
 
 function IpReputationTable({
   targets,
+  emptyLabel = 'No active reputation targets yet',
+  emptyDescription = 'Once servers and domains are registered, they will appear here and reputation checks will run automatically against every configured source.',
   selectedTarget,
   selectedSources,
   isDetailLoading,
@@ -709,6 +785,8 @@ function IpReputationTable({
   isStatusLoading: boolean
   onSelect: (target: string) => void
   onCheck: (target: string) => void
+  emptyLabel?: string
+  emptyDescription?: string
 }) {
   if (isStatusLoading) {
     return (
@@ -736,12 +814,10 @@ function IpReputationTable({
           <ShieldCheck className="size-4 text-muted-foreground" />
         </div>
         <div className="mt-3 font-mono text-[12px] uppercase tracking-wider text-muted-foreground">
-          No active reputation targets yet
+          {emptyLabel}
         </div>
         <div className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
-          Once servers and domains are registered, they will appear here and
-          reputation checks will run automatically against every configured
-          source.
+          {emptyDescription}
         </div>
       </div>
     )
@@ -749,7 +825,7 @@ function IpReputationTable({
 
   return (
     <div className="overflow-hidden rounded-lg border border-border bg-card">
-      <div className="overflow-x-auto">
+      <div className="max-h-[680px] overflow-auto">
         <table className="w-full min-w-[960px] border-collapse">
           <thead>
             <tr className="border-b border-border bg-muted/30 text-left">
@@ -910,21 +986,44 @@ function IpReputationTable({
 // ------------------------------------------------------------------
 
 function ActiveListingsPanel({ listings }: { listings: RblListing[] }) {
+  const actionableListings = listings.filter(
+    (listing) => !isAdvisoryDomainRbl(listing.rbl),
+  )
+  const advisoryListings = listings.filter((listing) =>
+    isAdvisoryDomainRbl(listing.rbl),
+  )
+  const orderedListings = [...actionableListings, ...advisoryListings]
+
   return (
     <div className="flex h-full flex-col overflow-hidden rounded-lg border border-border bg-card">
       <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
         <div className="flex items-center gap-2">
           <MonoLabel>ACTIVE LISTINGS</MonoLabel>
           {listings.length > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-sm bg-red-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-white">
-              <StatusDot tone="listed" pulse />
-              {listings.length} open
+            <span
+              className={cn(
+                'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider',
+                actionableListings.length > 0
+                  ? 'bg-red-600 text-white'
+                  : 'border border-amber-300 bg-amber-50 text-amber-900',
+              )}
+            >
+              {actionableListings.length > 0 ? (
+                <StatusDot tone="listed" pulse />
+              ) : (
+                <Info className="size-3" />
+              )}
+              {actionableListings.length > 0
+                ? `${actionableListings.length} action`
+                : `${advisoryListings.length} advisory`}
             </span>
           )}
         </div>
         {listings.length > 0 && (
           <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-            action required
+            {actionableListings.length > 0
+              ? 'action required'
+              : 'domain advisory only'}
           </span>
         )}
       </div>
@@ -941,64 +1040,93 @@ function ActiveListingsPanel({ listings }: { listings: RblListing[] }) {
           </div>
         </div>
       ) : (
-        <ul className="divide-y divide-border">
-          {listings.map((listing) => (
-            <li
-              key={`${listing.target}-${listing.rbl}`}
-              className="group relative px-5 py-4 transition-colors hover:bg-red-50/40"
-            >
-              <div className="absolute inset-y-2 left-0 w-0.5 bg-red-600" />
-              <div className="flex items-start justify-between gap-3 pl-2">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-baseline gap-2">
-                    <span className="font-mono text-[13px] font-semibold text-foreground">
-                      {listing.target}
-                    </span>
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                      {listing.type}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1.5 font-mono text-[11px] text-red-700">
-                    <StatusDot tone="listed" />
-                    <span className="truncate">{listing.rbl}</span>
-                  </div>
-                  {listing.response && (
-                    <div
-                      className="truncate font-mono text-[11px] text-muted-foreground"
-                      title={listing.response}
-                    >
-                      {listing.response}
+        <ul className="max-h-[520px] divide-y divide-border overflow-y-auto">
+          {orderedListings.map((listing) => {
+            const advisory = isAdvisoryDomainRbl(listing.rbl)
+
+            return (
+              <li
+                key={`${listing.target}-${listing.rbl}`}
+                className={cn(
+                  'group relative px-5 py-4 transition-colors',
+                  advisory ? 'hover:bg-amber-50/40' : 'hover:bg-red-50/40',
+                )}
+              >
+                <div
+                  className={cn(
+                    'absolute inset-y-2 left-0 w-0.5',
+                    advisory ? 'bg-amber-400' : 'bg-red-600',
+                  )}
+                />
+                <div className="flex items-start justify-between gap-3 pl-2">
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-mono text-[13px] font-semibold text-foreground">
+                        {listing.target}
+                      </span>
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {listing.type}
+                      </span>
                     </div>
-                  )}
-                </div>
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  {listing.delist_url ? (
-                    <a
-                      href={listing.delist_url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-sm border border-red-200 bg-red-600 px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider text-white transition-colors hover:bg-red-700"
+                    <div
+                      className={cn(
+                        'flex items-center gap-1.5 font-mono text-[11px]',
+                        advisory ? 'text-amber-700' : 'text-red-700',
+                      )}
                     >
-                      Delist
-                      <ArrowUpRight className="size-3" />
-                    </a>
-                  ) : (
-                    <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                      manual delist
+                      {advisory ? (
+                        <Info className="size-3" />
+                      ) : (
+                        <StatusDot tone="listed" />
+                      )}
+                      <span className="truncate">{listing.rbl}</span>
+                      {advisory && (
+                        <span className="text-muted-foreground">advisory</span>
+                      )}
+                    </div>
+                    {listing.response && (
+                      <div
+                        className="truncate font-mono text-[11px] text-muted-foreground"
+                        title={listing.response}
+                      >
+                        {listing.response}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 flex-col items-end gap-2">
+                    {listing.delist_url ? (
+                      <a
+                        href={listing.delist_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={cn(
+                          'inline-flex items-center gap-1 rounded-sm px-2 py-1 font-mono text-[10px] font-semibold uppercase tracking-wider transition-colors',
+                          advisory
+                            ? 'border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100'
+                            : 'border border-red-200 bg-red-600 text-white hover:bg-red-700',
+                        )}
+                      >
+                        Delist
+                        <ArrowUpRight className="size-3" />
+                      </a>
+                    ) : (
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                        manual delist
+                      </span>
+                    )}
+                    <span
+                      className="font-mono text-[10px] text-muted-foreground"
+                      title={absoluteDate(listing.detected_at)}
+                    >
+                      {listing.detected_at
+                        ? relativeTime(listing.detected_at)
+                        : '—'}
                     </span>
-                  )}
-                  <span
-                    className="font-mono text-[10px] text-muted-foreground"
-                    title={absoluteDate(listing.detected_at)}
-                  >
-                    {listing.detected_at
-                      ? relativeTime(listing.detected_at)
-                      : '—'}
-                  </span>
+                  </div>
                 </div>
-              </div>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       )}
     </div>
@@ -1167,7 +1295,7 @@ function EventLog({
           </div>
         </div>
       ) : (
-        <ol className="divide-y divide-border">
+        <ol className="max-h-[420px] divide-y divide-border overflow-y-auto">
           {events.map((event) => {
             const isListed = event.event === 'listed'
             return (
@@ -1229,6 +1357,10 @@ export default function ReputationPage() {
   const [manualIp, setManualIp] = useState('')
   const [manualResult, setManualResult] = useState<RblCheckSummary>()
   const [checkingTarget, setCheckingTarget] = useState<string>()
+  const [targetFilter, setTargetFilter] = useState<
+    'attention' | 'advisory' | 'domains' | 'ips' | 'all'
+  >('attention')
+  const [targetSearch, setTargetSearch] = useState('')
 
   const { data: status, isPending: isStatusLoading } = useRblStatus()
   const {
@@ -1243,8 +1375,21 @@ export default function ReputationPage() {
   const targetRows = useMemo(
     () =>
       [...(status?.targets ?? [])].sort((a, b) => {
-        if (a.listed_count !== b.listed_count) {
-          return b.listed_count - a.listed_count
+        const signalOrder = {
+          listed: 0,
+          advisory: 1,
+          error: 2,
+          pending: 3,
+          clean: 4,
+        }
+        const signalDiff =
+          signalOrder[targetSignal(a)] - signalOrder[targetSignal(b)]
+        if (signalDiff !== 0) return signalDiff
+
+        const aActionable = targetActionableListingCount(a)
+        const bActionable = targetActionableListingCount(b)
+        if (aActionable !== bActionable) {
+          return bActionable - aActionable
         }
         if (a.error_count !== b.error_count) {
           return b.error_count - a.error_count
@@ -1253,6 +1398,29 @@ export default function ReputationPage() {
       }),
     [status?.targets],
   )
+  const filteredTargetRows = useMemo(() => {
+    const query = targetSearch.trim().toLowerCase()
+
+    return targetRows.filter((target) => {
+      const signal = targetSignal(target)
+      const matchesFilter =
+        targetFilter === 'all' ||
+        (targetFilter === 'attention' &&
+          (signal === 'listed' || signal === 'error')) ||
+        (targetFilter === 'advisory' && signal === 'advisory') ||
+        (targetFilter === 'domains' && target.type === 'domain') ||
+        (targetFilter === 'ips' && target.type === 'ip')
+
+      if (!matchesFilter) return false
+      if (!query) return true
+
+      return (
+        target.value.toLowerCase().includes(query) ||
+        (target.label ?? '').toLowerCase().includes(query) ||
+        target.listed_on.some((source) => source.toLowerCase().includes(query))
+      )
+    })
+  }, [targetFilter, targetRows, targetSearch])
   const targetValues = useMemo(
     () => new Set(targetRows.map((target) => target.value)),
     [targetRows],
@@ -1364,15 +1532,60 @@ export default function ReputationPage() {
           </div>
           <div className="text-right">
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-              records
+              showing
             </div>
             <div className="mt-1 font-mono text-2xl font-semibold leading-none tracking-tight">
-              {targetRows.length.toString().padStart(2, '0')}
+              {filteredTargetRows.length.toString().padStart(2, '0')}
             </div>
           </div>
         </div>
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap gap-1">
+            {[
+              ['attention', 'Attention'],
+              ['advisory', 'Advisory'],
+              ['domains', 'Domains'],
+              ['ips', 'IPs'],
+              ['all', 'All'],
+            ].map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() =>
+                  setTargetFilter(
+                    value as
+                      | 'attention'
+                      | 'advisory'
+                      | 'domains'
+                      | 'ips'
+                      | 'all',
+                  )
+                }
+                className={cn(
+                  'rounded-md px-2.5 py-1.5 font-mono text-[11px] font-medium uppercase tracking-wider transition-colors',
+                  targetFilter === value
+                    ? 'bg-foreground text-background'
+                    : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative sm:w-72">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <BaseInput
+              value={targetSearch}
+              onChange={(event) => setTargetSearch(event.target.value)}
+              placeholder="Filter target, server, source..."
+              className="h-9 rounded-md pl-8 font-mono text-xs"
+            />
+          </div>
+        </div>
         <IpReputationTable
-          targets={targetRows}
+          targets={filteredTargetRows}
+          emptyLabel="No targets match this view"
+          emptyDescription="Change the filter or search term to inspect the rest of the latest scan."
           selectedTarget={selectedTarget}
           selectedSources={selectedSources}
           isDetailLoading={isDetailFetching}

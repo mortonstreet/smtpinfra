@@ -14,7 +14,6 @@ import {
   Plus,
   X,
   Mail,
-  Activity,
   Eye,
 } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
@@ -27,6 +26,7 @@ import {
 } from '@/components/ui/select'
 import {
   useServers,
+  useStartBulkImportInboxesJob,
   type BulkInboxImportSummary,
   type BulkInboxImportDomainResult,
   type BulkInboxImportAttempt,
@@ -37,6 +37,7 @@ import { useActiveOrganization } from '@/lib/auth-client'
 import { post } from '@/lib/api'
 import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
 import { getDomainDnsStatusSummary } from '@/lib/domain-dns-status'
+import { saveActiveInboxImportJob } from '@/lib/inbox-import-job-tracker'
 import { toast } from 'sonner'
 
 interface BulkImportInboxesModalProps {
@@ -59,9 +60,7 @@ type InboxNameField = {
 }
 
 const MAX_INBOX_NAMES = 4
-const INBOX_IMPORT_BATCH_SIZE = 1
 const INBOX_IMPORT_BATCH_CONCURRENCY = 3
-const INBOX_IMPORT_BATCH_RETRIES = 2
 const INITIAL_INBOX_NAMES: InboxNameField[] = [
   { id: 'inbox-name-1', firstName: 'firstname', lastName: 'lastname' },
 ]
@@ -90,30 +89,6 @@ type InboxImportProgress = {
   plannedInboxes: number
   completedBatches: number
   activeBatches: InboxImportProgressBatch[]
-}
-
-function wait(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-async function runWithConcurrency<T>(
-  items: T[],
-  limit: number,
-  task: (item: T, index: number) => Promise<void>,
-) {
-  let nextIndex = 0
-  const workers = Array.from(
-    { length: Math.min(limit, items.length) },
-    async () => {
-      while (nextIndex < items.length) {
-        const itemIndex = nextIndex
-        nextIndex += 1
-        await task(items[itemIndex], itemIndex)
-      }
-    },
-  )
-
-  await Promise.all(workers)
 }
 
 function queryKeyStartsWith(
@@ -148,55 +123,6 @@ function createEmptyImportSummary(): BulkInboxImportSummary {
       failed: 0,
     },
     results: [],
-  }
-}
-
-function cloneImportSummary(
-  summary: BulkInboxImportSummary,
-): BulkInboxImportSummary {
-  return {
-    success: summary.success,
-    domains: { ...summary.domains },
-    inboxes: { ...summary.inboxes },
-    results: [...summary.results],
-  }
-}
-
-function mergeImportSummary(
-  target: BulkInboxImportSummary,
-  source: BulkInboxImportSummary,
-) {
-  target.success = target.success && source.success
-  target.domains.created += source.domains.created
-  target.domains.skipped += source.domains.skipped
-  target.domains.failed += source.domains.failed
-  target.inboxes.created += source.inboxes.created
-  target.inboxes.skipped += source.inboxes.skipped
-  target.inboxes.failed += source.inboxes.failed
-  target.results.push(...source.results)
-}
-
-function failedBatchSummary(
-  domains: string[],
-  detail: string,
-): BulkInboxImportSummary {
-  return {
-    success: false,
-    domains: {
-      created: 0,
-      skipped: 0,
-      failed: domains.length,
-    },
-    inboxes: {
-      created: 0,
-      skipped: 0,
-      failed: 0,
-    },
-    results: domains.map((domain) => ({
-      domain,
-      status: 'failed',
-      detail,
-    })),
   }
 }
 
@@ -279,7 +205,11 @@ function buildPreviewLocalParts(
   return Array.from(new Set(localParts))
 }
 
-function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
+export function DomainResultCard({
+  result,
+}: {
+  result: BulkInboxImportDomainResult
+}) {
   const [expanded, setExpanded] = useState(false)
   const hasInboxFailures = (result.inboxes?.failed ?? 0) > 0
   const publicDnsVerified = result.publicDnsVerified === true
@@ -533,7 +463,7 @@ function InboxAttemptIcon({ status }: { status: InboxAttemptRow['status'] }) {
   return <XCircle className="h-3.5 w-3.5 text-red-500" />
 }
 
-function InboxGenerationProgressPanel({
+export function InboxGenerationProgressPanel({
   summary,
   progress,
   isSubmitting,
@@ -548,6 +478,10 @@ function InboxGenerationProgressPanel({
   onOpen?: () => void
   onDismiss?: () => void
 }) {
+  const [expandedAttemptKey, setExpandedAttemptKey] = useState<string | null>(
+    null,
+  )
+
   if (!progress) return null
 
   const completedDomains = summary?.results.length ?? 0
@@ -578,7 +512,7 @@ function InboxGenerationProgressPanel({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <Activity
+            <Mail
               className={`h-4 w-4 ${
                 isSubmitting ? 'animate-pulse text-primary' : 'text-green-600'
               }`}
@@ -648,20 +582,62 @@ function InboxGenerationProgressPanel({
           </div>
           <div className="max-h-36 space-y-1 overflow-y-auto">
             {latestAttempts.length > 0 ? (
-              latestAttempts.map((attempt, index) => (
-                <div
-                  key={`${attempt.email ?? attempt.domain}-${attempt.status}-${index}`}
-                  className="flex items-center gap-2 rounded bg-background/70 px-2 py-1.5 text-xs"
-                >
-                  <InboxAttemptIcon status={attempt.status} />
-                  <span className="min-w-0 flex-1 truncate font-mono text-foreground">
-                    {attempt.email ?? attempt.domain}
-                  </span>
-                  <span className="shrink-0 capitalize text-muted-foreground">
-                    {attempt.status}
-                  </span>
-                </div>
-              ))
+              latestAttempts.map((attempt, index) => {
+                const attemptKey = `${attempt.email ?? attempt.domain}-${attempt.status}-${index}`
+                const expanded = expandedAttemptKey === attemptKey
+                const shouldShowReason =
+                  expanded ||
+                  attempt.status === 'skipped' ||
+                  attempt.status === 'failed'
+
+                return (
+                  <div
+                    key={attemptKey}
+                    className="rounded bg-background/70 text-xs"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedAttemptKey(expanded ? null : attemptKey)
+                      }
+                      className="flex w-full items-center gap-2 px-2 py-1.5 text-left"
+                    >
+                      <InboxAttemptIcon status={attempt.status} />
+                      <span className="min-w-0 flex-1 truncate font-mono text-foreground">
+                        {attempt.email ?? attempt.domain}
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 capitalize ${
+                          attempt.status === 'created'
+                            ? 'bg-green-100 text-green-700'
+                            : attempt.status === 'skipped'
+                              ? 'bg-amber-100 text-amber-700'
+                              : 'bg-red-100 text-red-700'
+                        }`}
+                      >
+                        {attempt.status}
+                      </span>
+                      {expanded ? (
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      )}
+                    </button>
+                    {shouldShowReason && (
+                      <div className="border-t border-border/60 px-2 py-1.5 pl-7 text-muted-foreground">
+                        <p>
+                          {attempt.detail || 'No detailed response returned.'}
+                        </p>
+                        {expanded && (
+                          <p className="mt-1 font-mono text-[11px]">
+                            {attempt.domain}
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })
             ) : (
               <p className="rounded bg-background/70 px-2 py-2 text-xs text-muted-foreground">
                 {isSubmitting
@@ -741,6 +717,7 @@ export default function BulkImportInboxesModal({
     useState(false)
 
   const { data: servers } = useServers()
+  const startBulkImportInboxesJob = useStartBulkImportInboxesJob()
   const effectiveServerId = serverId ?? selectedServerId
   const currentServer = effectiveServerId
     ? servers?.find((server) => server.id === effectiveServerId)
@@ -796,56 +773,6 @@ export default function BulkImportInboxesModal({
         queryKey: QUERY_KEYS.server(orgId, targetServerId),
       })
     }
-  }
-
-  const runImportBatchWithRetry = async (
-    data: InboxImportRequest,
-    batchNumber: number,
-    totalBatches: number,
-    domains: string[],
-  ) => {
-    let lastError: unknown
-
-    for (
-      let attempt = 1;
-      attempt <= INBOX_IMPORT_BATCH_RETRIES + 1;
-      attempt += 1
-    ) {
-      setImportProgress((current) =>
-        current
-          ? {
-              ...current,
-              activeBatches: [
-                ...current.activeBatches.filter(
-                  (batch) => batch.batchNumber !== batchNumber,
-                ),
-                { batchNumber, domains, attempt },
-              ],
-            }
-          : current,
-      )
-
-      try {
-        return await runImportRequest(data)
-      } catch (error) {
-        lastError = error
-
-        if (attempt > INBOX_IMPORT_BATCH_RETRIES) {
-          break
-        }
-
-        toast.warning(
-          `Batch ${batchNumber} of ${totalBatches} failed. Retrying ${domains.join(', ')} (${attempt}/${INBOX_IMPORT_BATCH_RETRIES + 1})`,
-        )
-        await wait(1000 * attempt)
-      }
-    }
-
-    throw lastError instanceof Error
-      ? lastError
-      : new Error(
-          `Batch ${batchNumber} of ${totalBatches} failed for ${domains.join(', ')}`,
-        )
   }
 
   const parsedDomains = useMemo(() => {
@@ -1263,28 +1190,12 @@ export default function BulkImportInboxesModal({
       return
     }
 
-    const domainBatches: string[][] = []
-    for (
-      let index = 0;
-      index < uniqueDomains.length;
-      index += INBOX_IMPORT_BATCH_SIZE
-    ) {
-      domainBatches.push(
-        uniqueDomains.slice(index, index + INBOX_IMPORT_BATCH_SIZE),
-      )
-    }
-
-    const aggregate = createEmptyImportSummary()
-    const domainOrder = new Map(
-      uniqueDomains.map((domain, index) => [domain, index]),
-    )
-
     setIsSubmitting(true)
     setResult(null)
     setLiveResult(createEmptyImportSummary())
     setIsProgressPanelDismissed(false)
     setImportProgress({
-      totalBatches: domainBatches.length,
+      totalBatches: uniqueDomains.length,
       totalDomains: uniqueDomains.length,
       plannedInboxes: usesVerifiedDomainPicker
         ? selectedAttemptInboxCount
@@ -1294,119 +1205,33 @@ export default function BulkImportInboxesModal({
     })
 
     try {
-      await runWithConcurrency(
-        domainBatches,
-        INBOX_IMPORT_BATCH_CONCURRENCY,
-        async (domains, index) => {
-          const batchNumber = index + 1
-          let response: BulkInboxImportSummary
+      const job = await startBulkImportInboxesJob.mutateAsync({
+        domains: uniqueDomains.join('\n'),
+        serverId: effectiveServerId,
+        clientId: clientId || undefined,
+        ...(primaryDomain.trim()
+          ? { primaryDomain: primaryDomain.trim() }
+          : {}),
+        inboxNames: completeInboxNames,
+      })
 
-          try {
-            response = await runImportBatchWithRetry(
-              {
-                domains: domains.join('\n'),
-                serverId: effectiveServerId,
-                clientId: clientId || undefined,
-                ...(primaryDomain.trim()
-                  ? { primaryDomain: primaryDomain.trim() }
-                  : {}),
-                inboxNames: completeInboxNames,
-              },
-              batchNumber,
-              domainBatches.length,
-              domains,
-            )
-          } catch (error) {
-            const message =
-              error instanceof Error ? error.message : 'Import failed'
-            response = failedBatchSummary(
-              domains,
-              message === 'Failed to fetch'
-                ? 'The inbox generation request did not return a response. Retry safely; existing inboxes are skipped.'
-                : message,
-            )
-            toast.error(
-              `Batch ${batchNumber} failed for ${domains.join(', ')}: ${response.results[0]?.detail ?? message}`,
-            )
-          }
-
-          mergeImportSummary(aggregate, response)
-          aggregate.results.sort(
-            (a, b) =>
-              (domainOrder.get(a.domain) ?? Number.MAX_SAFE_INTEGER) -
-              (domainOrder.get(b.domain) ?? Number.MAX_SAFE_INTEGER),
-          )
-          setLiveResult(cloneImportSummary(aggregate))
-          setImportProgress((current) =>
-            current
-              ? {
-                  ...current,
-                  completedBatches: Math.min(
-                    current.totalBatches,
-                    current.completedBatches + 1,
-                  ),
-                  activeBatches: current.activeBatches.filter(
-                    (batch) => batch.batchNumber !== batchNumber,
-                  ),
-                }
-              : current,
-          )
-        },
-      )
-
-      setResult(aggregate)
-      setLiveResult(cloneImportSummary(aggregate))
-      invalidateImportQueries(effectiveServerId)
-      const totalInboxes = aggregate.inboxes.created
-      const totalDomains = aggregate.domains.created + aggregate.domains.skipped
-      const totalFailed = aggregate.domains.failed + aggregate.inboxes.failed
-      const stagedDomains = aggregate.results.filter(
-        (domain) =>
-          domain.status !== 'failed' && domain.publicDnsVerified === false,
-      ).length
-
-      if (totalFailed > 0) {
-        const message =
-          totalInboxes > 0
-            ? `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`
-            : `Import failed with ${totalFailed} failure${totalFailed === 1 ? '' : 's'}`
-
-        if (totalInboxes > 0) {
-          toast.warning(message)
-        } else {
-          toast.error(message)
-        }
-        return
-      }
-
-      if (stagedDomains > 0 && totalInboxes === 0) {
-        toast.success(
-          `Staged ${stagedDomains} domain${stagedDomains === 1 ? '' : 's'}. Update registrar nameservers, then rerun import to create inboxes.`,
-        )
-        return
-      }
-
-      if (stagedDomains > 0) {
-        toast.warning(
-          `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}; ${stagedDomains} domain${stagedDomains === 1 ? '' : 's'} still waiting for nameserver delegation.`,
-        )
-        return
-      }
-
+      saveActiveInboxImportJob({
+        organizationId: job.organizationId,
+        jobId: job.id,
+      })
+      setResult(null)
+      setLiveResult(null)
+      setImportProgress(null)
+      setIsProgressPanelDismissed(true)
+      onClose()
       toast.success(
-        `Provisioned ${totalInboxes} inbox${totalInboxes === 1 ? '' : 'es'} across ${totalDomains} domain${totalDomains === 1 ? '' : 's'}`,
+        `Started background inbox generation for ${job.totalDomains} domain${job.totalDomains === 1 ? '' : 's'}. Progress will stay visible across pages.`,
       )
     } catch (error) {
-      if (aggregate.results.length > 0) {
-        setResult(aggregate)
-        setLiveResult(cloneImportSummary(aggregate))
-        invalidateImportQueries(effectiveServerId)
-      }
-
       const message = error instanceof Error ? error.message : 'Import failed'
       toast.error(
         message === 'Failed to fetch'
-          ? 'The inbox import request did not return a response. Retrying the import will resume safely because existing domains and inboxes are skipped.'
+          ? 'The inbox generation job could not be started. Retry safely; existing inboxes are skipped.'
           : message,
       )
     } finally {

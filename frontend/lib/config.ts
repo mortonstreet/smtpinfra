@@ -411,6 +411,10 @@ export const ENDPOINTS = {
       `/infrastructure/${orgId}/inboxes/${inboxId}/issues`,
     BULK: (orgId: string) => `/infrastructure/${orgId}/inboxes/bulk`,
     IMPORT: (orgId: string) => `/infrastructure/${orgId}/inboxes/import`,
+    IMPORT_JOB: (orgId: string) =>
+      `/infrastructure/${orgId}/inboxes/import-jobs`,
+    IMPORT_JOB_STATUS: (orgId: string, jobId: string) =>
+      `/infrastructure/${orgId}/inboxes/import-jobs/${jobId}`,
     BULK_REGISTER_SMARTLEAD: (orgId: string) =>
       `/infrastructure/${orgId}/inboxes/smartlead/register`,
     EXPORT_SMARTLEAD_CSV: (orgId: string) =>
@@ -663,6 +667,8 @@ export const QUERY_KEYS = {
     ['servers', 'detail', orgId, serverId] as const,
   serverMailHealth: (orgId?: string, serverId?: string) =>
     ['servers', 'mail-health', orgId, serverId] as const,
+  inboxImportJob: (orgId?: string, jobId?: string) =>
+    ['inboxes', 'import-job', orgId, jobId] as const,
   infrastructureProviders: (orgId?: string) =>
     ['infrastructure', 'providers', orgId] as const,
   porkbunDomains: (

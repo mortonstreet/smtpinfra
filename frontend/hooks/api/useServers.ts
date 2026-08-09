@@ -214,6 +214,24 @@ export interface BulkInboxImportSummary {
   results: BulkInboxImportDomainResult[]
 }
 
+export interface BulkInboxImportJob {
+  id: string
+  organizationId: string
+  serverId?: string
+  clientId?: string
+  status: 'queued' | 'running' | 'completed' | 'failed'
+  createdAt: string
+  updatedAt: string
+  startedAt?: string
+  completedAt?: string
+  totalDomains: number
+  plannedInboxes: number
+  completedDomains: number
+  activeDomains: string[]
+  summary: BulkInboxImportSummary
+  error?: string
+}
+
 export interface BulkDomainOperationSummary {
   success: boolean
   updated: number
@@ -407,7 +425,7 @@ interface BulkImportDomainsData {
   inboxLastName?: string
 }
 
-interface BulkImportInboxesData {
+export interface BulkImportInboxesData {
   domains?: string
   csvContent?: string
   serverId?: string
@@ -1027,6 +1045,41 @@ export function useBulkImportInboxes() {
       invalidateInfrastructureCounts(queryClient, orgId, variables.serverId)
       invalidateMailboxLists(queryClient, orgId)
       invalidateServerDetailQueries(queryClient, orgId, variables.serverId)
+    },
+  })
+}
+
+export function useStartBulkImportInboxesJob() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (data: BulkImportInboxesData) => {
+      const result = await post<{ job: BulkInboxImportJob }>(
+        ENDPOINTS.INBOXES.IMPORT_JOB(orgId!),
+        data,
+      )
+      return result.job
+    },
+  })
+}
+
+export function useBulkImportInboxesJob(jobId?: string) {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.inboxImportJob(orgId, jobId),
+    queryFn: async () => {
+      const result = await get<{ job: BulkInboxImportJob }>(
+        ENDPOINTS.INBOXES.IMPORT_JOB_STATUS(orgId!, jobId!),
+      )
+      return result.job
+    },
+    enabled: !!orgId && !!jobId,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status
+      return status === 'queued' || status === 'running' ? 2000 : false
     },
   })
 }

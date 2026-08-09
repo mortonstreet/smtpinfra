@@ -25,6 +25,7 @@ import {
   UpdateInboxRequest,
   DeleteInboxRequest,
   BulkImportInboxesRequest,
+  GetBulkImportInboxesJobRequest,
   ConfigureWarmupRequest,
   ToggleWarmupRequest,
   GetInboxWarmupStatsRequest,
@@ -463,6 +464,28 @@ export const bulkImportInboxesController: AuthRequestHandler<
 > = async (req, res) => {
   const result = await serverService.bulkImportInboxes(req.validated)
   return res.json(result)
+}
+
+export const startBulkImportInboxesJobController: AuthRequestHandler<
+  BulkImportInboxesRequest
+> = async (req, res) => {
+  const job = await serverService.startBulkImportInboxesJob(req.validated)
+  return res.status(202).json({ job })
+}
+
+export const getBulkImportInboxesJobController: AuthRequestHandler<
+  GetBulkImportInboxesJobRequest
+> = async (req, res) => {
+  const job = serverService.getBulkImportInboxesJob(
+    req.validated.organizationId,
+    req.validated.jobId,
+  )
+
+  if (!job) {
+    return res.status(404).json({ error: 'Inbox generation job not found' })
+  }
+
+  return res.json({ job })
 }
 
 export const updateInboxController: AuthRequestHandler<

@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
   Upload,
@@ -13,6 +13,7 @@ import {
   Check,
   Plus,
   X,
+  Mail,
 } from 'lucide-react'
 import { Modal } from '@/components/ui/modal'
 import {
@@ -26,10 +27,12 @@ import {
   useServers,
   type BulkInboxImportSummary,
   type BulkInboxImportDomainResult,
+  type Domain,
 } from '@/hooks/api/useServers'
 import { useActiveOrganization } from '@/lib/auth-client'
 import { post } from '@/lib/api'
 import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
+import { getDomainDnsStatusSummary } from '@/lib/domain-dns-status'
 import { toast } from 'sonner'
 
 interface BulkImportInboxesModalProps {
@@ -37,6 +40,8 @@ interface BulkImportInboxesModalProps {
   onClose: () => void
   serverId?: string
   clientId?: string
+  domainOptions?: Domain[]
+  initialDomainIds?: string[]
 }
 
 type BulkImportMode = 'standard' | 'csv'
@@ -70,7 +75,10 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-function queryKeyStartsWith(queryKey: readonly unknown[], prefix: readonly unknown[]) {
+function queryKeyStartsWith(
+  queryKey: readonly unknown[],
+  prefix: readonly unknown[],
+) {
   return prefix.every((value, index) => queryKey[index] === value)
 }
 
@@ -206,8 +214,7 @@ function DomainResultCard({ result }: { result: BulkInboxImportDomainResult }) {
               {result.inboxes.created !== 1 ? ' inboxes' : ' inbox'}
               {result.inboxes.skipped > 0 &&
                 `, ${result.inboxes.skipped} already existed`}
-              {result.inboxes.failed > 0 &&
-                `, ${result.inboxes.failed} failed`}
+              {result.inboxes.failed > 0 && `, ${result.inboxes.failed} failed`}
             </span>
           )}
         </span>
@@ -395,6 +402,8 @@ export default function BulkImportInboxesModal({
   onClose,
   serverId,
   clientId,
+  domainOptions,
+  initialDomainIds,
 }: BulkImportInboxesModalProps) {
   const queryClient = useQueryClient()
   const activeOrganization = useActiveOrganization()
@@ -403,6 +412,7 @@ export default function BulkImportInboxesModal({
   const [selectedServerId, setSelectedServerId] = useState(serverId ?? '')
   const [primaryDomain, setPrimaryDomain] = useState('')
   const [domainList, setDomainList] = useState('')
+  const [selectedDomainIds, setSelectedDomainIds] = useState<string[]>([])
   const [csvContent, setCsvContent] = useState('')
   const [inboxNames, setInboxNames] =
     useState<InboxNameField[]>(INITIAL_INBOX_NAMES)
@@ -422,6 +432,22 @@ export default function BulkImportInboxesModal({
     : undefined
   const currentServerDomainCount = toCount(currentServer?.domainCount)
   const currentServerInboxCount = toCount(currentServer?.inboxCount)
+  const verifiedDomainOptions = useMemo(() => {
+    return (domainOptions ?? []).filter(
+      (domain) =>
+        getDomainDnsStatusSummary(domain.dnsStatus, domain.verifiedAt).state ===
+        'verified',
+    )
+  }, [domainOptions])
+  const verifiedDomainIdsKey = useMemo(
+    () => verifiedDomainOptions.map((domain) => domain.id).join('|'),
+    [verifiedDomainOptions],
+  )
+  const initialDomainIdsKey = useMemo(
+    () => (initialDomainIds ?? []).join('|'),
+    [initialDomainIds],
+  )
+  const usesVerifiedDomainPicker = verifiedDomainOptions.length > 0
 
   const runImportRequest = async (data: InboxImportRequest) => {
     if (!orgId) {
@@ -515,9 +541,43 @@ export default function BulkImportInboxesModal({
   }, [domainList])
 
   const uniqueDomains = useMemo(
-    () => Array.from(new Set(parsedDomains)),
-    [parsedDomains],
+    () =>
+      usesVerifiedDomainPicker
+        ? verifiedDomainOptions
+            .filter((domain) => selectedDomainIds.includes(domain.id))
+            .map((domain) => domain.name.toLowerCase())
+        : Array.from(new Set(parsedDomains)),
+    [
+      parsedDomains,
+      selectedDomainIds,
+      usesVerifiedDomainPicker,
+      verifiedDomainOptions,
+    ],
   )
+
+  useEffect(() => {
+    if (!isOpen) return
+
+    const verifiedIds = new Set(
+      verifiedDomainOptions.map((domain) => domain.id),
+    )
+    const initialSelection = Array.from(
+      new Set(
+        (initialDomainIds ?? []).filter((domainId) =>
+          verifiedIds.has(domainId),
+        ),
+      ),
+    )
+    setSelectedDomainIds(initialSelection)
+    setDomainList('')
+    setResult(null)
+  }, [
+    initialDomainIds,
+    initialDomainIdsKey,
+    isOpen,
+    verifiedDomainIdsKey,
+    verifiedDomainOptions,
+  ])
 
   const completeInboxNames = useMemo(() => {
     const seen = new Set<string>()
@@ -584,6 +644,7 @@ export default function BulkImportInboxesModal({
     if (isSubmitting) return
     setImportMode('standard')
     setDomainList('')
+    setSelectedDomainIds([])
     setCsvContent('')
     setInboxNames(INITIAL_INBOX_NAMES)
     setNextInboxNameId(2)
@@ -592,6 +653,30 @@ export default function BulkImportInboxesModal({
     setPrimaryDomain('')
     setBatchProgress(null)
     onClose()
+  }
+
+  const handleSelectVerifiedDomain = (domainId: string, selected: boolean) => {
+    setSelectedDomainIds((current) =>
+      selected
+        ? [...new Set([...current, domainId])]
+        : current.filter((id) => id !== domainId),
+    )
+    setResult(null)
+  }
+
+  const handleSelectAllVerifiedDomains = (selected: boolean) => {
+    setSelectedDomainIds(
+      selected ? verifiedDomainOptions.map((domain) => domain.id) : [],
+    )
+    setResult(null)
+  }
+
+  const handleCopySelectedDomains = async () => {
+    if (uniqueDomains.length === 0) return
+    await navigator.clipboard.writeText(uniqueDomains.join('\n'))
+    toast.success(
+      `Copied ${uniqueDomains.length} domain${uniqueDomains.length === 1 ? '' : 's'}`,
+    )
   }
 
   const handleInboxNameChange = (
@@ -665,7 +750,9 @@ export default function BulkImportInboxesModal({
         invalidateImportQueries(effectiveServerId)
 
         const totalDomains =
-          response.domains.created + response.domains.skipped + response.domains.failed
+          response.domains.created +
+          response.domains.skipped +
+          response.domains.failed
         const totalFailed = response.domains.failed + response.inboxes.failed
 
         if (totalFailed > 0) {
@@ -839,8 +926,8 @@ export default function BulkImportInboxesModal({
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title="Bulk Import Inboxes"
-      subtitle="Generate the standard inbox set from domains or upload a Smartlead-style mailbox CSV."
+      title="Generate Inboxes"
+      subtitle="Create standard mailbox patterns for verified domains or import a Smartlead-style mailbox CSV."
       className="max-w-2xl"
     >
       <div className="max-h-[calc(100vh-12rem)] space-y-4 overflow-y-auto pr-1">
@@ -863,9 +950,10 @@ export default function BulkImportInboxesModal({
                       : 'border-border text-muted-foreground hover:bg-muted/40'
                   }`}
                 >
-                  <span className="block font-medium">Standard set</span>
+                  <span className="block font-medium">Verified domains</span>
                   <span className="block text-xs">
-                    Paste domains and generate the usual four inbox patterns.
+                    Select approved domains and generate the usual mailbox
+                    patterns.
                   </span>
                 </button>
                 <button
@@ -1018,42 +1106,122 @@ export default function BulkImportInboxesModal({
             ) : (
               <>
                 <div className="space-y-1.5">
-                  <label className="text-sm font-medium text-foreground">
-                    Domains
-                  </label>
-                  <textarea
-                    value={domainList}
-                    onChange={(event) => {
-                      setDomainList(event.target.value)
-                      setResult(null)
-                    }}
-                    rows={8}
-                    placeholder={
-                      'mortonstreetpartners.xyz\nmortonstreetai.com\nmortonstreetpartners.net'
-                    }
-                    className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    One domain per line.{' '}
-                    {uniqueDomains.length > 0 && (
-                      <span className="font-medium text-foreground">
-                        {uniqueDomains.length} domain
-                        {uniqueDomains.length !== 1 ? 's' : ''} &middot;{' '}
-                        {plannedInboxCount} inbox
-                        {plannedInboxCount !== 1 ? 'es' : ''} will be created
-                      </span>
-                    )}
-                  </p>
+                  {usesVerifiedDomainPicker ? (
+                    <>
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="text-sm font-medium text-foreground">
+                          Verified domains
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={handleCopySelectedDomains}
+                            disabled={uniqueDomains.length === 0}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy selected
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSelectAllVerifiedDomains(
+                                selectedDomainIds.length !==
+                                  verifiedDomainOptions.length,
+                              )
+                            }
+                            className="rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted/50"
+                          >
+                            {selectedDomainIds.length ===
+                            verifiedDomainOptions.length
+                              ? 'Clear all'
+                              : 'Select all'}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="max-h-64 overflow-y-auto rounded-lg border border-border">
+                        {verifiedDomainOptions.map((domain) => {
+                          const selected = selectedDomainIds.includes(domain.id)
+
+                          return (
+                            <label
+                              key={domain.id}
+                              className="flex cursor-pointer items-center gap-3 border-b border-border px-3 py-2 text-sm last:border-b-0 hover:bg-muted/30"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selected}
+                                onChange={(event) =>
+                                  handleSelectVerifiedDomain(
+                                    domain.id,
+                                    event.target.checked,
+                                  )
+                                }
+                                className="rounded border-border"
+                              />
+                              <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                                {domain.name}
+                              </span>
+                              <span className="text-xs text-muted-foreground">
+                                {toCount(domain.inboxCount)} inbox
+                                {toCount(domain.inboxCount) === 1 ? '' : 'es'}
+                              </span>
+                            </label>
+                          )
+                        })}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {uniqueDomains.length} of {verifiedDomainOptions.length}{' '}
+                        verified domain
+                        {verifiedDomainOptions.length !== 1 ? 's' : ''}{' '}
+                        selected.{' '}
+                        {uniqueDomains.length > 0 && (
+                          <span className="font-medium text-foreground">
+                            {plannedInboxCount} inbox
+                            {plannedInboxCount !== 1 ? 'es' : ''} will be
+                            created or skipped idempotently.
+                          </span>
+                        )}
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <label className="text-sm font-medium text-foreground">
+                        Domains
+                      </label>
+                      <textarea
+                        value={domainList}
+                        onChange={(event) => {
+                          setDomainList(event.target.value)
+                          setResult(null)
+                        }}
+                        rows={8}
+                        placeholder={
+                          'mortonstreetpartners.xyz\nmortonstreetai.com\nmortonstreetpartners.net'
+                        }
+                        className="w-full rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm"
+                      />
+                      <p className="text-xs text-muted-foreground">
+                        One domain per line.{' '}
+                        {uniqueDomains.length > 0 && (
+                          <span className="font-medium text-foreground">
+                            {uniqueDomains.length} domain
+                            {uniqueDomains.length !== 1
+                              ? 's'
+                              : ''} &middot; {plannedInboxCount} inbox
+                            {plannedInboxCount !== 1 ? 'es' : ''} will be
+                            created
+                          </span>
+                        )}
+                      </p>
+                    </>
+                  )}
                   {uniqueDomains.length > INBOX_IMPORT_BATCH_SIZE && (
                     <p className="text-xs text-muted-foreground">
                       Large runs are sent in batches of{' '}
                       {INBOX_IMPORT_BATCH_SIZE} domains to avoid API timeouts.
                     </p>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    Start with one delegated domain first if you want to confirm
-                    the full inbox flow before running the full batch.
-                  </p>
                 </div>
 
                 <div className="space-y-1.5">
@@ -1226,7 +1394,11 @@ export default function BulkImportInboxesModal({
 
             {currentServer && (
               <div className="rounded-lg border border-border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-                Current server total on <span className="font-medium text-foreground">{currentServer.name}</span>:{' '}
+                Current server total on{' '}
+                <span className="font-medium text-foreground">
+                  {currentServer.name}
+                </span>
+                :{' '}
                 <span className="font-medium text-foreground">
                   {currentServerDomainCount} domains
                 </span>{' '}
@@ -1261,7 +1433,7 @@ export default function BulkImportInboxesModal({
                 }}
                 className="px-4 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground"
               >
-                Import more
+                {importMode === 'csv' ? 'Import more' : 'Generate more'}
               </button>
               <button
                 type="button"
@@ -1287,7 +1459,11 @@ export default function BulkImportInboxesModal({
                 disabled={!canSubmit || isSubmitting}
                 className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <Upload className="h-4 w-4" />
+                {importMode === 'csv' ? (
+                  <Upload className="h-4 w-4" />
+                ) : (
+                  <Mail className="h-4 w-4" />
+                )}
                 {isSubmitting
                   ? importMode === 'standard' && batchProgress
                     ? `Provisioning ${batchProgress.current}/${batchProgress.total}${
@@ -1298,7 +1474,7 @@ export default function BulkImportInboxesModal({
                     : 'Importing...'
                   : importMode === 'csv'
                     ? 'Import inbox CSV'
-                    : `Provision ${plannedInboxCount || ''} inboxes`}
+                    : `Generate ${plannedInboxCount || ''} inboxes`}
               </button>
             </>
           )}

@@ -887,11 +887,14 @@ function scheduleDomainDnsVerificationRetry(
   domainId: string,
   domainName: string,
   attempt = 0,
+  delayMs?: number,
 ) {
   const key = domainDnsVerificationRetryKey(organizationId, domainId)
   if (scheduledDnsVerificationRetries.has(key)) return
   if (attempt >= DNS_VERIFICATION_RETRY_DELAYS_MS.length) return
 
+  const delay =
+    delayMs ?? DNS_VERIFICATION_RETRY_DELAYS_MS[Math.max(attempt, 0)]
   const timeout = setTimeout(async () => {
     scheduledDnsVerificationRetries.delete(key)
 
@@ -903,7 +906,7 @@ function scheduleDomainDnsVerificationRetry(
             organizationId,
             domainId,
             domain: domainName,
-            attempt: attempt + 1,
+            attempt: Math.max(attempt, 0) + 1,
           },
           'Background DNS verification succeeded',
         )
@@ -920,9 +923,9 @@ function scheduleDomainDnsVerificationRetry(
       organizationId,
       domainId,
       domainName,
-      attempt + 1,
+      attempt < 0 ? 0 : attempt + 1,
     )
-  }, DNS_VERIFICATION_RETRY_DELAYS_MS[attempt])
+  }, delay)
 
   timeout.unref?.()
   scheduledDnsVerificationRetries.set(key, timeout)
@@ -944,6 +947,28 @@ async function refreshDomainDnsStatusAfterProvisioning(
   }
 
   scheduleDomainDnsVerificationRetry(organizationId, domainId, domainName)
+}
+
+function schedulePendingDomainDnsStatusRefreshes(
+  organizationId: string,
+  domains: Array<{
+    id: string
+    name: string
+    dnsStatus?: unknown
+    verifiedAt?: unknown
+  }>,
+) {
+  domains.forEach((domain, index) => {
+    if (isDomainPublicDnsVerified(domain)) return
+
+    scheduleDomainDnsVerificationRetry(
+      organizationId,
+      domain.id,
+      domain.name,
+      -1,
+      Math.min(1_000 + index * 250, 15_000),
+    )
+  })
 }
 
 function getStoredDomainProvisioningFailure(domain: { dnsStatus?: unknown }) {
@@ -3608,6 +3633,7 @@ export const getDomains = async (
     clientId,
     options,
   )
+  schedulePendingDomainDnsStatusRefreshes(organizationId, domains)
 
   return domains.map(({ serverSshConfig, serverHostname, ...domain }) => ({
     ...domain,

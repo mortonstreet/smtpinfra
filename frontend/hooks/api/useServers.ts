@@ -9,6 +9,7 @@ import {
 import { useActiveOrganization } from '@/lib/auth-client'
 import { ENDPOINTS, QUERY_KEYS } from '@/lib/config'
 import { get, post, patch, del } from '@/lib/api'
+import { getDomainDnsStatusSummary } from '@/lib/domain-dns-status'
 
 // Types
 interface SmtpConfig {
@@ -260,6 +261,16 @@ export interface Domain {
   clientPrivacyPolicyUrl?: string | null
   clientWhoisStatus?: string | null
   nameserverSummary?: string | null
+}
+
+function hasUnverifiedDomainDns(domains?: Domain[]) {
+  return Boolean(
+    domains?.some(
+      (domain) =>
+        getDomainDnsStatusSummary(domain.dnsStatus, domain.verifiedAt).state !==
+        'verified',
+    ),
+  )
 }
 
 export interface Inbox {
@@ -682,6 +693,10 @@ export function useDomains(
       return result.domains
     },
     enabled: !!orgId,
+    refetchInterval: (query) =>
+      hasUnverifiedDomainDns(query.state.data as Domain[] | undefined)
+        ? 15_000
+        : false,
   })
 }
 

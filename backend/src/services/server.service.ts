@@ -187,6 +187,14 @@ type DnsLookupError = Error & {
   syscall?: string
 }
 
+const DNS_VERIFICATION_RETRY_DELAYS_MS = [
+  15_000, 30_000, 60_000, 120_000, 300_000,
+]
+const scheduledDnsVerificationRetries = new Map<
+  string,
+  ReturnType<typeof setTimeout>
+>()
+
 type DnsAuthRecordStatus = {
   verified: boolean
   record?: string
@@ -865,6 +873,77 @@ function isDomainPublicDnsVerified(domain: { dnsStatus?: unknown }) {
         getNestedStatus(dnsStatus.dkim).verified === true &&
         getNestedStatus(dnsStatus.dmarc).verified === true),
   )
+}
+
+function domainDnsVerificationRetryKey(
+  organizationId: string,
+  domainId: string,
+) {
+  return `${organizationId}:${domainId}`
+}
+
+function scheduleDomainDnsVerificationRetry(
+  organizationId: string,
+  domainId: string,
+  domainName: string,
+  attempt = 0,
+) {
+  const key = domainDnsVerificationRetryKey(organizationId, domainId)
+  if (scheduledDnsVerificationRetries.has(key)) return
+  if (attempt >= DNS_VERIFICATION_RETRY_DELAYS_MS.length) return
+
+  const timeout = setTimeout(async () => {
+    scheduledDnsVerificationRetries.delete(key)
+
+    try {
+      const verifiedDomain = await verifyDomainDns(organizationId, domainId)
+      if (verifiedDomain && isDomainPublicDnsVerified(verifiedDomain)) {
+        logger.info(
+          {
+            organizationId,
+            domainId,
+            domain: domainName,
+            attempt: attempt + 1,
+          },
+          'Background DNS verification succeeded',
+        )
+        return
+      }
+    } catch (error) {
+      logger.warn(
+        { error, organizationId, domainId, domain: domainName },
+        'Background DNS verification attempt failed',
+      )
+    }
+
+    scheduleDomainDnsVerificationRetry(
+      organizationId,
+      domainId,
+      domainName,
+      attempt + 1,
+    )
+  }, DNS_VERIFICATION_RETRY_DELAYS_MS[attempt])
+
+  timeout.unref?.()
+  scheduledDnsVerificationRetries.set(key, timeout)
+}
+
+async function refreshDomainDnsStatusAfterProvisioning(
+  organizationId: string,
+  domainId: string,
+  domainName: string,
+) {
+  try {
+    const verifiedDomain = await verifyDomainDns(organizationId, domainId)
+    if (verifiedDomain && isDomainPublicDnsVerified(verifiedDomain)) return
+  } catch (error) {
+    logger.warn(
+      { error, organizationId, domainId, domain: domainName },
+      'Immediate post-provision DNS verification failed',
+    )
+  }
+
+  scheduleDomainDnsVerificationRetry(organizationId, domainId, domainName)
 }
 
 function getStoredDomainProvisioningFailure(domain: { dnsStatus?: unknown }) {
@@ -3742,6 +3821,12 @@ export const completeDomainProvisioning = async (
       message: `DNS fully provisioned for "${data.name}" (authoritative DNS + DKIM + OpenDKIM + Postfix)`,
       metadata: { domainId, dkimSelector: result.dkimSelector },
     })
+
+    await refreshDomainDnsStatusAfterProvisioning(
+      data.organizationId,
+      domainId,
+      data.name,
+    )
   }
 
   return result

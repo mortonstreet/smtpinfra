@@ -45,6 +45,10 @@ interface PorkbunNameserverResponse extends PorkbunBasicResponse {
   wouldSucceed?: boolean
 }
 
+interface PorkbunGetNameserversResponse extends PorkbunBasicResponse {
+  ns?: string[]
+}
+
 export interface PorkbunCredentials {
   apiKey: string
   secretApiKey: string
@@ -55,26 +59,54 @@ const authBody = (credentials: PorkbunCredentials) => ({
   secretapikey: credentials.secretApiKey,
 })
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function isRetryableStatus(status: number) {
+  return status === 429 || status === 502 || status === 503 || status === 504
+}
+
 async function apiRequest<T extends PorkbunBasicResponse>(
   path: string,
   body: Record<string, unknown>,
 ): Promise<T> {
-  const response = await fetch(`${PORKBUN_API_BASE}${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(body),
-  })
+  const maxAttempts = 4
+  let lastError: unknown
 
-  const parsed = (await response.json().catch(() => null)) as T | null
-  if (!response.ok || !parsed || parsed.status !== 'SUCCESS') {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    let response: Response
+
+    try {
+      response = await fetch(`${PORKBUN_API_BASE}${path}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      lastError = error
+      if (attempt === maxAttempts) throw error
+      await sleep(750 * attempt)
+      continue
+    }
+
+    const parsed = (await response.json().catch(() => null)) as T | null
+    if (response.ok && parsed?.status === 'SUCCESS') {
+      return parsed
+    }
+
     const message =
       parsed?.message || parsed?.code || `Porkbun API error ${response.status}`
-    throw new Error(message)
+    lastError = new Error(message)
+
+    if (!isRetryableStatus(response.status) || attempt === maxAttempts) {
+      throw lastError
+    }
+
+    await sleep(750 * attempt)
   }
 
-  return parsed
+  throw lastError instanceof Error ? lastError : new Error('Porkbun API error')
 }
 
 export async function verifyCredentials(credentials: PorkbunCredentials) {
@@ -176,6 +208,19 @@ export async function updateNameservers(
     domain: normalizedDomain,
     nameservers: ns,
   }
+}
+
+export async function getNameservers(
+  credentials: PorkbunCredentials,
+  domain: string,
+) {
+  const normalizedDomain = domain.toLowerCase().replace(/\.+$/, '')
+  const result = await apiRequest<PorkbunGetNameserversResponse>(
+    `/domain/getNs/${encodeURIComponent(normalizedDomain)}`,
+    authBody(credentials),
+  )
+
+  return (result.ns ?? []).map(normalizeNameserver).filter(Boolean)
 }
 
 export async function createGlueRecord(

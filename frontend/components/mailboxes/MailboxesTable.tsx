@@ -19,7 +19,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   Clock3,
-  MoreHorizontal,
+  ChevronDown,
 } from 'lucide-react'
 import { DailyLimitBadge } from './DailyLimitBadge'
 import { WarmupToggle } from './WarmupToggle'
@@ -141,6 +141,33 @@ function formatConnectionCheckedAt(value?: string) {
   return `Last checked ${date.toLocaleString()}`
 }
 
+function summarizeProbeFailure(label: 'SMTP' | 'IMAP', error?: string) {
+  if (!error) return `${label} fail`
+
+  const normalized = error.toLowerCase()
+  if (
+    /auth|authentication|credential|login|password|username|invalid user/.test(
+      normalized,
+    )
+  ) {
+    return `${label} auth`
+  }
+  if (/timeout|timed out|etimedout|greeting never received/.test(normalized)) {
+    return `${label} timeout`
+  }
+  if (/econnrefused|refused/.test(normalized)) {
+    return `${label} refused`
+  }
+  if (/ehostunreach|enetunreach|unreachable/.test(normalized)) {
+    return `${label} unreachable`
+  }
+  if (/missing|not configured/.test(normalized)) {
+    return `${label} missing`
+  }
+
+  return `${label} fail`
+}
+
 function ConnectionHealthBadge({
   label,
   probe,
@@ -181,7 +208,9 @@ function ConnectionHealthBadge({
         <AlertTriangle className="h-3 w-3" />
       )}
       <span className="truncate">
-        {label} {probe.success ? 'OK' : 'fail'}
+        {probe.success
+          ? `${label} OK`
+          : summarizeProbeFailure(label, probe.error)}
       </span>
     </span>
   )
@@ -218,8 +247,8 @@ function getMailboxConnectionStatus(mailbox: MailboxRowData) {
   }
 
   const failedProtocols = [
-    !smtp.success ? 'SMTP' : null,
-    !imap.success ? 'IMAP' : null,
+    !smtp.success ? summarizeProbeFailure('SMTP', smtp.error) : null,
+    !imap.success ? summarizeProbeFailure('IMAP', imap.error) : null,
   ].filter(Boolean)
   const errorParts = [
     !smtp.success && smtp.error ? `SMTP: ${smtp.error}` : null,
@@ -227,7 +256,7 @@ function getMailboxConnectionStatus(mailbox: MailboxRowData) {
   ].filter(Boolean)
 
   return {
-    label: `${failedProtocols.join(' + ')} failed`,
+    label: failedProtocols.join(' + '),
     title:
       errorParts.join(' | ') || mailbox.issueMessage || 'Connection failed',
     className: 'border-destructive/30 bg-destructive/10 text-destructive',
@@ -242,7 +271,7 @@ function ConnectionStatusIndicator({ mailbox }: { mailbox: MailboxRowData }) {
   return (
     <span
       title={status.title}
-      className={`inline-flex max-w-40 items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${status.className}`}
+      className={`inline-flex max-w-56 items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${status.className}`}
     >
       <Icon className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">{status.label}</span>
@@ -610,57 +639,89 @@ export function BulkActionsBar({
         {selectedCount} mailbox{selectedCount !== 1 ? 'es' : ''} selected
       </span>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onScanConnection}
-          disabled={isConnectionBusy || isExportingSmartleadCsv}
-          title="Scan SMTP and IMAP health for selected inboxes"
-        >
-          {isScanningConnection ? (
-            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-          ) : (
-            <TestTube className="mr-1 h-3 w-3" />
-          )}
-          {isScanningConnection ? 'Scanning SMTP/IMAP...' : 'Scan SMTP/IMAP'}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onRepairConnection}
-          disabled={isConnectionBusy || isExportingSmartleadCsv}
-          title="Repair stored credentials, then test SMTP and IMAP for selected inboxes"
-        >
-          {isRepairingConnection ? (
-            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-          ) : (
-            <ShieldCheck className="mr-1 h-3 w-3" />
-          )}
-          {isRepairingConnection
-            ? 'Repairing SMTP/IMAP...'
-            : 'Repair SMTP/IMAP'}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onExportSmartleadCsv}
-          disabled={isExportingSmartleadCsv || isConnectionBusy}
-          title="Export selected inboxes to a Smartlead-ready CSV"
-        >
-          {isExportingSmartleadCsv ? (
-            <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-          ) : (
-            <Download className="mr-1 h-3 w-3" />
-          )}
-          {isExportingSmartleadCsv
-            ? 'Checking SMTP/IMAP...'
-            : 'Export Smartlead CSV'}
-        </Button>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm">
-              <MoreHorizontal className="mr-1 h-3 w-3" />
-              More actions
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              {isConnectionBusy ? (
+                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+              ) : (
+                <ShieldCheck className="mr-1 h-3 w-3" />
+              )}
+              Health
+              <ChevronDown className="ml-1 h-3 w-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem
+              onClick={onScanConnection}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <TestTube className="mr-2 h-3.5 w-3.5" />
+              Scan SMTP/IMAP
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={onRepairConnection}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <ShieldCheck className="mr-2 h-3.5 w-3.5" />
+              Repair SMTP/IMAP
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              {isExportingSmartleadCsv ? (
+                <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+              ) : (
+                <Download className="mr-1 h-3 w-3" />
+              )}
+              Smartlead
+              <ChevronDown className="ml-1 h-3 w-3" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-56">
+            <DropdownMenuItem
+              onClick={onExportSmartleadCsv}
+              disabled={isExportingSmartleadCsv || isConnectionBusy}
+            >
+              <Download className="mr-2 h-3.5 w-3.5" />
+              Export CSV
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={onRegisterSmartlead}
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <img
+                src="/smartlead-icon.svg"
+                alt=""
+                aria-hidden="true"
+                className="mr-2 h-4 w-4 rounded"
+              />
+              Push to Smartlead
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger asChild>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isConnectionBusy || isExportingSmartleadCsv}
+            >
+              <RefreshCw className="mr-1 h-3 w-3" />
+              Warmup
+              <ChevronDown className="ml-1 h-3 w-3" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-56">
@@ -690,21 +751,9 @@ export function BulkActionsBar({
             >
               Resume sending
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={onRegisterSmartlead}
-              disabled={isConnectionBusy || isExportingSmartleadCsv}
-            >
-              <img
-                src="/smartlead-icon.svg"
-                alt=""
-                aria-hidden="true"
-                className="mr-2 h-4 w-4 rounded"
-              />
-              Push to Smartlead
-            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+
         <Button
           variant="outline"
           size="sm"

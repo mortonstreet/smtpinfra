@@ -1027,6 +1027,15 @@ export function useSendInboxEmail() {
         })
       }
     },
+    onError: (_error, { inboxId }) => {
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.mailboxes(orgId) })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.mailboxesStats(orgId),
+      })
+      queryClient.invalidateQueries({
+        queryKey: QUERY_KEYS.inboxDailyStats(orgId, inboxId),
+      })
+    },
   })
 }
 

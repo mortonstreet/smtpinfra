@@ -24,7 +24,6 @@ import {
 import { DailyLimitBadge } from './DailyLimitBadge'
 import { WarmupToggle } from './WarmupToggle'
 import { WarmupReputationBadge } from './WarmupReputationBadge'
-import { MailboxIssueIndicator } from './MailboxIssueBadge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -184,6 +183,69 @@ function ConnectionHealthBadge({
       <span className="truncate">
         {label} {probe.success ? 'OK' : 'fail'}
       </span>
+    </span>
+  )
+}
+
+function getMailboxConnectionStatus(mailbox: MailboxRowData) {
+  const smtp = mailbox.smtpHealth
+  const imap = mailbox.imapHealth
+
+  if (!smtp || !imap) {
+    return {
+      label: mailbox.hasIssue ? 'Review' : 'Not scanned',
+      title:
+        mailbox.issueMessage ??
+        'Run Scan SMTP/IMAP to verify this inbox before export or sending.',
+      className: mailbox.hasIssue
+        ? 'border-amber-500/25 bg-amber-500/10 text-amber-700'
+        : 'border-border bg-muted/60 text-muted-foreground',
+      icon: mailbox.hasIssue ? AlertTriangle : Clock3,
+    }
+  }
+
+  if (smtp.success && imap.success) {
+    return {
+      label: mailbox.hasIssue ? 'Healthy + review' : 'Healthy',
+      title:
+        mailbox.issueMessage ??
+        `${formatConnectionCheckedAt(mailbox.connectionLastCheckedAt)} - SMTP and IMAP passed.`,
+      className: mailbox.hasIssue
+        ? 'border-amber-500/25 bg-amber-500/10 text-amber-700'
+        : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700',
+      icon: mailbox.hasIssue ? AlertTriangle : CheckCircle2,
+    }
+  }
+
+  const failedProtocols = [
+    !smtp.success ? 'SMTP' : null,
+    !imap.success ? 'IMAP' : null,
+  ].filter(Boolean)
+  const errorParts = [
+    !smtp.success && smtp.error ? `SMTP: ${smtp.error}` : null,
+    !imap.success && imap.error ? `IMAP: ${imap.error}` : null,
+  ].filter(Boolean)
+
+  return {
+    label: `${failedProtocols.join(' + ')} failed`,
+    title:
+      errorParts.join(' | ') || mailbox.issueMessage || 'Connection failed',
+    className: 'border-destructive/30 bg-destructive/10 text-destructive',
+    icon: AlertTriangle,
+  }
+}
+
+function ConnectionStatusIndicator({ mailbox }: { mailbox: MailboxRowData }) {
+  const status = getMailboxConnectionStatus(mailbox)
+  const Icon = status.icon
+
+  return (
+    <span
+      title={status.title}
+      className={`inline-flex max-w-40 items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${status.className}`}
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">{status.label}</span>
     </span>
   )
 }
@@ -404,13 +466,9 @@ function MailboxRow({
         </div>
       </td>
 
-      {/* Issue */}
+      {/* Status */}
       <td className="py-3 px-4">
-        <MailboxIssueIndicator
-          hasIssue={mailbox.hasIssue}
-          severity={mailbox.issueSeverity}
-          tooltip={mailbox.issueMessage}
-        />
+        <ConnectionStatusIndicator mailbox={mailbox} />
       </td>
 
       {/* Actions */}

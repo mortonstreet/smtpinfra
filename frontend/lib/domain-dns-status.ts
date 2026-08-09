@@ -97,6 +97,9 @@ export function getDomainDnsStatusSummary(
     Boolean(dnsStatus.delegation.error || dnsStatus.delegation.code)
 
   if (hasDelegationFailure) {
+    if (allAuthVerified) {
+      return { state: 'public_dns_pending', label: 'DNS propagation pending' }
+    }
     return { state: 'public_dns_pending', label: 'Waiting for delegation' }
   }
 

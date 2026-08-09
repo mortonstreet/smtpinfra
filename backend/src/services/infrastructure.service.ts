@@ -1113,24 +1113,6 @@ export const updatePorkbunDomainNameservers = async (
   }
 
   const credentials = decryptPorkbunCredentials(provider)
-  const registrarDomains = await porkbun.listDomains(credentials, {
-    search: normalizedDomain,
-    limit: 1000,
-  })
-  const registrarDomain = registrarDomains.find(
-    (item) => normalizeHost(item.domain) === normalizedDomain,
-  )
-
-  if (!registrarDomain) {
-    throw new Error(
-      `${normalizedDomain} is not available in the configured Porkbun account`,
-    )
-  }
-
-  if (parsePorkbunFlag(registrarDomain.apiAccess) === false) {
-    throw new Error(`Porkbun API access is disabled for ${normalizedDomain}`)
-  }
-
   return await porkbun.updateNameservers(
     credentials,
     normalizedDomain,

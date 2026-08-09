@@ -102,8 +102,20 @@ interface ConfigureWarmupData {
 }
 
 interface BulkOperation {
-  action: 'enable_warmup' | 'disable_warmup' | 'delete' | 'pause' | 'resume'
+  action:
+    | 'enable_warmup'
+    | 'disable_warmup'
+    | 'repair_connection'
+    | 'delete'
+    | 'pause'
+    | 'resume'
   inboxIds: string[]
+}
+
+interface BulkOperationResult {
+  success: boolean
+  affected: number
+  failed?: Array<{ inboxId: string; email?: string; error: string }>
 }
 
 interface BulkSmartleadRegistrationData {
@@ -402,7 +414,9 @@ async function buildSmartleadCsvFallback(orgId: string, inboxIds: string[]) {
           inboxId,
           inbox: null,
           error:
-            error instanceof Error ? error.message : 'Inbox could not be loaded',
+            error instanceof Error
+              ? error.message
+              : 'Inbox could not be loaded',
         }
       }
     }),
@@ -446,9 +460,7 @@ async function buildSmartleadCsvFallback(orgId: string, inboxIds: string[]) {
       }
     }),
   )
-  const inboxById = new Map(
-    inboxes.map((inbox) => [inbox.id, inbox] as const),
-  )
+  const inboxById = new Map(inboxes.map((inbox) => [inbox.id, inbox] as const))
   const serverById = new Map<string, Server>()
   const serverErrorById = new Map<string, string>()
 
@@ -743,7 +755,7 @@ export function useBulkMailboxOperation() {
 
   return useMutation({
     mutationFn: async (data: BulkOperation) => {
-      const result = await post<{ success: boolean; affected: number }>(
+      const result = await post<BulkOperationResult>(
         ENDPOINTS.INBOXES.BULK(orgId!),
         data,
       )

@@ -1503,6 +1503,50 @@ export const setHetznerReverseDnsForIp = async (
   }
 }
 
+export const ensureHetznerMailFirewallForIp = async (
+  organizationId: string,
+  ipAddress: string,
+  firewallName: string,
+) => {
+  const provider = await resolveActiveProvider(organizationId, 'hetzner')
+  if (!provider) {
+    return {
+      success: false,
+      skipped: true,
+      error: 'No active Hetzner provider is configured',
+    }
+  }
+
+  const apiKey = decryptSecret(provider.encryptedApiKey)
+  const hetznerServer = await hetzner.findServerByIpv4(apiKey, ipAddress)
+  if (!hetznerServer) {
+    return {
+      success: false,
+      skipped: true,
+      error: `No Hetzner server found with IPv4 ${ipAddress}`,
+    }
+  }
+
+  const firewall = await hetzner.ensureMailFirewall(
+    apiKey,
+    firewallName,
+    hetznerServer.id,
+  )
+  const missingRules = firewall.missingRules ?? []
+  const success = !firewall.warning && missingRules.length === 0
+
+  return {
+    success,
+    skipped: false,
+    hetznerServerId: hetznerServer.id,
+    firewall,
+    error: success
+      ? undefined
+      : (firewall.warning ??
+        `Missing firewall rules: ${missingRules.join('; ')}`),
+  }
+}
+
 export const ensureClientDnsNamespace = async (
   organizationId: string,
   clientId: string,

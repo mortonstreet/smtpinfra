@@ -81,6 +81,9 @@ export default function MailboxesPage() {
   const [warmupFilter, setWarmupFilter] = useState<string>('all')
   const [clientFilter, setClientFilter] = useState<string>('all')
   const [serverFilter, setServerFilter] = useState<string>('all')
+  const [bulkActionPending, setBulkActionPending] = useState<string | null>(
+    null,
+  )
   const selectedClientId = clientFilter === 'all' ? undefined : clientFilter
   const selectedServerId = serverFilter === 'all' ? undefined : serverFilter
 
@@ -413,6 +416,42 @@ export default function MailboxesPage() {
     }
   }
 
+  const handleBulkRepairConnection = async () => {
+    if (visibleSelectedIds.length === 0) {
+      toast.error('Select inboxes to repair')
+      return
+    }
+
+    setBulkActionPending('repair_connection')
+    try {
+      const result = await bulkOperation.mutateAsync({
+        action: 'repair_connection',
+        inboxIds: visibleSelectedIds,
+      })
+      const failures = result.failed ?? []
+
+      if (failures.length > 0) {
+        const firstFailure = failures[0]
+        toast.error(
+          `SMTP/IMAP repair checked ${result.affected} inbox(es); ${failures.length} still failing. ${
+            firstFailure.email ? `${firstFailure.email}: ` : ''
+          }${firstFailure.error}`,
+        )
+        return
+      }
+
+      toast.success(
+        `SMTP/IMAP ready for ${result.affected} selected mailbox(es)`,
+      )
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : 'Failed to repair SMTP/IMAP',
+      )
+    } finally {
+      setBulkActionPending(null)
+    }
+  }
+
   const handleSaveWarmupConfig = async (
     config: Parameters<typeof configureWarmup.mutateAsync>[0]['data'],
   ) => {
@@ -529,7 +568,7 @@ export default function MailboxesPage() {
                 <Download className="h-4 w-4" />
               )}
               {exportSmartleadCsv.isPending
-                ? 'Preparing CSV...'
+                ? 'Checking SMTP/IMAP...'
                 : visibleSelectedIds.length > 0
                   ? 'Export Selected CSV'
                   : 'Export Smartlead CSV'}
@@ -587,11 +626,12 @@ export default function MailboxesPage() {
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-medium text-foreground">
-                  Preparing Smartlead CSV
+                  Checking SMTP/IMAP before export
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Exporting {smartleadExportScopeLabel}. The download will start
-                  when the file is ready.
+                  Testing and repairing credentials for{' '}
+                  {smartleadExportScopeLabel}. The download starts only after
+                  every selected inbox passes.
                 </p>
               </div>
             </div>
@@ -672,6 +712,10 @@ export default function MailboxesPage() {
           onDisableWarmup={handleBulkDisableWarmup}
           onPause={handleBulkPause}
           onResume={handleBulkResume}
+          onRepairConnection={handleBulkRepairConnection}
+          isRepairingConnection={
+            bulkActionPending === 'repair_connection' && bulkOperation.isPending
+          }
           onExportSmartleadCsv={handleExportSmartleadCsv}
           isExportingSmartleadCsv={exportSmartleadCsv.isPending}
           onRegisterSmartlead={handleOpenSmartleadModal}

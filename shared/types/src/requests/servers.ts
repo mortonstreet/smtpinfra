@@ -472,11 +472,12 @@ export const BulkInboxOperationRequestSchema = z.object({
   action: z.enum([
     'enable_warmup',
     'disable_warmup',
+    'repair_connection',
     'delete',
     'pause',
     'resume',
   ]),
-  inboxIds: z.array(z.string()).min(1).max(100),
+  inboxIds: z.array(z.string()).min(1).max(1000),
 })
 
 export const BulkRegisterSmartleadRequestSchema = z.object({
@@ -490,6 +491,7 @@ export const BulkRegisterSmartleadRequestSchema = z.object({
 export const ExportSmartleadCsvRequestSchema = z.object({
   organizationId: z.string(),
   inboxIds: z.array(z.string()).min(1).max(1000),
+  repairBeforeExport: z.boolean().default(true),
 })
 
 export const SendInboxEmailRequestSchema = z.object({

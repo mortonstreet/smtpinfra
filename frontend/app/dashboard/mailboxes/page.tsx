@@ -1,7 +1,15 @@
 'use client'
 
 import { useMemo, useState } from 'react'
-import { Plus, Mail, Download, Search, Filter, Upload } from 'lucide-react'
+import {
+  Plus,
+  Mail,
+  Download,
+  Search,
+  Filter,
+  Upload,
+  Loader2,
+} from 'lucide-react'
 import {
   useMailboxes,
   useMailboxesStats,
@@ -100,7 +108,10 @@ export default function MailboxesPage() {
           .filter((mailbox) => mailbox.serverId && mailbox.serverName)
           .map((mailbox) => [
             mailbox.serverId,
-            { id: mailbox.serverId, name: mailbox.serverName ?? mailbox.serverId },
+            {
+              id: mailbox.serverId,
+              name: mailbox.serverName ?? mailbox.serverId,
+            },
           ]),
       ).values(),
     ).sort((a, b) => a.name.localeCompare(b.name))
@@ -181,6 +192,10 @@ export default function MailboxesPage() {
         : filteredMailboxes.map((mailbox) => mailbox.id),
     [filteredMailboxes, visibleSelectedIds],
   )
+  const smartleadExportScopeLabel =
+    visibleSelectedIds.length > 0
+      ? `${visibleSelectedIds.length} selected inbox${visibleSelectedIds.length === 1 ? '' : 'es'}`
+      : `${smartleadExportIds.length} filtered inbox${smartleadExportIds.length === 1 ? '' : 'es'}`
 
   const handleSelectAll = (selected: boolean) => {
     if (selected) {
@@ -477,7 +492,8 @@ export default function MailboxesPage() {
               Inboxes
             </h1>
             <p className="text-sm text-muted-foreground mt-1">
-              Create and manage inboxes after domains are delegated and DNS-ready
+              Create and manage inboxes after domains are delegated and
+              DNS-ready
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -507,9 +523,13 @@ export default function MailboxesPage() {
               }
               className="flex items-center gap-2 px-4 py-2 border border-border rounded-lg hover:bg-muted/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Download className="h-4 w-4" />
+              {exportSmartleadCsv.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Download className="h-4 w-4" />
+              )}
               {exportSmartleadCsv.isPending
-                ? 'Exporting...'
+                ? 'Preparing CSV...'
                 : visibleSelectedIds.length > 0
                   ? 'Export Selected CSV'
                   : 'Export Smartlead CSV'}
@@ -558,6 +578,28 @@ export default function MailboxesPage() {
           isRefreshing={refreshSmartleadData.isPending}
           onRefresh={handleRefreshSmartleadData}
         />
+
+        {exportSmartleadCsv.isPending && (
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            <div className="flex items-center gap-3 px-4 py-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+                <Loader2 className="h-4 w-4 animate-spin" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">
+                  Preparing Smartlead CSV
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Exporting {smartleadExportScopeLabel}. The download will start
+                  when the file is ready.
+                </p>
+              </div>
+            </div>
+            <div className="h-1.5 overflow-hidden bg-muted">
+              <div className="h-full w-1/2 animate-pulse rounded-r bg-primary" />
+            </div>
+          </div>
+        )}
 
         {/* Filters */}
         <div className="flex items-center gap-4">
@@ -631,6 +673,7 @@ export default function MailboxesPage() {
           onPause={handleBulkPause}
           onResume={handleBulkResume}
           onExportSmartleadCsv={handleExportSmartleadCsv}
+          isExportingSmartleadCsv={exportSmartleadCsv.isPending}
           onRegisterSmartlead={handleOpenSmartleadModal}
           onDelete={handleBulkDelete}
           onClear={() => setSelectedIds([])}

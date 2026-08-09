@@ -29,6 +29,7 @@ import {
   UpdateInboxRequestSchema,
   DeleteInboxRequestSchema,
   BulkImportInboxesRequestSchema,
+  GetBulkImportInboxesJobRequestSchema,
   ConfigureWarmupRequestSchema,
   ToggleWarmupRequestSchema,
   GetInboxWarmupStatsRequestSchema,
@@ -68,6 +69,8 @@ import {
   updateInboxController,
   deleteInboxController,
   bulkImportInboxesController,
+  startBulkImportInboxesJobController,
+  getBulkImportInboxesJobController,
   configureWarmupController,
   toggleWarmupController,
   getWarmupStatsController,
@@ -254,6 +257,22 @@ router.post(
   validateAndMerge(CreateInboxRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(createInboxController),
+)
+
+router.post(
+  '/:organizationId/inboxes/import-jobs',
+  withBetterAuth,
+  validateAndMerge(BulkImportInboxesRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(startBulkImportInboxesJobController),
+)
+
+router.get(
+  '/:organizationId/inboxes/import-jobs/:jobId',
+  withBetterAuth,
+  validateAndMerge(GetBulkImportInboxesJobRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(getBulkImportInboxesJobController),
 )
 
 router.post(

@@ -6687,11 +6687,20 @@ export const testInboxConnection = async (
           ? (JSON.parse(server.smtpConfig) as Record<string, unknown>)
           : (server.smtpConfig as Record<string, unknown>)
 
-      if (smtpResult.host && smtpResult.host !== smtpConfig?.host) {
+      if (
+        (smtpResult.host && smtpResult.host !== smtpConfig?.host) ||
+        (smtpResult.port && smtpResult.port !== smtpConfig?.port) ||
+        (typeof smtpResult.secure === 'boolean' &&
+          smtpResult.secure !== smtpConfig?.secure)
+      ) {
         await serverRepository.update(organizationId, server.id, {
           smtpConfig: {
             ...smtpConfig,
-            host: smtpResult.host,
+            ...(smtpResult.host ? { host: smtpResult.host } : {}),
+            ...(smtpResult.port ? { port: smtpResult.port } : {}),
+            ...(typeof smtpResult.secure === 'boolean'
+              ? { secure: smtpResult.secure }
+              : {}),
           },
         })
       }

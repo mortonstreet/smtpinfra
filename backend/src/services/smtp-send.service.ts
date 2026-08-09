@@ -34,8 +34,12 @@ interface SendResult {
 
 type SmtpAttempt = {
   host: string
+  port: number
+  secure: boolean
   error?: string
 }
+
+type SmtpEndpoint = Pick<SmtpCredentials, 'host' | 'port' | 'secure'>
 
 const getStringValue = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() ? value.trim() : undefined
@@ -61,9 +65,55 @@ const isConnectionLevelError = (errorMessage: string): boolean =>
 const formatAttemptSummary = (attempts: SmtpAttempt[]): string =>
   attempts
     .map((attempt) =>
-      attempt.error ? `${attempt.host}: ${attempt.error}` : attempt.host,
+      attempt.error
+        ? `${attempt.host}:${attempt.port}: ${attempt.error}`
+        : `${attempt.host}:${attempt.port}`,
     )
     .join(' | ')
+
+const alternateSubmissionEndpoint = ({
+  host,
+  port,
+  secure,
+}: SmtpEndpoint): SmtpEndpoint | null => {
+  if (port === 587 && !secure) {
+    return { host, port: 465, secure: true }
+  }
+
+  if (port === 465 && secure) {
+    return { host, port: 587, secure: false }
+  }
+
+  return null
+}
+
+const buildSmtpEndpoints = (credentials: SmtpCredentials): SmtpEndpoint[] => {
+  const endpoints: SmtpEndpoint[] = []
+
+  for (const host of credentials.fallbackHosts) {
+    const primary = {
+      host,
+      port: credentials.port,
+      secure: credentials.secure,
+    }
+    endpoints.push(primary)
+
+    const alternate = alternateSubmissionEndpoint(primary)
+    if (alternate) {
+      endpoints.push(alternate)
+    }
+  }
+
+  return endpoints.filter(
+    (endpoint, index, values) =>
+      values.findIndex(
+        (candidate) =>
+          candidate.host === endpoint.host &&
+          candidate.port === endpoint.port &&
+          candidate.secure === endpoint.secure,
+      ) === index,
+  )
+}
 
 const buildMailOptions = (
   inbox: DBInbox,
@@ -201,34 +251,36 @@ export async function sendEmail(
   const mailOptions = buildMailOptions(inbox, options)
   const attempts: SmtpAttempt[] = []
 
-  for (const host of credentials.fallbackHosts) {
+  for (const endpoint of buildSmtpEndpoints(credentials)) {
     try {
-      const transporter = createTransporter({ ...credentials, host })
+      const transporter = createTransporter({ ...credentials, ...endpoint })
       const info = await transporter.sendMail(mailOptions)
 
       logger.info('Email sent successfully', {
         messageId: info.messageId,
         to: options.to,
         from: options.from,
-        host,
+        host: endpoint.host,
+        port: endpoint.port,
+        secure: endpoint.secure,
       })
 
       return {
         success: true,
         messageId: info.messageId,
-        host,
+        host: endpoint.host,
       }
     } catch (error) {
       const errorMessage = getErrorMessage(error)
-      attempts.push({ host, error: errorMessage })
+      attempts.push({ ...endpoint, error: errorMessage })
 
       logger.warn('SMTP send attempt failed', {
         error: errorMessage,
         to: options.to,
         inboxId: inbox.id,
-        host,
-        port: credentials.port,
-        secure: credentials.secure,
+        host: endpoint.host,
+        port: endpoint.port,
+        secure: endpoint.secure,
       })
 
       if (!isConnectionLevelError(errorMessage)) {
@@ -262,18 +314,24 @@ export async function sendEmail(
 async function verifySmtpCredentials(
   credentials: SmtpCredentials,
 ): Promise<
-  { success: true; host: string } | { success: false; error: string }
+  | { success: true; host: string; port: number; secure: boolean }
+  | { success: false; error: string }
 > {
   const attempts: SmtpAttempt[] = []
 
-  for (const host of credentials.fallbackHosts) {
+  for (const endpoint of buildSmtpEndpoints(credentials)) {
     try {
-      const transporter = createTransporter({ ...credentials, host })
+      const transporter = createTransporter({ ...credentials, ...endpoint })
       await transporter.verify()
-      return { success: true, host }
+      return {
+        success: true,
+        host: endpoint.host,
+        port: endpoint.port,
+        secure: endpoint.secure,
+      }
     } catch (error) {
       const errorMessage = getErrorMessage(error)
-      attempts.push({ host, error: errorMessage })
+      attempts.push({ ...endpoint, error: errorMessage })
 
       if (!isConnectionLevelError(errorMessage)) {
         break
@@ -300,6 +358,8 @@ export async function testSmtpConnection(inbox: DBInbox): Promise<{
   error?: string
   responseTime?: number
   host?: string
+  port?: number
+  secure?: boolean
 }> {
   const startTime = Date.now()
 
@@ -319,6 +379,8 @@ export async function testSmtpConnection(inbox: DBInbox): Promise<{
       success: true,
       responseTime: Date.now() - startTime,
       host: result.host,
+      port: result.port,
+      secure: result.secure,
     }
   } catch (error) {
     const errorMessage = getErrorMessage(error)

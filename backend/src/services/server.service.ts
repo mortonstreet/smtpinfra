@@ -16,6 +16,7 @@ import {
 import {
   publishPlatformARecord,
   setHetznerReverseDnsForIp,
+  updatePorkbunDomainNameservers,
 } from '@/services/infrastructure.service'
 import {
   MAIL_HEALTH_SCRIPT,
@@ -759,6 +760,39 @@ async function checkServerAuthoritativeDnsForProvisioning(
       : [])
 
   return checkAdvertisedNameserverReachability(nameservers)
+}
+
+async function updateRegistrarNameserversForProvisioning(
+  organizationId: string,
+  domainName: string,
+  nameservers: Array<{ host: string }>,
+): Promise<DomainProvisionResult['steps'][number] | null> {
+  const hosts = uniqueNameserverHosts(
+    nameservers.map((nameserver) => nameserver.host),
+  )
+  if (hosts.length === 0) return null
+
+  try {
+    const result = await updatePorkbunDomainNameservers(
+      organizationId,
+      domainName,
+      hosts,
+    )
+    return {
+      step: 'registrar_nameservers',
+      success: true,
+      detail: `Porkbun registrar nameservers updated to ${result.nameservers.join(', ')}`,
+    }
+  } catch (error) {
+    return {
+      step: 'registrar_nameservers',
+      success: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : 'Porkbun nameserver update failed',
+    }
+  }
 }
 
 function getStringValue(value: unknown): string | undefined {
@@ -3560,6 +3594,7 @@ export const completeDomainProvisioning = async (
     | 'name'
     | 'primaryDomain'
     | 'dnsRecords'
+    | 'updateRegistrarNameservers'
   >,
 ): Promise<DomainProvisionResult> => {
   let result: DomainProvisionResult
@@ -3609,6 +3644,21 @@ export const completeDomainProvisioning = async (
       ...result,
       success: result.success && authoritativeDnsStep.success,
       steps: [...result.steps, authoritativeDnsStep],
+    }
+  }
+
+  if (data.updateRegistrarNameservers) {
+    const registrarStep = await updateRegistrarNameserversForProvisioning(
+      data.organizationId,
+      data.name,
+      result.dnsRecords.nameservers,
+    )
+    if (registrarStep) {
+      result = {
+        ...result,
+        success: result.success && registrarStep.success,
+        steps: [...result.steps, registrarStep],
+      }
     }
   }
 
@@ -3721,6 +3771,9 @@ export const createDomainWithProvisioning = async (
 export const reprovisionDomain = async (
   organizationId: string,
   domainId: string,
+  options: {
+    updateRegistrarNameservers?: boolean
+  } = {},
 ) => {
   const domain = await domainRepository.findById(organizationId, domainId)
   if (!domain) {
@@ -3735,6 +3788,7 @@ export const reprovisionDomain = async (
     name: domain.name,
     dnsRecords: existingDnsRecords,
     primaryDomain: getStoredRequestForwardingPrimaryDomain(existingDnsRecords),
+    updateRegistrarNameservers: options.updateRegistrarNameservers ?? false,
   })
   const updatedDomain = await domainRepository.findById(
     organizationId,
@@ -4364,16 +4418,18 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
               const reprovisioned = await reprovisionDomain(
                 data.organizationId,
                 existingDomain.id,
+                {
+                  updateRegistrarNameservers: data.updateRegistrarNameservers,
+                },
               )
               existingDomain =
                 (reprovisioned.domain as DomainRecord | undefined) ??
                 existingDomain
               existingProvisioning = reprovisioned.provisioning
             } else {
-              void reprovisionDomain(
-                data.organizationId,
-                existingDomain.id,
-              ).catch((error) => {
+              void reprovisionDomain(data.organizationId, existingDomain.id, {
+                updateRegistrarNameservers: data.updateRegistrarNameservers,
+              }).catch((error) => {
                 logger.warn(
                   {
                     error,
@@ -4478,6 +4534,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
           serverId: server.id,
           ...(client ? { clientId: client.id } : {}),
           ...(primaryDomain ? { primaryDomain } : {}),
+          updateRegistrarNameservers: data.updateRegistrarNameservers,
           name: domainName,
         })
 
@@ -4559,6 +4616,7 @@ export const bulkImportDomains = async (data: BulkImportDomainsRequest) => {
         serverId: server.id,
         ...(client ? { clientId: client.id } : {}),
         ...(primaryDomain ? { primaryDomain } : {}),
+        updateRegistrarNameservers: data.updateRegistrarNameservers,
         name: domainName,
       })
 

@@ -361,6 +361,9 @@ export const reprovisionDomainDnsController: AuthRequestHandler<
     const result = await serverService.reprovisionDomain(
       req.validated.organizationId,
       req.validated.domainId,
+      {
+        updateRegistrarNameservers: req.validated.updateRegistrarNameservers,
+      },
     )
     return res.json(result)
   } catch (error) {

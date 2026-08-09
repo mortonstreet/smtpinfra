@@ -41,6 +41,10 @@ interface PorkbunListDomainsResponse extends PorkbunBasicResponse {
   domains?: PorkbunDomain[]
 }
 
+interface PorkbunNameserverResponse extends PorkbunBasicResponse {
+  wouldSucceed?: boolean
+}
+
 export interface PorkbunCredentials {
   apiKey: string
   secretApiKey: string
@@ -131,6 +135,47 @@ export async function listDomains(
   }
 
   return domains.slice(0, limit)
+}
+
+function normalizeNameserver(value: string) {
+  return value.trim().toLowerCase().replace(/\.+$/, '')
+}
+
+export async function updateNameservers(
+  credentials: PorkbunCredentials,
+  domain: string,
+  nameservers: string[],
+  options: {
+    dryRun?: boolean
+  } = {},
+) {
+  const normalizedDomain = domain.toLowerCase().replace(/\.+$/, '')
+  const ns = Array.from(
+    new Set(
+      nameservers
+        .map(normalizeNameserver)
+        .filter((nameserver) => nameserver.length > 0),
+    ),
+  )
+
+  if (ns.length < 2) {
+    throw new Error('At least two nameservers are required')
+  }
+
+  await apiRequest<PorkbunNameserverResponse>(
+    `/domain/updateNs/${encodeURIComponent(normalizedDomain)}`,
+    {
+      ...authBody(credentials),
+      ns,
+      ...(options.dryRun ? { dryRun: true } : {}),
+    },
+  )
+
+  return {
+    action: options.dryRun ? ('validated' as const) : ('updated' as const),
+    domain: normalizedDomain,
+    nameservers: ns,
+  }
 }
 
 export async function createGlueRecord(

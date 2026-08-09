@@ -88,6 +88,9 @@ function toCount(value: unknown): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
+const BULK_VERIFY_CONCURRENCY = 8
+const BULK_PROVISION_CONCURRENCY = 3
+
 const MANAGED_CLOUD_PROVIDERS = new Set([
   'hetzner',
   'contabo',
@@ -98,6 +101,26 @@ const MANAGED_CLOUD_PROVIDERS = new Set([
 
 const isManagedCloudProvider = (provider?: string | null) =>
   Boolean(provider && MANAGED_CLOUD_PROVIDERS.has(provider))
+
+async function runWithConcurrency<T>(
+  items: T[],
+  limit: number,
+  task: (item: T) => Promise<void>,
+) {
+  let nextIndex = 0
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (nextIndex < items.length) {
+        const item = items[nextIndex]
+        nextIndex += 1
+        await task(item)
+      }
+    },
+  )
+
+  await Promise.all(workers)
+}
 
 function parseServerSshConfig(sshConfig: unknown): {
   host?: string
@@ -472,7 +495,11 @@ export default function ServerDetailPage() {
     selectedVisibleDomainIds.length === visibleDomainIds.length
   const domainFilters = [
     { id: 'all' as const, label: 'All', count: domainStatusCounts.all },
-    { id: 'failed' as const, label: 'Failed', count: domainStatusCounts.failed },
+    {
+      id: 'failed' as const,
+      label: 'Failed',
+      count: domainStatusCounts.failed,
+    },
     {
       id: 'verified' as const,
       label: 'Verified',
@@ -485,7 +512,9 @@ export default function ServerDetailPage() {
     },
   ]
   const isBulkDomainActionPending =
-    verifyDns.isPending || provisionDns.isPending || bulkDomainOperation.isPending
+    verifyDns.isPending ||
+    provisionDns.isPending ||
+    bulkDomainOperation.isPending
 
   const copyNameserver = async (value: string) => {
     await navigator.clipboard.writeText(value)
@@ -578,8 +607,7 @@ export default function ServerDetailPage() {
       if (isManagedCloudProvider(server.provider)) {
         const result = await deprovisionMailServer.mutateAsync({
           serverId,
-          acknowledgeNoRefund:
-            server.provider === 'contabo' ? true : undefined,
+          acknowledgeNoRefund: server.provider === 'contabo' ? true : undefined,
         })
         if ('error' in result) {
           toast.error(result.error)
@@ -610,7 +638,10 @@ export default function ServerDetailPage() {
 
   const handleProvisionDns = async (domainId: string) => {
     try {
-      const result = await provisionDns.mutateAsync(domainId)
+      const result = await provisionDns.mutateAsync({
+        domainId,
+        updateRegistrarNameservers: true,
+      })
       if (result.provisioning.success) {
         await verifyDns.mutateAsync(domainId)
         toast.success('DNS repaired and verification refreshed')
@@ -632,9 +663,7 @@ export default function ServerDetailPage() {
     if (!confirm('Are you sure you want to delete this domain?')) return
     try {
       await deleteDomain.mutateAsync(domainId)
-      setSelectedDomainIds((current) =>
-        current.filter((id) => id !== domainId),
-      )
+      setSelectedDomainIds((current) => current.filter((id) => id !== domainId))
       toast.success('Domain deleted')
     } catch {
       toast.error('Failed to delete domain')
@@ -659,14 +688,18 @@ export default function ServerDetailPage() {
     let verified = 0
     let failed = 0
 
-    for (const domainId of selectedVisibleDomainIds) {
-      try {
-        await verifyDns.mutateAsync(domainId)
-        verified += 1
-      } catch {
-        failed += 1
-      }
-    }
+    await runWithConcurrency(
+      selectedVisibleDomainIds,
+      BULK_VERIFY_CONCURRENCY,
+      async (domainId) => {
+        try {
+          await verifyDns.mutateAsync(domainId)
+          verified += 1
+        } catch {
+          failed += 1
+        }
+      },
+    )
 
     if (failed > 0) {
       toast.warning(
@@ -687,23 +720,30 @@ export default function ServerDetailPage() {
     let warned = 0
     let failed = 0
 
-    for (const domainId of selectedVisibleDomainIds) {
-      try {
-        const result = await provisionDns.mutateAsync(domainId)
-        if (result.provisioning.success) {
-          try {
-            await verifyDns.mutateAsync(domainId)
-            repaired += 1
-          } catch {
+    await runWithConcurrency(
+      selectedVisibleDomainIds,
+      BULK_PROVISION_CONCURRENCY,
+      async (domainId) => {
+        try {
+          const result = await provisionDns.mutateAsync({
+            domainId,
+            updateRegistrarNameservers: true,
+          })
+          if (result.provisioning.success) {
+            try {
+              await verifyDns.mutateAsync(domainId)
+              repaired += 1
+            } catch {
+              warned += 1
+            }
+          } else {
             warned += 1
           }
-        } else {
-          warned += 1
+        } catch {
+          failed += 1
         }
-      } catch {
-        failed += 1
-      }
-    }
+      },
+    )
 
     if (failed > 0) {
       toast.warning(

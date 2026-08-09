@@ -1091,6 +1091,53 @@ export const listPorkbunDomains = async (
     })
 }
 
+export const updatePorkbunDomainNameservers = async (
+  organizationId: string,
+  domainName: string,
+  nameservers: string[],
+) => {
+  const normalizedDomain = normalizeHost(domainName)
+  const normalizedNameservers = Array.from(
+    new Set(nameservers.map(normalizeHost).filter(Boolean)),
+  )
+
+  if (normalizedNameservers.length < 2) {
+    throw new Error(
+      `At least two nameservers are required to update ${normalizedDomain}`,
+    )
+  }
+
+  const provider = await resolveActiveProvider(organizationId, 'porkbun')
+  if (!provider) {
+    throw new Error('Porkbun provider is not configured')
+  }
+
+  const credentials = decryptPorkbunCredentials(provider)
+  const registrarDomains = await porkbun.listDomains(credentials, {
+    search: normalizedDomain,
+    limit: 1000,
+  })
+  const registrarDomain = registrarDomains.find(
+    (item) => normalizeHost(item.domain) === normalizedDomain,
+  )
+
+  if (!registrarDomain) {
+    throw new Error(
+      `${normalizedDomain} is not available in the configured Porkbun account`,
+    )
+  }
+
+  if (parsePorkbunFlag(registrarDomain.apiAccess) === false) {
+    throw new Error(`Porkbun API access is disabled for ${normalizedDomain}`)
+  }
+
+  return await porkbun.updateNameservers(
+    credentials,
+    normalizedDomain,
+    normalizedNameservers,
+  )
+}
+
 export const listDnsTargets = async (organizationId: string) => {
   let targets: DBDnsTarget[]
   try {

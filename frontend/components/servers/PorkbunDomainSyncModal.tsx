@@ -238,6 +238,7 @@ export default function PorkbunDomainSyncModal({
         skipExisting: true,
         waitForProvisioning: false,
         autoCreateInboxes: false,
+        updateRegistrarNameservers: true,
       })
 
       setLastResult(result)

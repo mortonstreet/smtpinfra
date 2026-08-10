@@ -630,7 +630,38 @@ export async function processInboxSync(
 /**
  * Process IMAP sync for all inboxes
  */
+/**
+ * How many mailboxes to sync at once. Dovecot limits connections per user per
+ * IP rather than in total, so distinct mailboxes do not contend; this is about
+ * keeping memory bounded while parsing message sources.
+ */
+const ALL_INBOX_SYNC_CONCURRENCY = 8
+
+/**
+ * Guards against overlapping full syncs. The schedule fires every five minutes
+ * regardless of whether the previous run finished, and a slow cycle otherwise
+ * stacks runs until the process runs out of memory and restarts.
+ */
+let allInboxSyncInFlight = false
+
 async function processAllInboxesSync(organizationId?: string) {
+  if (allInboxSyncInFlight) {
+    logger.warn(
+      { organizationId },
+      'Skipping IMAP sync: previous full sync is still running',
+    )
+    return
+  }
+
+  allInboxSyncInFlight = true
+  try {
+    return await runAllInboxesSync(organizationId)
+  } finally {
+    allInboxSyncInFlight = false
+  }
+}
+
+async function runAllInboxesSync(organizationId?: string) {
   logger.info({ organizationId }, 'Processing all inboxes IMAP sync')
 
   // Get all active inboxes whose server has IMAP master config
@@ -649,21 +680,35 @@ async function processAllInboxesSync(organizationId?: string) {
 
   logger.info({ count: inboxes.length }, 'Found inboxes to sync')
 
-  // Process each inbox with a small delay
-  for (const inbox of inboxes) {
-    try {
-      await processInboxSync(inbox.organizationId, inbox.id)
-      // Small delay between inboxes
-      await new Promise((resolve) => setTimeout(resolve, 2000))
-    } catch (error) {
-      logger.error({ error, inboxId: inbox.id }, 'Failed to sync inbox')
-      Sentry.captureException(error, {
-        extra: { inboxId: inbox.id },
-      })
-    }
-  }
+  // Sync with bounded concurrency and no fixed delay. Running sequentially with
+  // a two-second pause per mailbox cost over 12 minutes of pure sleeping for
+  // 360 inboxes, so a cycle outlasted the five-minute schedule and runs stacked
+  // on top of each other, each holding its own IMAP connections.
+  const started = Date.now()
+  let cursor = 0
+  let failed = 0
 
-  logger.info({ count: inboxes.length }, 'All inboxes IMAP sync completed')
+  await Promise.all(
+    Array.from({ length: ALL_INBOX_SYNC_CONCURRENCY }, async () => {
+      while (cursor < inboxes.length) {
+        const inbox = inboxes[cursor++]
+        try {
+          await processInboxSync(inbox.organizationId, inbox.id)
+        } catch (error) {
+          failed++
+          logger.error({ error, inboxId: inbox.id }, 'Failed to sync inbox')
+          Sentry.captureException(error, {
+            extra: { inboxId: inbox.id },
+          })
+        }
+      }
+    }),
+  )
+
+  logger.info(
+    { count: inboxes.length, failed, durationMs: Date.now() - started },
+    'All inboxes IMAP sync completed',
+  )
 }
 
 export class ImapSyncWorker {

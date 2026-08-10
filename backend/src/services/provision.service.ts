@@ -232,6 +232,12 @@ chmod 0755 ${DEFAULT_MAILBOX_REMOVE_COMMAND}
 
 if [ -f /etc/dovecot/conf.d/10-auth.conf ]; then
   grep -qxF '!include auth-passwdfile.conf.ext' /etc/dovecot/conf.d/10-auth.conf || printf '\\n!include auth-passwdfile.conf.ext\\n' >> /etc/dovecot/conf.d/10-auth.conf
+  # Disable the PAM passdb. These are virtual mailboxes with no system
+  # accounts, so PAM is consulted first, fails, and logs an authentication
+  # failure for every successful login. The login still succeeds via the
+  # passwd-file, but the noise feeds the fail2ban dovecot jail and gets
+  # legitimate senders banned mid-run.
+  sed -i 's|^!include auth-system.conf.ext|#!include auth-system.conf.ext|' /etc/dovecot/conf.d/10-auth.conf || true
 fi
 
 cat > /etc/dovecot/conf.d/auth-passwdfile.conf.ext <<'SMTPINFRA_DOVECOT_PASSDB'

@@ -279,6 +279,18 @@ export type InboundEmail = {
   isRead: Generated<boolean>
   isStarred: Generated<boolean>
   isArchived: Generated<boolean>
+  /**
+   * IMAP folder the message was read from (INBOX, Sent, Junk, ...).
+   */
+  folder: Generated<string>
+  /**
+   * 'inbound' or 'outbound' — whether the mailbox received or sent this.
+   */
+  direction: Generated<string>
+  /**
+   * Landed in a junk/spam folder, a direct deliverability signal.
+   */
+  isSpam: Generated<boolean>
   receivedAt: Timestamp
   createdAt: Generated<Timestamp>
 }

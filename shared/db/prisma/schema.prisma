@@ -898,6 +898,12 @@ model InboundEmail {
   isRead         Boolean  @default(false)
   isStarred      Boolean  @default(false)
   isArchived     Boolean  @default(false)
+  /// IMAP folder the message was read from (INBOX, Sent, Junk, ...).
+  folder         String   @default("INBOX")
+  /// 'inbound' or 'outbound' — whether the mailbox received or sent this.
+  direction      String   @default("inbound")
+  /// Landed in a junk/spam folder, a direct deliverability signal.
+  isSpam         Boolean  @default(false)
   receivedAt     DateTime
   createdAt      DateTime @default(now())
 

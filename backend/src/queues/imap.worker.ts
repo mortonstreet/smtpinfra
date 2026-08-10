@@ -10,6 +10,7 @@ import { pushNewEmail, pushThreadUpdated } from '@/clients/pusher.client'
 import type { NewEmailPayload, ThreadUpdatedPayload } from '@shared/types/src'
 import { ImapFlow } from 'imapflow'
 import { simpleParser } from 'mailparser'
+import { decryptInboxCredentials } from '@/lib/inbox-credentials'
 
 // Types for IMAP credentials
 interface ImapCredentials {
@@ -40,7 +41,44 @@ interface ParsedEmail {
   text: string
   html?: string
   date: Date
+  /** Which IMAP folder the message was read from. */
+  folder: string
+  /**
+   * Whether the mailbox sent or received this message. Reading only INBOX made
+   * the unibox blind to everything the mailbox sent — including mail sent by
+   * external tools straight through SMTP — so direction is recorded explicitly
+   * rather than inferred later.
+   */
+  direction: 'inbound' | 'outbound'
+  /** Landed in a junk/spam folder — a direct deliverability signal. */
+  isSpam: boolean
 }
+
+/**
+ * Folders worth syncing, by role.
+ *
+ * INBOX alone cannot answer "what did this mailbox actually do": replies and
+ * OOO land there, but anything the mailbox *sent* lives in Sent, and mail that
+ * was filtered lives in Junk. Names vary by server, so each role lists the
+ * common spellings and only those that exist are opened.
+ */
+const SYNC_FOLDERS: Array<{
+  candidates: string[]
+  direction: 'inbound' | 'outbound'
+  isSpam: boolean
+}> = [
+  { candidates: ['INBOX'], direction: 'inbound', isSpam: false },
+  {
+    candidates: ['Sent', 'INBOX.Sent', 'Sent Messages', 'Sent Items'],
+    direction: 'outbound',
+    isSpam: false,
+  },
+  {
+    candidates: ['Junk', 'INBOX.Junk', 'Spam', 'INBOX.spam'],
+    direction: 'inbound',
+    isSpam: true,
+  },
+]
 
 function normalizeEmailAddress(value: string): string {
   return (
@@ -114,51 +152,65 @@ async function fetchEmailsFromImap(
   try {
     await client.connect()
 
-    const lock = await client.getMailboxLock('INBOX')
-    try {
-      for await (const message of client.fetch(
-        { since },
-        { envelope: true, source: true },
-      )) {
-        try {
-          if (!message.source || !message.envelope) {
-            continue
+    // Resolve folder names once: servers differ on Sent/Junk naming, and
+    // opening one that does not exist aborts the whole sync for that mailbox.
+    const available = new Set((await client.list()).map((box) => box.path))
+
+    for (const folder of SYNC_FOLDERS) {
+      const path = folder.candidates.find((candidate) =>
+        available.has(candidate),
+      )
+      if (!path) continue
+
+      const lock = await client.getMailboxLock(path)
+      try {
+        for await (const message of client.fetch(
+          { since },
+          { envelope: true, source: true },
+        )) {
+          try {
+            if (!message.source || !message.envelope) {
+              continue
+            }
+
+            const parsed = await simpleParser(message.source)
+
+            const fromAddr = message.envelope.from?.[0]
+            const toAddr = message.envelope.to?.[0]
+
+            if (!fromAddr) continue
+
+            const parsedHtml =
+              typeof parsed.html === 'string' ? parsed.html : undefined
+
+            const fromEmail = fromAddr.address ?? ''
+            const toEmail = toAddr?.address ?? ''
+
+            emails.push({
+              messageId:
+                message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
+              inReplyTo: message.envelope.inReplyTo ?? undefined,
+              from: fromEmail,
+              fromName: fromAddr.name || undefined,
+              to: toEmail,
+              subject: message.envelope.subject ?? '(no subject)',
+              text: parsed.text ?? parsedHtml?.replace(/<[^>]*>/g, '') ?? '',
+              html: parsedHtml,
+              date: message.envelope.date ?? new Date(),
+              folder: path,
+              direction: folder.direction,
+              isSpam: folder.isSpam,
+            })
+          } catch (parseErr) {
+            logger.warn(
+              { error: parseErr, uid: message.uid, folder: path },
+              'Failed to parse email message',
+            )
           }
-
-          const parsed = await simpleParser(message.source)
-
-          const fromAddr = message.envelope.from?.[0]
-          const toAddr = message.envelope.to?.[0]
-
-          if (!fromAddr) continue
-
-          const parsedHtml =
-            typeof parsed.html === 'string' ? parsed.html : undefined
-
-          const fromEmail = fromAddr.address ?? ''
-          const toEmail = toAddr?.address ?? ''
-
-          emails.push({
-            messageId:
-              message.envelope.messageId ?? `${Date.now()}-${message.uid}`,
-            inReplyTo: message.envelope.inReplyTo ?? undefined,
-            from: fromEmail,
-            fromName: fromAddr.name || undefined,
-            to: toEmail,
-            subject: message.envelope.subject ?? '(no subject)',
-            text: parsed.text ?? parsedHtml?.replace(/<[^>]*>/g, '') ?? '',
-            html: parsedHtml,
-            date: message.envelope.date ?? new Date(),
-          })
-        } catch (parseErr) {
-          logger.warn(
-            { error: parseErr, uid: message.uid },
-            'Failed to parse email message',
-          )
         }
+      } finally {
+        lock.release()
       }
-    } finally {
-      lock.release()
     }
 
     await client.logout()
@@ -262,10 +314,96 @@ async function updateLeadStatusOnReply(leadId: string) {
   logger.info({ leadId }, 'Updated lead status to replied')
 }
 
+const asRecord = (value: unknown): Record<string, unknown> | null => {
+  if (!value) return null
+  if (typeof value === 'string') {
+    try {
+      const parsed = JSON.parse(value) as unknown
+      return parsed && typeof parsed === 'object'
+        ? (parsed as Record<string, unknown>)
+        : null
+    } catch {
+      return null
+    }
+  }
+  return typeof value === 'object' ? (value as Record<string, unknown>) : null
+}
+
+const trimmed = (value: unknown): string | undefined =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined
+
+/**
+ * Work out how to log into a mailbox over IMAP.
+ *
+ * Prefers a Dovecot master user when one is actually configured, since a single
+ * credential keeps working across per-mailbox password rotations. Falls back to
+ * the mailbox's own credentials, which is what most servers have: the master
+ * user path was the only option before, and on a server without a master passdb
+ * it could never authenticate.
+ */
+function resolveInboxImapCredentials(
+  inbox: { email: string; imapCredentials: unknown; smtpCredentials: unknown },
+  server: { imapConfig: unknown; smtpConfig: unknown; hostname: string },
+): ImapCredentials | null {
+  const masterConfig = asRecord(server.imapConfig)
+  const serverSmtp = asRecord(server.smtpConfig)
+  const inboxImap = asRecord(decryptInboxCredentials(inbox.imapCredentials))
+  const inboxSmtp = asRecord(decryptInboxCredentials(inbox.smtpCredentials))
+
+  const host =
+    trimmed(masterConfig?.host) ??
+    trimmed(inboxImap?.host) ??
+    trimmed(serverSmtp?.host) ??
+    trimmed(server.hostname)
+
+  if (!host) return null
+
+  const port = Number(masterConfig?.port ?? inboxImap?.port ?? 993)
+  const tls = (masterConfig?.tls ??
+    masterConfig?.secure ??
+    inboxImap?.tls ??
+    true) as boolean
+
+  const masterUser = trimmed(masterConfig?.username)
+  const masterPassword = trimmed(masterConfig?.password)
+
+  if (masterUser && masterPassword) {
+    return {
+      host,
+      port,
+      user: `${inbox.email}*${masterUser}`,
+      password: masterPassword,
+      tls,
+    }
+  }
+
+  const password =
+    trimmed(inboxImap?.password) ??
+    trimmed(inboxImap?.pass) ??
+    trimmed(inboxSmtp?.password) ??
+    trimmed(inboxSmtp?.pass)
+
+  if (!password) return null
+
+  const user =
+    trimmed(inboxImap?.username) ??
+    trimmed(inboxImap?.user) ??
+    trimmed(inboxSmtp?.username) ??
+    inbox.email
+
+  return { host, port, user, password, tls }
+}
+
 /**
  * Process emails from a single inbox
+ *
+ * Exported so a single mailbox can be synced on demand (CLI, backfill) without
+ * standing up the whole queue worker.
  */
-async function processInboxSync(organizationId: string, inboxId: string) {
+export async function processInboxSync(
+  organizationId: string,
+  inboxId: string,
+) {
   logger.info({ organizationId, inboxId }, 'Processing inbox IMAP sync')
 
   // Get inbox with credentials
@@ -281,28 +419,29 @@ async function processInboxSync(organizationId: string, inboxId: string) {
     return
   }
 
-  // Get server IMAP master config
   const server = await db
     .selectFrom('server')
     .where('id', '=', inbox.serverId)
-    .select(['imapConfig'])
+    .select(['imapConfig', 'smtpConfig', 'hostname'])
     .executeTakeFirst()
 
-  if (!server?.imapConfig) {
-    logger.debug({ inboxId }, 'Server has no IMAP config, skipping')
+  if (!server) {
+    logger.warn({ inboxId }, 'Server not found for inbox, skipping IMAP sync')
     return
   }
 
-  const imapConfig = server.imapConfig as ServerImapConfig
+  const credentials = resolveInboxImapCredentials(inbox, server)
 
-  // Build credentials using Dovecot master user: targetInbox*masterUser
-  // Trim credentials defensively (form inputs can introduce leading/trailing whitespace)
-  const credentials: ImapCredentials = {
-    host: imapConfig.host.trim(),
-    port: imapConfig.port,
-    user: `${inbox.email}*${imapConfig.username.trim()}`,
-    password: imapConfig.password.trim(),
-    tls: imapConfig.tls ?? imapConfig.secure ?? true,
+  if (!credentials) {
+    // Previously this returned silently at debug level whenever the server had
+    // no master IMAP config — which was every server, so the sync did nothing
+    // for every mailbox and looked like it was simply finding no mail. A sync
+    // that cannot run must say so.
+    logger.warn(
+      { inboxId, email: inbox.email },
+      'No usable IMAP credentials for inbox, skipping sync',
+    )
+    return
   }
 
   // Get last sync time from stats
@@ -385,6 +524,9 @@ async function processInboxSync(organizationId: string, inboxId: string) {
         isRead: false,
         isStarred: false,
         isArchived: false,
+        folder: email.folder,
+        direction: email.direction,
+        isSpam: email.isSpam,
         receivedAt: email.date,
       })
 

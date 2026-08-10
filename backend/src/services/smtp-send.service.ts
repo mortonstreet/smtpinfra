@@ -1,7 +1,9 @@
 import nodemailer, { Transporter } from 'nodemailer'
+import MailComposer from 'nodemailer/lib/mail-composer'
 import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
 import { config } from '@/config'
 import logger from '@/lib/logger'
+import { execSsh } from '@/integrations/ssh.integration'
 import { decryptInboxCredentials } from '@/lib/inbox-credentials'
 
 interface SmtpCredentials {
@@ -245,9 +247,145 @@ export function mergeInboxWithServer(
   }
 }
 
+/**
+ * Submit an already-composed message from the mail server itself, over SSH.
+ *
+ * This backend cannot open outbound connections to submission ports, so a
+ * direct send fails against every endpoint. Health probes route around that,
+ * but sending had no such path — which left the platform able to *verify*
+ * mailboxes it could not actually *send* from, breaking the test-send modal,
+ * campaign delivery and unibox replies alike.
+ *
+ * The message is composed here and shipped as raw RFC822 so headers, MIME parts
+ * and Message-ID are byte-identical to a direct send; the mail server performs
+ * only the SMTP submission. Credentials and body travel via heredocs rather
+ * than argv so neither appears in the remote process list.
+ */
+const SSH_SMTP_SEND_SCRIPT = `
+import json
+import smtplib
+import ssl
+import sys
+
+with open(sys.argv[1]) as handle:
+    cfg = json.load(handle)
+with open(sys.argv[2], "rb") as handle:
+    raw = handle.read()
+
+context = ssl.create_default_context()
+context.check_hostname = False
+context.verify_mode = ssl.CERT_NONE
+
+result = {"success": False}
+try:
+    if cfg.get("secure"):
+        client = smtplib.SMTP_SSL(cfg["host"], int(cfg["port"]), timeout=float(cfg["timeout"]), context=context)
+    else:
+        client = smtplib.SMTP(cfg["host"], int(cfg["port"]), timeout=float(cfg["timeout"]))
+    try:
+        client.ehlo()
+        if not cfg.get("secure"):
+            client.starttls(context=context)
+            client.ehlo()
+        client.login(cfg["username"], cfg["password"])
+        client.sendmail(cfg["envelopeFrom"], cfg["recipients"], raw)
+        result["success"] = True
+    finally:
+        try:
+            client.quit()
+        except Exception:
+            pass
+except Exception as exc:
+    result["error"] = "{}: {}".format(type(exc).__name__, exc)
+
+print(json.dumps(result))
+`.trim()
+
+async function sendEmailOverSsh(
+  server: DBServer,
+  credentials: SmtpCredentials,
+  endpoint: SmtpEndpoint,
+  envelope: { from: string; recipients: string[] },
+  raw: Buffer,
+): Promise<{ success: boolean; error?: string } | null> {
+  if (!config.ssh?.provisionPrivateKey) return null
+
+  const sshConfig = (
+    typeof server.sshConfig === 'string'
+      ? JSON.parse(server.sshConfig)
+      : server.sshConfig
+  ) as Record<string, unknown> | null
+
+  const target = {
+    host: String(sshConfig?.host ?? server.ipAddress ?? server.hostname),
+    port: Number(sshConfig?.port ?? 22),
+    username: sshConfig?.username as string | undefined,
+  }
+
+  const payload = JSON.stringify({
+    host: endpoint.host,
+    port: endpoint.port,
+    secure: endpoint.secure,
+    username: credentials.user,
+    password: credentials.pass,
+    envelopeFrom: envelope.from,
+    recipients: envelope.recipients,
+    timeout: Math.ceil(config.smtp.connectionTimeout / 1000),
+  })
+
+  const command = `
+set -eu
+cfg=$(mktemp)
+msg=$(mktemp)
+msg_b64=$(mktemp)
+script=$(mktemp)
+chmod 600 "$cfg" "$msg" "$msg_b64"
+trap 'rm -f "$cfg" "$msg" "$msg_b64" "$script"' EXIT
+cat > "$cfg" <<'SMTPINFRA_SEND_CFG'
+${payload}
+SMTPINFRA_SEND_CFG
+cat > "$msg_b64" <<'SMTPINFRA_SEND_MSG'
+${raw.toString('base64')}
+SMTPINFRA_SEND_MSG
+base64 -d "$msg_b64" > "$msg"
+cat > "$script" <<'SMTPINFRA_SEND_SCRIPT'
+${SSH_SMTP_SEND_SCRIPT}
+SMTPINFRA_SEND_SCRIPT
+python3 "$script" "$cfg" "$msg"
+`.trim()
+
+  try {
+    const result = await execSsh(target, command)
+    const parsed = JSON.parse(result.stdout) as {
+      success?: boolean
+      error?: string
+    }
+    return {
+      success: Boolean(parsed.success),
+      error: parsed.success ? undefined : (parsed.error ?? 'SSH relay failed'),
+    }
+  } catch (error) {
+    logger.warn('SSH SMTP relay failed', {
+      error: getErrorMessage(error),
+      host: endpoint.host,
+    })
+    return null
+  }
+}
+
+const collectRecipients = (options: SendEmailOptions): string[] =>
+  [options.to, ...(options.cc ?? []), ...(options.bcc ?? [])]
+    .flatMap((value) => value.split(','))
+    .map((value) => {
+      const match = value.match(/<([^>]+)>/)
+      return (match ? match[1] : value).trim()
+    })
+    .filter(Boolean)
+
 export async function sendEmail(
   inbox: DBInbox,
   options: SendEmailOptions,
+  server?: DBServer,
 ): Promise<SendResult> {
   const credentials = parseSmtpCredentials(inbox.smtpCredentials)
   const mailOptions = buildMailOptions(inbox, options)
@@ -288,6 +426,62 @@ export async function sendEmail(
       if (!isConnectionLevelError(errorMessage)) {
         break
       }
+    }
+  }
+
+  // Every direct endpoint was unreachable. If the failures were all at the
+  // connection level and we know which server hosts this mailbox, submit from
+  // the mail server instead — the message is identical, only the vantage point
+  // changes.
+  const allConnectionLevel =
+    attempts.length > 0 &&
+    attempts.every((attempt) => isConnectionLevelError(attempt.error ?? ''))
+
+  if (server && allConnectionLevel) {
+    // Submit to the server's own configured endpoint rather than whatever host
+    // the inbox credentials carry: the relay runs on that server, so its
+    // canonical submission address is the one guaranteed to be reachable from
+    // there, and it stays correct even if the inbox record drifted.
+    const serverSmtp = (
+      typeof server.smtpConfig === 'string'
+        ? JSON.parse(server.smtpConfig)
+        : server.smtpConfig
+    ) as Record<string, unknown> | null
+
+    const relayPort = Number(serverSmtp?.port ?? credentials.port ?? 587)
+    const endpoint: SmtpEndpoint = {
+      host: String(serverSmtp?.host ?? server.hostname ?? credentials.host),
+      port: relayPort,
+      secure:
+        serverSmtp?.secure !== undefined
+          ? Boolean(serverSmtp.secure)
+          : relayPort === 465,
+    }
+    const raw = await new MailComposer(mailOptions).compile().build()
+    const envelopeFrom =
+      getStringValue(inbox.email) ?? credentials.user ?? options.from
+    const relay = await sendEmailOverSsh(
+      server,
+      credentials,
+      endpoint,
+      { from: envelopeFrom, recipients: collectRecipients(options) },
+      raw,
+    )
+
+    if (relay?.success) {
+      const messageId = (String(raw).match(/^Message-ID:\s*(<[^>]+>)/im) ??
+        [])[1]
+      logger.info('Email sent successfully via SSH relay', {
+        messageId,
+        to: options.to,
+        inboxId: inbox.id,
+        host: endpoint.host,
+      })
+      return { success: true, messageId, host: endpoint.host }
+    }
+
+    if (relay?.error) {
+      attempts.push({ ...endpoint, error: `via mail server: ${relay.error}` })
     }
   }
 

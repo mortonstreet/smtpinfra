@@ -425,13 +425,17 @@ export const sendReply = async (
   )
 
   // Send via SMTP using per-inbox credentials
-  const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
-    from: `"${inbox.displayName}" <${inbox.email}>`,
-    to: request.toAddress,
-    subject: request.subject,
-    html: request.body,
-    inReplyTo: request.inReplyTo ?? undefined,
-  })
+  const sendResult = await smtpSendService.sendEmail(
+    resolvedInbox,
+    {
+      from: `"${inbox.displayName}" <${inbox.email}>`,
+      to: request.toAddress,
+      subject: request.subject,
+      html: request.body,
+      inReplyTo: request.inReplyTo ?? undefined,
+    },
+    server,
+  )
 
   if (!sendResult.success) {
     logger.error(

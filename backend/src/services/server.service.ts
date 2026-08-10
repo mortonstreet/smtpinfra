@@ -1429,6 +1429,32 @@ async function getInboxAndServerForSmartleadExport(
   return { inbox, server }
 }
 
+/**
+ * How long a passing SMTP/IMAP check stays good enough to export on.
+ *
+ * Long enough that scanning and then exporting does not pay for the same
+ * network round trips twice, short enough that a mailbox broken since the scan
+ * is still caught rather than exported on stale evidence.
+ */
+const CONNECTION_CHECK_FRESHNESS_MS = 30 * 60 * 1000
+
+function hasRecentHealthyConnectionCheck(inbox: InboxRecord): boolean {
+  const health = parseRecordObject(
+    parseRecordObject(inbox.stats).connectionHealth,
+  )
+  const checkedAt = getStringValue(health.checkedAt)
+  if (!checkedAt) return false
+
+  const age = Date.now() - new Date(checkedAt).getTime()
+  if (!Number.isFinite(age) || age < 0 || age > CONNECTION_CHECK_FRESHNESS_MS) {
+    return false
+  }
+
+  const smtp = parseRecordObject(health.smtp)
+  const imap = parseRecordObject(health.imap)
+  return smtp.success === true && imap.success === true
+}
+
 async function ensureInboxReadyForSmartleadCsvExport(
   organizationId: string,
   inboxId: string,
@@ -1438,6 +1464,14 @@ async function ensureInboxReadyForSmartleadCsvExport(
     organizationId,
     inboxId,
   )
+
+  // A scan that just passed is evidence enough. Re-probing every mailbox at
+  // export time makes an operator who already ran a health scan wait through a
+  // second full pass over the network for an answer that is minutes old and
+  // unchanged. Only mailboxes without a recent clean result get probed.
+  if (hasRecentHealthyConnectionCheck(inbox)) {
+    return { inbox, server, repaired: false }
+  }
 
   const initialTest = await testInboxConnection(organizationId, inbox.id)
   if (initialTest.smtp.success && initialTest.imap.success) {
@@ -7902,12 +7936,16 @@ export const sendInboxEmail = async (
   }
 
   const resolvedInbox = smtpSendService.mergeInboxWithServer(inbox, server)
-  const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
-    from: `"${inbox.displayName}" <${inbox.email}>`,
-    to,
-    subject,
-    html: body,
-  })
+  const sendResult = await smtpSendService.sendEmail(
+    resolvedInbox,
+    {
+      from: `"${inbox.displayName}" <${inbox.email}>`,
+      to,
+      subject,
+      html: body,
+    },
+    server,
+  )
 
   if (!sendResult.success) {
     try {

@@ -342,12 +342,16 @@ const sendEmail = async (event: SendEmailEvent) => {
     )
 
     // Send via SMTP using per-inbox credentials
-    const sendResult = await smtpSendService.sendEmail(resolvedInbox, {
-      from: `"${inbox.displayName}" <${inbox.email}>`,
-      to: event.toAddress,
-      subject: event.subject,
-      html: event.body,
-    })
+    const sendResult = await smtpSendService.sendEmail(
+      resolvedInbox,
+      {
+        from: `"${inbox.displayName}" <${inbox.email}>`,
+        to: event.toAddress,
+        subject: event.subject,
+        html: event.body,
+      },
+      server,
+    )
 
     if (!sendResult.success) {
       throw new Error(sendResult.error ?? 'SMTP send failed')

@@ -1662,6 +1662,46 @@ async function recordInboxProvisioningFailure(
   }
 }
 
+/**
+ * Servers whose submission ports this backend has been shown to be unable to
+ * reach.
+ *
+ * Railway blocks outbound 25/465/587, so every direct probe against a mail
+ * server burns the full connection timeout on each host/port pair — around a
+ * minute per mailbox — before falling back to the SSH probe that actually
+ * works. Caching the finding turns a scan of 360 mailboxes from over an hour of
+ * timeouts into a few minutes.
+ *
+ * Deliberately in-process and short-lived: egress can change with a redeploy or
+ * a platform policy change, so the assumption re-verifies regularly rather than
+ * becoming sticky state that hides a real recovery.
+ */
+const DIRECT_SMTP_EGRESS_BLOCK_TTL_MS = 10 * 60 * 1000
+const directSmtpEgressBlockedUntil = new Map<string, number>()
+
+function markDirectSmtpEgressBlocked(serverId: string) {
+  directSmtpEgressBlockedUntil.set(
+    serverId,
+    Date.now() + DIRECT_SMTP_EGRESS_BLOCK_TTL_MS,
+  )
+}
+
+function clearDirectSmtpEgressBlocked(serverId: string) {
+  directSmtpEgressBlockedUntil.delete(serverId)
+}
+
+function isDirectSmtpEgressBlocked(serverId: string) {
+  const until = directSmtpEgressBlockedUntil.get(serverId)
+  if (!until) return false
+
+  if (until <= Date.now()) {
+    directSmtpEgressBlockedUntil.delete(serverId)
+    return false
+  }
+
+  return true
+}
+
 function isSmtpReachabilityError(message: string) {
   const normalized = message.toLowerCase()
   return [
@@ -7000,6 +7040,34 @@ export const testInboxConnection = async (
 
   const [smtpProbe, imapProbe] = await Promise.all([
     (async (): Promise<InboxConnectionProbeResult> => {
+      const buildSshProbe = () => {
+        const merged = smtpSendService.mergeInboxWithServer(inbox, server)
+        const credentials = parseRecordObject(
+          decryptInboxCredentials(merged.smtpCredentials),
+        )
+        return probeInboxSmtpOverSsh(server, {
+          host: String(credentials.host ?? server.hostname),
+          port: Number(credentials.port ?? 587),
+          secure: Boolean(credentials.secure),
+          username: String(credentials.username ?? inbox.email),
+          password: String(credentials.password ?? ''),
+        })
+      }
+
+      // When this backend's egress to submission ports is blocked, every direct
+      // attempt burns the full connection timeout on each host/port pair before
+      // the SSH probe even starts — roughly a minute per mailbox, which turns a
+      // 360-mailbox scan into well over an hour of pure waiting. Once one probe
+      // has established that the block exists, skip straight to the vantage
+      // point that works.
+      if (isDirectSmtpEgressBlocked(server.id)) {
+        const cachedSshProbe = await buildSshProbe()
+        if (cachedSshProbe) return cachedSshProbe
+        // SSH is unavailable too, so the cached assumption is unhelpful here —
+        // clear it and fall through to a direct attempt.
+        clearDirectSmtpEgressBlocked(server.id)
+      }
+
       const smtpResult = await smtpSendService.testSmtpConnection(
         smtpSendService.mergeInboxWithServer(inbox, server),
       )
@@ -7031,19 +7099,13 @@ export const testInboxConnection = async (
         smtpResult.error &&
         isSmtpReachabilityError(smtpResult.error)
       ) {
-        const merged = smtpSendService.mergeInboxWithServer(inbox, server)
-        const mergedCredentials = parseRecordObject(
-          decryptInboxCredentials(merged.smtpCredentials),
-        )
-        const sshProbe = await probeInboxSmtpOverSsh(server, {
-          host: String(mergedCredentials.host ?? server.hostname),
-          port: Number(mergedCredentials.port ?? 587),
-          secure: Boolean(mergedCredentials.secure),
-          username: String(mergedCredentials.username ?? inbox.email),
-          password: String(mergedCredentials.password ?? ''),
-        })
+        const sshProbe = await buildSshProbe()
 
         if (sshProbe) {
+          // The mail server answered where this host could not, so the block is
+          // this backend's egress rather than the mailbox. Remember it so the
+          // remaining mailboxes on this server skip the doomed direct attempt.
+          markDirectSmtpEgressBlocked(server.id)
           return sshProbe
         }
 

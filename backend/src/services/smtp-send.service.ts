@@ -4,6 +4,10 @@ import { config } from '@/config'
 import logger from '@/lib/logger'
 import { execSsh } from '@/integrations/ssh.integration'
 import { decryptInboxCredentials } from '@/lib/inbox-credentials'
+import {
+  isDirectSmtpEgressBlocked,
+  markDirectSmtpEgressBlocked,
+} from '@/lib/smtp-egress'
 
 interface SmtpCredentials {
   host: string
@@ -390,7 +394,13 @@ export async function sendEmail(
   const mailOptions = buildMailOptions(inbox, options)
   const attempts: SmtpAttempt[] = []
 
-  for (const endpoint of buildSmtpEndpoints(credentials)) {
+  // When egress to submission ports is already known to be blocked for this
+  // server, every direct endpoint will burn its full connection timeout before
+  // the relay runs — about a minute of dead waiting on a single "test send".
+  // Skip straight to the relay instead.
+  const skipDirect = Boolean(server) && isDirectSmtpEgressBlocked(server!.id)
+
+  for (const endpoint of skipDirect ? [] : buildSmtpEndpoints(credentials)) {
     try {
       const transporter = createTransporter({ ...credentials, ...endpoint })
       const info = await transporter.sendMail(mailOptions)
@@ -436,7 +446,7 @@ export async function sendEmail(
     attempts.length > 0 &&
     attempts.every((attempt) => isConnectionLevelError(attempt.error ?? ''))
 
-  if (server && allConnectionLevel) {
+  if (server && (skipDirect || allConnectionLevel)) {
     // Submit to the server's own configured endpoint rather than whatever host
     // the inbox credentials carry: the relay runs on that server, so its
     // canonical submission address is the one guaranteed to be reachable from
@@ -477,6 +487,9 @@ export async function sendEmail(
     )
 
     if (relay?.success) {
+      // The mail server accepted what this host could not reach, so remember
+      // the block and let subsequent sends skip the dead endpoints entirely.
+      if (!skipDirect) markDirectSmtpEgressBlocked(server.id)
       const messageId = built.messageId
       logger.info('Email sent successfully via SSH relay', {
         messageId,

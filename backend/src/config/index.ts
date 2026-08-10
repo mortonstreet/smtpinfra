@@ -144,6 +144,14 @@ const envSchema = z.object({
   SSH_PROVISION_PRIVATE_KEY: z.string().optional(),
   SSH_PROVISION_PUBLIC_KEYS: z.string().optional(),
   SMTP_CONNECTION_TIMEOUT: z.coerce.number().int().min(1000).default(15000),
+  // A passing SMTP/IMAP check stays usable this long before the export
+  // preflight re-probes. Must comfortably exceed how long a full scan takes,
+  // or every result expires before the operator can act on it.
+  SMTP_HEALTH_CHECK_FRESHNESS_MINUTES: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .default(720),
   START_WORKERS: z
     .string()
     .default('true')
@@ -477,6 +485,7 @@ export const config = {
   },
   smtp: {
     connectionTimeout: env.SMTP_CONNECTION_TIMEOUT,
+    healthCheckFreshnessMinutes: env.SMTP_HEALTH_CHECK_FRESHNESS_MINUTES,
   },
 } as const
 

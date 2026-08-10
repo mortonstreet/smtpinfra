@@ -35,6 +35,11 @@ import {
 import { execSsh } from '@/integrations/ssh.integration'
 import { decryptInboxCredentials } from '@/lib/inbox-credentials'
 import {
+  isDirectSmtpEgressBlocked,
+  markDirectSmtpEgressBlocked,
+  clearDirectSmtpEgressBlocked,
+} from '@/lib/smtp-egress'
+import {
   provisionMailboxAuth,
   deprovisionMailboxAuth,
 } from '@/services/mailbox-auth.service'
@@ -1435,8 +1440,15 @@ async function getInboxAndServerForSmartleadExport(
  * Long enough that scanning and then exporting does not pay for the same
  * network round trips twice, short enough that a mailbox broken since the scan
  * is still caught rather than exported on stale evidence.
+ *
+ * This was 30 minutes, which never helped: a full scan of 360 mailboxes takes
+ * roughly 25 minutes, so the earliest results had already expired by the time
+ * the operator could click export. The export then re-probed everything, ran
+ * for many minutes, and the browser gave up on the request long before the CSV
+ * was ready — the server finished and produced a file nobody received.
  */
-const CONNECTION_CHECK_FRESHNESS_MS = 30 * 60 * 1000
+const CONNECTION_CHECK_FRESHNESS_MS =
+  config.smtp.healthCheckFreshnessMinutes * 60 * 1000
 
 function hasRecentHealthyConnectionCheck(inbox: InboxRecord): boolean {
   const health = parseRecordObject(
@@ -1694,46 +1706,6 @@ async function recordInboxProvisioningFailure(
       'Failed to record mailbox provisioning issue',
     )
   }
-}
-
-/**
- * Servers whose submission ports this backend has been shown to be unable to
- * reach.
- *
- * Railway blocks outbound 25/465/587, so every direct probe against a mail
- * server burns the full connection timeout on each host/port pair — around a
- * minute per mailbox — before falling back to the SSH probe that actually
- * works. Caching the finding turns a scan of 360 mailboxes from over an hour of
- * timeouts into a few minutes.
- *
- * Deliberately in-process and short-lived: egress can change with a redeploy or
- * a platform policy change, so the assumption re-verifies regularly rather than
- * becoming sticky state that hides a real recovery.
- */
-const DIRECT_SMTP_EGRESS_BLOCK_TTL_MS = 10 * 60 * 1000
-const directSmtpEgressBlockedUntil = new Map<string, number>()
-
-function markDirectSmtpEgressBlocked(serverId: string) {
-  directSmtpEgressBlockedUntil.set(
-    serverId,
-    Date.now() + DIRECT_SMTP_EGRESS_BLOCK_TTL_MS,
-  )
-}
-
-function clearDirectSmtpEgressBlocked(serverId: string) {
-  directSmtpEgressBlockedUntil.delete(serverId)
-}
-
-function isDirectSmtpEgressBlocked(serverId: string) {
-  const until = directSmtpEgressBlockedUntil.get(serverId)
-  if (!until) return false
-
-  if (until <= Date.now()) {
-    directSmtpEgressBlockedUntil.delete(serverId)
-    return false
-  }
-
-  return true
 }
 
 function isSmtpReachabilityError(message: string) {

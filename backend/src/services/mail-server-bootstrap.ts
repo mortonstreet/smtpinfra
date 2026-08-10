@@ -600,6 +600,76 @@ systemctl enable certbot.timer 2>/dev/null || true
 systemctl start certbot.timer 2>/dev/null || true
 /usr/local/sbin/smtpinfra-issue-mail-cert || true
 
+# Deliver through Dovecot LMTP rather than Postfix's own virtual agent, so
+# Sieve runs on delivery. Without this, Postfix writes Maildir directly and no
+# Sieve rule is ever evaluated.
+apt-get install -y dovecot-sieve >/dev/null 2>&1 || true
+
+cat > /etc/dovecot/conf.d/91-smtpinfra-lmtp-sieve.conf <<'SMTPINFRA_LMTP_SIEVE'
+service lmtp {
+  unix_listener /var/spool/postfix/private/dovecot-lmtp {
+    mode = 0600
+    user = postfix
+    group = postfix
+  }
+}
+
+protocol lmtp {
+  mail_plugins = $mail_plugins sieve
+}
+
+plugin {
+  sieve = file:/var/mail/vhosts/%d/%n/sieve;active=/var/mail/vhosts/%d/%n/.dovecot.sieve
+  sieve_before = /etc/dovecot/sieve/smtpinfra-sent.sieve
+}
+
+namespace inbox {
+  mailbox Sent {
+    special_use = \\Sent
+    auto = subscribe
+  }
+  mailbox Junk {
+    special_use = \\Junk
+    auto = subscribe
+  }
+}
+SMTPINFRA_LMTP_SIEVE
+
+# Every authenticated submission is copied back to the sender as
+# user+Sent@domain; this files that copy into the sender's own Sent folder so
+# outbound mail is visible no matter which client sent it.
+install -d -m 0755 /etc/dovecot/sieve
+cat > /etc/dovecot/sieve/smtpinfra-sent.sieve <<'SMTPINFRA_SENT_SIEVE'
+require ["envelope", "fileinto", "mailbox", "subaddress", "imap4flags"];
+
+if envelope :detail "to" "Sent" {
+  setflag "\\Seen";
+  fileinto :create "Sent";
+  stop;
+}
+SMTPINFRA_SENT_SIEVE
+sievec /etc/dovecot/sieve/smtpinfra-sent.sieve || true
+chown -R vmail:vmail /etc/dovecot/sieve || true
+systemctl restart dovecot || true
+
+postconf -e "recipient_delimiter = +"
+postconf -e "virtual_transport = lmtp:unix:private/dovecot-lmtp"
+postconf -e "lmtp_destination_recipient_limit = 50"
+
+cat > /etc/postfix/sender_bcc.pcre <<'SMTPINFRA_SENDER_BCC'
+/^(.+)@(.+)$/   ${1}+Sent@${2}
+SMTPINFRA_SENDER_BCC
+chmod 0644 /etc/postfix/sender_bcc.pcre
+
+# sender_bcc_maps is a cleanup(8) parameter, so an -o override on the smtpd
+# service silently does nothing. Give submission its own cleanup service to
+# scope the copy to authenticated mail and leave inbound on port 25 alone.
+postconf -M "submission-cleanup/unix=submission-cleanup unix n - y - 0 cleanup"
+postconf -P "submission-cleanup/unix/sender_bcc_maps=pcre:/etc/postfix/sender_bcc.pcre"
+postconf -P "submission-cleanup/unix/syslog_name=postfix/submission-cleanup"
+postconf -P "submission/inet/cleanup_service_name=submission-cleanup"
+postconf -P "smtps/inet/cleanup_service_name=submission-cleanup"
+
 postconf -e "milter_default_action = accept"
 postconf -e "milter_protocol = 6"
 # Deliver over IPv4. Gmail and other large receivers apply markedly stricter

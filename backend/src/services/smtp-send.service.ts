@@ -1,5 +1,4 @@
 import nodemailer, { Transporter } from 'nodemailer'
-import MailComposer from 'nodemailer/lib/mail-composer'
 import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
 import { config } from '@/config'
 import logger from '@/lib/logger'
@@ -457,7 +456,16 @@ export async function sendEmail(
           ? Boolean(serverSmtp.secure)
           : relayPort === 465,
     }
-    const raw = await new MailComposer(mailOptions).compile().build()
+    // Build the raw message with nodemailer's stream transport rather than
+    // importing MailComposer directly. That deep path resolves to a directory,
+    // which Node's ESM loader cannot import from the bundled output — it
+    // resolves fine under tsx in development and then crashes on boot in
+    // production. This uses only the package's main entry.
+    const built = await nodemailer
+      .createTransport({ streamTransport: true, buffer: true })
+      .sendMail(mailOptions)
+    const raw = built.message as Buffer
+
     const envelopeFrom =
       getStringValue(inbox.email) ?? credentials.user ?? options.from
     const relay = await sendEmailOverSsh(
@@ -469,8 +477,7 @@ export async function sendEmail(
     )
 
     if (relay?.success) {
-      const messageId = (String(raw).match(/^Message-ID:\s*(<[^>]+>)/im) ??
-        [])[1]
+      const messageId = built.messageId
       logger.info('Email sent successfully via SSH relay', {
         messageId,
         to: options.to,

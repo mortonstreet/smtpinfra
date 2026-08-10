@@ -7722,11 +7722,32 @@ export const exportSmartleadCsv = async (
 }> => {
   const inboxIds = [...new Set(data.inboxIds)]
   const failures: Array<{ inboxId: string; error: string }> = []
+
+  // Load every inbox and server up front. Resolving them one at a time meant
+  // two pooler round trips per mailbox — around 720 sequential queries for a
+  // 360-mailbox export — which is where the request time went even when no
+  // mailbox needed probing. Holding a request that long got the instance
+  // restarted mid-response, so the export finished server-side and the browser
+  // only ever saw a dropped connection.
+  const allInboxes = await inboxRepository.findAll(data.organizationId)
+  const inboxById = new Map(allInboxes.map((inbox) => [inbox.id, inbox]))
+  const allServers = await serverRepository.findAll(data.organizationId)
+  const serverById = new Map(allServers.map((server) => [server.id, server]))
+
   const readyInboxes = await mapWithConcurrency(
     inboxIds,
     SMARTLEAD_CSV_EXPORT_PREFLIGHT_CONCURRENCY,
     async (inboxId) => {
       try {
+        // A mailbox with a recent clean check needs no queries at all.
+        const cached = inboxById.get(inboxId)
+        const cachedServer = cached
+          ? serverById.get(cached.serverId)
+          : undefined
+        if (cached && cachedServer && hasRecentHealthyConnectionCheck(cached)) {
+          return { inbox: cached, server: cachedServer, repaired: false }
+        }
+
         return await ensureInboxReadyForSmartleadCsvExport(
           data.organizationId,
           inboxId,

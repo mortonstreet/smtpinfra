@@ -493,6 +493,7 @@ model Server {
   ipAddresses           IpAddress[]
   domains               Domain[]
   inboxes               Inbox[]
+  mailboxAuth           MailboxAuth[]
   provisioningJobs      ProvisioningJob[]
   deliverabilitySignals DeliverabilitySignal[]
 
@@ -1254,4 +1255,32 @@ model InboxIssue {
   @@index([severity])
   @@index([resolvedAt])
   @@map("inbox_issue")
+}
+
+/// Authentication surface that mail servers query directly via dovecot-sql and
+/// Postfix pgsql maps.
+///
+/// Deliberately separate from Inbox: mail servers connect with a read-only role
+/// that can see this table and nothing else, so a compromised mail server never
+/// reaches organization data or the AES-encrypted credentials on the inbox row.
+///
+/// `passwordHash` is a Dovecot-verifiable hash (BLF-CRYPT). It is NOT the
+/// reversible encrypted credential stored on Inbox — Dovecot must be able to
+/// verify it without holding the platform's ENCRYPTION_KEY.
+model MailboxAuth {
+  email        String   @id
+  domain       String
+  serverId     String
+  passwordHash String
+  maildir      String
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  server Server @relation(fields: [serverId], references: [id], onDelete: Cascade)
+
+  @@index([domain])
+  @@index([serverId])
+  @@index([active])
+  @@map("mailbox_auth")
 }

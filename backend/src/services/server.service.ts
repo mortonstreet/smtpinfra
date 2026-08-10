@@ -33,6 +33,11 @@ import {
   addSmartleadMailboxSync,
 } from '@/queues'
 import { execSsh } from '@/integrations/ssh.integration'
+import { decryptInboxCredentials } from '@/lib/inbox-credentials'
+import {
+  provisionMailboxAuth,
+  deprovisionMailboxAuth,
+} from '@/services/mailbox-auth.service'
 import * as powerdns from '@/integrations/powerdns.integration'
 import { config } from '@/config'
 import {
@@ -170,6 +175,20 @@ interface InboxConnectionProbeResult {
   success: boolean
   latencyMs?: number
   error?: string
+  /**
+   * Which vantage point produced this result. 'direct' is a probe from the
+   * backend itself; 'ssh' is a probe run on the mail server because the
+   * backend's egress to submission ports is blocked.
+   */
+  via?: 'direct' | 'ssh'
+  /**
+   * 'unknown' means the probe could not be carried out at all — not that the
+   * mailbox is broken. Collapsing the two is what let a blocked egress port
+   * read as 360 failing mailboxes. Callers must not treat unknown as failed
+   * without saying so.
+   */
+  state?: 'ok' | 'failed' | 'unknown'
+  checkedAt?: string
 }
 
 type InboxRecord = NonNullable<
@@ -1186,7 +1205,10 @@ function resolveImapCredentials(
   inbox: InboxRecord,
   server: ServerRecord,
 ): ResolvedImapCredentials {
-  const inboxImap = parseObject<Record<string, unknown>>(inbox.imapCredentials)
+  // Inbox credentials are encrypted at rest; unwrap before use.
+  const inboxImap = parseObject<Record<string, unknown>>(
+    decryptInboxCredentials(inbox.imapCredentials),
+  )
   const serverImap = parseObject<Record<string, unknown>>(server.imapConfig)
   const serverSmtp = parseObject<Record<string, unknown>>(server.smtpConfig)
 
@@ -1242,7 +1264,10 @@ function resolveSmartleadAccountConnection(
     inbox as Parameters<typeof smtpSendService.mergeInboxWithServer>[0],
     server,
   )
-  const smtpCredentials = parseRecordObject(resolvedInbox.smtpCredentials)
+  // Smartlead needs the real password, so decrypt at this boundary.
+  const smtpCredentials = parseRecordObject(
+    decryptInboxCredentials(resolvedInbox.smtpCredentials),
+  )
   const smtpPort = getNumberValue(smtpCredentials.port, 587)
   const smtpSecure = getBooleanValue(smtpCredentials.secure, smtpPort === 465)
   const smtpHost = getStringValue(smtpCredentials.host)
@@ -1354,13 +1379,21 @@ function formatInboxConnectionProbeFailures(result: {
   smtp: InboxConnectionProbeResult
   imap: InboxConnectionProbeResult
 }) {
+  const describe = (
+    protocol: string,
+    probe: InboxConnectionProbeResult,
+  ): string | undefined => {
+    if (probe.success) return undefined
+    // Say plainly that the check could not run. Reporting "authentication
+    // failed" for an unverifiable mailbox sends operators after the wrong bug.
+    const prefix =
+      probe.state === 'unknown' ? `${protocol} could not be verified` : protocol
+    return `${prefix}: ${probe.error ?? 'authentication failed'}`
+  }
+
   const failures = [
-    result.smtp.success
-      ? undefined
-      : `SMTP: ${result.smtp.error ?? 'authentication failed'}`,
-    result.imap.success
-      ? undefined
-      : `IMAP: ${result.imap.error ?? 'authentication failed'}`,
+    describe('SMTP', result.smtp),
+    describe('IMAP', result.imap),
   ].filter(Boolean)
 
   return failures.length ? failures.join('; ') : undefined
@@ -1427,8 +1460,12 @@ async function ensureInboxReadyForSmartleadCsvExport(
     'Smartlead CSV export preflight failed; repairing mailbox credentials',
   )
 
-  const smtpCredentials = parseRecordObject(inbox.smtpCredentials)
-  const imapCredentials = parseRecordObject(inbox.imapCredentials)
+  const smtpCredentials = parseRecordObject(
+    decryptInboxCredentials(inbox.smtpCredentials),
+  )
+  const imapCredentials = parseRecordObject(
+    decryptInboxCredentials(inbox.imapCredentials),
+  )
   const smtpUsername = getStringValue(smtpCredentials.username)
   const smtpPassword = getStringValue(smtpCredentials.password)
   const imapUsername = getStringValue(imapCredentials.username)
@@ -1596,6 +1633,35 @@ async function syncInboxConnectionIssues(
   }
 }
 
+/**
+ * Flag a mailbox whose server-side provisioning failed after the inbox row was
+ * already created. Best-effort: never throws, since callers are fire-and-forget.
+ */
+async function recordInboxProvisioningFailure(
+  organizationId: string,
+  inboxId: string,
+  email: string,
+  error?: string,
+) {
+  try {
+    await inboxRepository.upsertIssue({
+      organizationId,
+      inboxId,
+      type: 'provisioning_failed',
+      severity: 'error',
+      message: `Mailbox provisioning failed on the mail server: ${
+        error ?? 'unknown error'
+      }. The mailbox exists in SMTP INFRA but not on the server, so sending will fail until it is repaired.`,
+      details: { email, error },
+    })
+  } catch (issueError) {
+    logger.warn(
+      { err: issueError, inboxId, email },
+      'Failed to record mailbox provisioning issue',
+    )
+  }
+}
+
 function isSmtpReachabilityError(message: string) {
   const normalized = message.toLowerCase()
   return [
@@ -1733,6 +1799,134 @@ fi
           ? error.message
           : 'Local SMTP listener probe failed',
     }
+  }
+}
+
+/**
+ * Full SMTP submission probe (TCP + TLS + SASL AUTH) executed *on the mail
+ * server itself* over SSH.
+ *
+ * The backend runs on a host that blocks outbound submission ports (Railway
+ * blocks 25/465/587), so probing from here reports a connection timeout for
+ * every mailbox even when submission is perfectly healthy. Running the probe
+ * from the mail server against its own *public* SMTP hostname still validates
+ * DNS resolution, public port reachability, TLS and the mailbox credentials —
+ * only the backend's own egress is taken out of the picture.
+ */
+const SSH_SMTP_PROBE_SCRIPT = `
+import json
+import smtplib
+import ssl
+import sys
+import time
+
+with open(sys.argv[1]) as handle:
+    cfg = json.load(handle)
+
+host = cfg["host"]
+port = int(cfg["port"])
+secure = bool(cfg.get("secure"))
+timeout = float(cfg.get("timeoutSeconds", 15))
+
+context = ssl.create_default_context()
+context.check_hostname = False
+context.verify_mode = ssl.CERT_NONE
+
+started = time.time()
+result = {"success": False, "host": host, "port": port, "secure": secure}
+
+try:
+    if secure:
+        client = smtplib.SMTP_SSL(host, port, timeout=timeout, context=context)
+    else:
+        client = smtplib.SMTP(host, port, timeout=timeout)
+    try:
+        client.ehlo()
+        if not secure:
+            client.starttls(context=context)
+            client.ehlo()
+        client.login(cfg["username"], cfg["password"])
+        result["success"] = True
+    finally:
+        try:
+            client.quit()
+        except Exception:
+            pass
+except Exception as exc:
+    result["error"] = "{}: {}".format(type(exc).__name__, exc)
+
+result["latencyMs"] = int((time.time() - started) * 1000)
+print(json.dumps(result))
+`.trim()
+
+async function probeInboxSmtpOverSsh(
+  server: ServerRecord,
+  credentials: {
+    host: string
+    port: number
+    secure: boolean
+    username: string
+    password: string
+  },
+): Promise<InboxConnectionProbeResult | null> {
+  if (!config.ssh.provisionPrivateKey) {
+    return null
+  }
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const target = {
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
+    port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
+  }
+
+  // Credentials travel through heredocs rather than argv so the mailbox
+  // password never appears in the remote process list.
+  const payload = JSON.stringify({
+    ...credentials,
+    timeoutSeconds: Math.ceil(config.smtp.connectionTimeout / 1000),
+  })
+
+  const command = `
+set -eu
+probe_input=$(mktemp)
+probe_script=$(mktemp)
+chmod 600 "$probe_input"
+trap 'rm -f "$probe_input" "$probe_script"' EXIT
+cat > "$probe_input" <<'SMTPINFRA_PROBE_INPUT'
+${payload}
+SMTPINFRA_PROBE_INPUT
+cat > "$probe_script" <<'SMTPINFRA_PROBE_SCRIPT'
+${SSH_SMTP_PROBE_SCRIPT}
+SMTPINFRA_PROBE_SCRIPT
+python3 "$probe_script" "$probe_input"
+`.trim()
+
+  try {
+    const result = await execSsh(target, command)
+    const parsed = JSON.parse(result.stdout) as {
+      success?: boolean
+      error?: string
+      latencyMs?: number
+    }
+
+    return {
+      success: Boolean(parsed.success),
+      error: parsed.success ? undefined : (parsed.error ?? 'SMTP AUTH failed'),
+      latencyMs: parsed.latencyMs,
+      via: 'ssh',
+    }
+  } catch (error) {
+    logger.warn(
+      {
+        serverId: server.id,
+        host: credentials.host,
+        port: credentials.port,
+        err: error,
+      },
+      'SSH SMTP probe failed',
+    )
+    return null
   }
 }
 
@@ -4253,15 +4447,59 @@ export const deleteDomain = async (
   domainId: string,
 ) => {
   const domain = await domainRepository.findById(organizationId, domainId)
+  if (!domain) {
+    return false
+  }
+
+  // Inbox rows cascade off the domain at the database level, so deleting the
+  // domain silently drops every inbox row while their mailboxes stay live on
+  // the mail server. Deprovision them first so the cascade cannot orphan them.
+  const domainInboxes = await inboxRepository.findByDomainId(
+    organizationId,
+    domainId,
+  )
+  const orphaned: Array<{ email: string; error: string }> = []
+
+  for (const inbox of domainInboxes) {
+    try {
+      await deprovisionMailbox(inbox.serverId, inbox.email)
+    } catch (error) {
+      orphaned.push({
+        email: inbox.email,
+        error: error instanceof Error ? error.message : 'unknown error',
+      })
+    }
+  }
+
+  if (orphaned.length > 0) {
+    await createLogSafe({
+      organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Refused to delete domain "${domain.name}": ${orphaned.length} mailbox${orphaned.length === 1 ? '' : 'es'} could not be removed from the server`,
+      metadata: { domainId, orphaned: orphaned.slice(0, 10) },
+    })
+    throw new Error(
+      `Cannot delete ${domain.name}: ${orphaned.length} mailbox${
+        orphaned.length === 1 ? '' : 'es'
+      } could not be removed from the mail server (${orphaned
+        .slice(0, 3)
+        .map((item) => `${item.email}: ${item.error}`)
+        .join(
+          '; ',
+        )}). Deleting the domain would leave them working on the server.`,
+    )
+  }
+
   const deleted = await domainRepository.remove(organizationId, domainId)
 
-  if (deleted && domain) {
+  if (deleted) {
     await createLog({
       organizationId,
       level: 'info',
       category: 'server',
       message: `Domain "${domain.name}" deleted`,
-      metadata: { domainId },
+      metadata: { domainId, mailboxesDeprovisioned: domainInboxes.length },
     })
 
     // Deprovision the authoritative DNS zone and mail-server OpenDKIM/Postfix config.
@@ -5255,10 +5493,38 @@ export async function completeInboxProvisioning(
       return { success: false, error: 'Server not found' }
     }
 
+    // Reuse the caller's existing password when there is one. Repair otherwise
+    // mints a new password and silently invalidates whatever downstream system
+    // (Smartlead, an exported CSV) is still holding the old one.
+    const suppliedPassword = getStringValue(
+      parseRecordObject(decryptInboxCredentials(data.smtpCredentials)).password,
+    )
+
     const provisionedPassword = await provisionMailbox(
       data.serverId,
       data.email,
+      suppliedPassword ? { password: suppliedPassword } : {},
     )
+
+    // Dual-write to the SQL userdb so it stays current while servers are still
+    // authenticating against the flat file. Once a server is cut over, this row
+    // is what Dovecot reads. Best-effort: the file backend is still the source
+    // of truth until cutover, so a failure here must not fail provisioning.
+    const authPassword = provisionedPassword ?? suppliedPassword
+    if (authPassword) {
+      try {
+        await provisionMailboxAuth({
+          email: data.email,
+          serverId: data.serverId,
+          password: authPassword,
+        })
+      } catch (error) {
+        logger.warn(
+          { err: error, email: data.email },
+          'Failed to mirror mailbox into SQL userdb',
+        )
+      }
+    }
 
     const smtpConfig = server?.smtpConfig
       ? ((typeof server.smtpConfig === 'string'
@@ -5380,6 +5646,16 @@ export const createInbox = async (data: CreateInboxRequest) => {
         { error: result.error, email: data.email, inboxId: inbox.id },
         'Background mailbox provisioning failed',
       )
+      // The inbox row is already persisted as active, so a silent failure here
+      // leaves a mailbox that exists in the database but not on the mail
+      // server — it will accept an export and then fail every send. Record an
+      // issue so it surfaces instead of only landing in the logs.
+      void recordInboxProvisioningFailure(
+        data.organizationId,
+        inbox.id,
+        data.email,
+        result.error,
+      )
     }
   })
 
@@ -5400,6 +5676,12 @@ export const createInboxWithProvisioning = async (data: CreateInboxRequest) => {
     logger.warn(
       { error: provisioning.error, email: data.email, inboxId: inbox.id },
       'Mailbox provisioning completed with errors',
+    )
+    await recordInboxProvisioningFailure(
+      data.organizationId,
+      inbox.id,
+      data.email,
+      provisioning.error,
     )
   }
 
@@ -6470,23 +6752,46 @@ export const updateInbox = async (
 
 export const deleteInbox = async (organizationId: string, inboxId: string) => {
   const inbox = await inboxRepository.findById(organizationId, inboxId)
+  if (!inbox) {
+    return false
+  }
+
+  // Deprovision BEFORE dropping the row. Removing the row first and
+  // deprovisioning in the background leaves a mailbox that still authenticates
+  // and accepts mail with nothing left in the database pointing at it — an
+  // orphan no operator can see. Failing the delete is the safer outcome.
+  let skipped: string | undefined
+  try {
+    const result = await deprovisionMailbox(inbox.serverId, inbox.email)
+    skipped = result.skipped
+    // Remove the SQL userdb row too, or a server already cut over to SQL would
+    // keep authenticating a mailbox the file backend has dropped.
+    await deprovisionMailboxAuth(inbox.email)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'unknown error'
+    await createLogSafe({
+      organizationId,
+      level: 'error',
+      category: 'server',
+      message: `Refused to delete inbox "${inbox.email}": mailbox could not be removed from the server`,
+      metadata: { inboxId, error: message },
+    })
+    throw new Error(
+      `Cannot delete ${inbox.email}: the mailbox could not be removed from the mail server (${message}). Deleting it here would leave a working mailbox on the server.`,
+    )
+  }
+
   const deleted = await inboxRepository.remove(organizationId, inboxId)
 
-  if (deleted && inbox) {
+  if (deleted) {
     await createLog({
       organizationId,
-      level: 'info',
+      level: skipped ? 'warning' : 'info',
       category: 'server',
-      message: `Inbox "${inbox.email}" deleted`,
-      metadata: { inboxId },
-    })
-
-    // Deprovision Dovecot mailbox (archives mail, does not hard-delete)
-    deprovisionMailbox(inbox.serverId, inbox.email).catch((err) => {
-      logger.warn(
-        { error: err, email: inbox.email },
-        'Background mailbox deprovisioning failed',
-      )
+      message: skipped
+        ? `Inbox "${inbox.email}" deleted without server deprovisioning (${skipped})`
+        : `Inbox "${inbox.email}" deleted`,
+      metadata: { inboxId, ...(skipped ? { skipped } : {}) },
     })
   }
 
@@ -6721,21 +7026,66 @@ export const testInboxConnection = async (
         })
       }
 
+      if (
+        !smtpResult.success &&
+        smtpResult.error &&
+        isSmtpReachabilityError(smtpResult.error)
+      ) {
+        const merged = smtpSendService.mergeInboxWithServer(inbox, server)
+        const mergedCredentials = parseRecordObject(
+          decryptInboxCredentials(merged.smtpCredentials),
+        )
+        const sshProbe = await probeInboxSmtpOverSsh(server, {
+          host: String(mergedCredentials.host ?? server.hostname),
+          port: Number(mergedCredentials.port ?? 587),
+          secure: Boolean(mergedCredentials.secure),
+          username: String(mergedCredentials.username ?? inbox.email),
+          password: String(mergedCredentials.password ?? ''),
+        })
+
+        if (sshProbe) {
+          return sshProbe
+        }
+
+        // The backend cannot reach submission and there is no working vantage
+        // point on the mail server either. That is an unverified mailbox, not
+        // a broken one — report it as such instead of manufacturing a failure.
+        return {
+          success: false,
+          state: 'unknown' as const,
+          error: `${smtpResult.error} (could not verify from the mail server either)`,
+          latencyMs: smtpResult.responseTime,
+          via: 'direct' as const,
+        }
+      }
+
       return {
         success: smtpResult.success,
+        state: (smtpResult.success ? 'ok' : 'failed') as 'ok' | 'failed',
         error: smtpResult.error,
         latencyMs: smtpResult.responseTime,
+        via: 'direct' as const,
       }
     })().catch((error) => ({
       success: false,
+      state: 'unknown' as const,
       error: error instanceof Error ? error.message : 'SMTP connection failed',
     })),
     testImapConnection(inbox, server),
   ])
 
+  const checkedAt = new Date().toISOString()
+  const stamp = (
+    probe: InboxConnectionProbeResult,
+  ): InboxConnectionProbeResult => ({
+    ...probe,
+    state: probe.state ?? (probe.success ? 'ok' : 'failed'),
+    checkedAt,
+  })
+
   const result = {
-    smtp: smtpProbe,
-    imap: imapProbe,
+    smtp: stamp(smtpProbe),
+    imap: stamp(imapProbe),
   }
 
   const stats = parseRecordObject(inbox.stats)
@@ -6743,7 +7093,7 @@ export const testInboxConnection = async (
     stats: {
       ...stats,
       connectionHealth: {
-        checkedAt: new Date().toISOString(),
+        checkedAt,
         smtp: result.smtp,
         imap: result.imap,
       },
@@ -7345,6 +7695,28 @@ export const exportSmartleadCsv = async (
     (item): item is SmartleadCsvExportReadyInbox => Boolean(item),
   )
   const repairedCount = passedInboxes.filter((item) => item.repaired).length
+
+  // SMTP/IMAP passing only proves the mailbox accepts submission — it says
+  // nothing about whether receivers will accept the mail. Cold inboxes on a
+  // fresh IP get rejected on reputation (Gmail 550-5.7.1), so surface them
+  // here rather than letting the export look unconditionally healthy.
+  const coldInboxes = passedInboxes.filter(
+    ({ inbox }) => !parseRecordObject(inbox.warmupConfig).enabled,
+  )
+
+  if (coldInboxes.length > 0) {
+    await createLogSafe({
+      organizationId: data.organizationId,
+      level: 'warn',
+      category: 'inbox',
+      message: `${coldInboxes.length} of ${passedInboxes.length} exported mailbox${coldInboxes.length === 1 ? '' : 'es'} ${coldInboxes.length === 1 ? 'has' : 'have'} warmup disabled — expect reputation-based rejections until warmup has run`,
+      metadata: {
+        coldCount: coldInboxes.length,
+        exportCount: passedInboxes.length,
+        sampleEmails: coldInboxes.slice(0, 10).map(({ inbox }) => inbox.email),
+      },
+    })
+  }
 
   if (repairedCount > 0) {
     await createLogSafe({

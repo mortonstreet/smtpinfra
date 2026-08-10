@@ -7,6 +7,26 @@ import {
   omitClientId,
   omitNullClientId,
 } from './clientSchemaCompat'
+import { encryptInboxCredentials } from '@/lib/inbox-credentials'
+
+/**
+ * Encrypt credential passwords on the way into the database. Reads decrypt at
+ * the point of use rather than here, because several hot paths select inbox
+ * rows directly instead of going through this repository.
+ */
+const withEncryptedCredentials = <
+  T extends { smtpCredentials?: unknown; imapCredentials?: unknown },
+>(
+  data: T,
+): T => ({
+  ...data,
+  ...(data.smtpCredentials != null
+    ? { smtpCredentials: encryptInboxCredentials(data.smtpCredentials) }
+    : {}),
+  ...(data.imapCredentials != null
+    ? { imapCredentials: encryptInboxCredentials(data.imapCredentials) }
+    : {}),
+})
 
 export const findAll = async (organizationId: string): Promise<DBInbox[]> => {
   return await db
@@ -71,7 +91,9 @@ export const create = async (
   data: Omit<InsertDBInbox, 'id' | 'createdAt' | 'updatedAt'>,
 ): Promise<DBInbox> => {
   const insertData = withIdAndTimestamps(
-    omitNullClientId({ ...data, email: data.email.toLowerCase() }),
+    omitNullClientId(
+      withEncryptedCredentials({ ...data, email: data.email.toLowerCase() }),
+    ),
     true,
   )
 
@@ -88,7 +110,12 @@ export const create = async (
         .insertInto('inbox')
         .values(
           withIdAndTimestamps(
-            omitClientId({ ...data, email: data.email.toLowerCase() }),
+            omitClientId(
+              withEncryptedCredentials({
+                ...data,
+                email: data.email.toLowerCase(),
+              }),
+            ),
             true,
           ),
         )
@@ -105,7 +132,9 @@ export const update = async (
   id: string,
   data: Omit<UpdateDBInbox, 'id' | 'organizationId' | 'createdAt'>,
 ): Promise<DBInbox | undefined> => {
-  const updateData = withTimestamps(omitNullClientId(data))
+  const updateData = withTimestamps(
+    omitNullClientId(withEncryptedCredentials(data)),
+  )
 
   try {
     return await db
@@ -119,7 +148,7 @@ export const update = async (
     if (isLegacyClientSchemaError(error)) {
       return await db
         .updateTable('inbox')
-        .set(withTimestamps(omitClientId(data)))
+        .set(withTimestamps(omitClientId(withEncryptedCredentials(data))))
         .where('organizationId', '=', organizationId)
         .where('id', '=', id)
         .returningAll()
@@ -626,10 +655,23 @@ function parseConnectionProbe(value: unknown) {
   const probe = parseJsonObject(value)
   if (typeof probe.success !== 'boolean') return null
 
+  const state =
+    probe.state === 'ok' ||
+    probe.state === 'failed' ||
+    probe.state === 'unknown'
+      ? probe.state
+      : probe.success
+        ? 'ok'
+        : 'failed'
+
   return {
     success: probe.success,
     error: typeof probe.error === 'string' ? probe.error : undefined,
     latencyMs: toFiniteNumber(probe.latencyMs) ?? undefined,
+    via: probe.via === 'ssh' || probe.via === 'direct' ? probe.via : undefined,
+    state,
+    checkedAt:
+      typeof probe.checkedAt === 'string' ? probe.checkedAt : undefined,
   }
 }
 

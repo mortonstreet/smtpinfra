@@ -24,7 +24,7 @@ type EnsuredMailboxCommands = ResolvedMailboxCommands & {
 export const DEFAULT_MAILBOX_ADD_COMMAND = '/usr/local/bin/dovecot-add-mailbox'
 export const DEFAULT_MAILBOX_REMOVE_COMMAND =
   '/usr/local/bin/dovecot-remove-mailbox'
-const MAILBOX_HELPER_VERSION = 'smtpinfra-mailbox-helper:v3'
+const MAILBOX_HELPER_VERSION = 'smtpinfra-mailbox-helper:v4'
 
 const DEFAULT_MAILBOX_ADD_COMMAND_CANDIDATES = [
   DEFAULT_MAILBOX_ADD_COMMAND,
@@ -141,9 +141,23 @@ cat > ${DEFAULT_MAILBOX_ADD_COMMAND} <<'SMTPINFRA_ADD_MAILBOX'
 # ${MAILBOX_HELPER_VERSION}
 set -euo pipefail
 email="$1"
+mode="\${2:-}"
 local_part="\${email%@*}"
 domain="\${email#*@}"
-password="$(openssl rand -base64 18 | tr -d '\\n')"
+
+# With --password-stdin the caller supplies the password on stdin so that
+# repairing a mailbox does not rotate credentials out from under downstream
+# systems. It is read from stdin rather than argv so it never appears in ps.
+if [ "$mode" = "--password-stdin" ]; then
+  password="$(cat)"
+  password="\${password%\$'\\n'}"
+  if [ -z "$password" ]; then
+    echo "--password-stdin given but no password was supplied on stdin" >&2
+    exit 2
+  fi
+else
+  password="$(openssl rand -base64 18 | tr -d '\\n')"
+fi
 hash="$(doveadm pw -s SHA512-CRYPT -p "$password")"
 
 lock_file=/var/lock/smtpinfra-mailbox.lock
@@ -347,6 +361,7 @@ async function getSshTarget(serverId: string): Promise<{
 export async function provisionMailbox(
   serverId: string,
   email: string,
+  options: { password?: string } = {},
 ): Promise<string | null> {
   if (!process.env.SSH_PROVISION_PRIVATE_KEY) {
     logger.debug(
@@ -390,10 +405,17 @@ export async function provisionMailbox(
     throw new Error(message)
   }
 
-  const result = await execSsh(
-    target,
-    `sudo ${shellQuote(commands.addCommand)} ${shellQuote(email)}`,
-  )
+  // A supplied password rides in on a heredoc rather than argv so it stays out
+  // of the remote process list.
+  const command = options.password
+    ? [
+        `sudo ${shellQuote(commands.addCommand)} ${shellQuote(email)} --password-stdin <<'SMTPINFRA_MAILBOX_PASSWORD'`,
+        options.password,
+        'SMTPINFRA_MAILBOX_PASSWORD',
+      ].join('\n')
+    : `sudo ${shellQuote(commands.addCommand)} ${shellQuote(email)}`
+
+  const result = await execSsh(target, command)
 
   if (result.code !== 0) {
     const commandOutput = (result.stderr || result.stdout || '').replace(
@@ -429,20 +451,36 @@ export async function provisionMailbox(
  * Deprovision a Dovecot mailbox when an inbox is deleted.
  * Mail directory is archived, not hard-deleted.
  */
+/**
+ * Remove a mailbox from the mail server.
+ *
+ * Throws on failure. Callers must not delete the inbox row unless this
+ * resolves: a mailbox left on the server keeps authenticating and accepting
+ * mail after the operator believes it is gone.
+ *
+ * Returns `skipped` when there is nothing to deprovision against (no SSH key
+ * configured, or the server record is gone), which is a different outcome from
+ * a deprovision that was attempted and failed.
+ */
 export async function deprovisionMailbox(
   serverId: string,
   email: string,
-): Promise<void> {
+): Promise<{ deprovisioned: boolean; skipped?: string }> {
   if (!process.env.SSH_PROVISION_PRIVATE_KEY) {
     logger.debug(
       { serverId, email },
       'SSH_PROVISION_PRIVATE_KEY not set — skipping IMAP mailbox deprovisioning',
     )
-    return
+    return {
+      deprovisioned: false,
+      skipped: 'SSH_PROVISION_PRIVATE_KEY not set',
+    }
   }
 
   const target = await getSshTarget(serverId)
-  if (!target) return
+  if (!target) {
+    return { deprovisioned: false, skipped: 'Server not found' }
+  }
 
   logger.info(
     { serverId, email, host: target.host },
@@ -463,7 +501,14 @@ export async function deprovisionMailbox(
       },
       'Mailbox deprovisioning script could not be located',
     )
-    return
+    throw new Error(
+      [
+        'Mailbox deprovisioning script could not be located on the server',
+        commands.repairError ? `Repair failed: ${commands.repairError}` : null,
+      ]
+        .filter(Boolean)
+        .join('. '),
+    )
   }
 
   const result = await execSsh(
@@ -472,12 +517,23 @@ export async function deprovisionMailbox(
   )
 
   if (result.code !== 0) {
+    const detail = (result.stderr || result.stdout || '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .slice(-6)
+      .join('; ')
     logger.error(
       { serverId, email, stderr: result.stderr, code: result.code },
       'Mailbox deprovisioning failed',
     )
-    return
+    throw new Error(
+      `Mailbox deprovisioning failed${
+        detail ? `: ${detail}` : ` with exit code ${result.code}`
+      }`,
+    )
   }
 
   logger.info({ email, stdout: result.stdout }, 'IMAP mailbox deprovisioned')
+  return { deprovisioned: true }
 }

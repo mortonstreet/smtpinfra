@@ -64,3 +64,39 @@ export const decryptSecret = (encryptedText: string): string => {
 
   return decrypted
 }
+
+/**
+ * Ciphertext produced by `encryptSecret` is `<32 hex iv>:<32 hex tag>:<hex>`.
+ * No human-chosen or generated mailbox password takes that shape, so the
+ * format alone distinguishes encrypted values from legacy plaintext without
+ * needing a marker field or a migration flag day.
+ */
+const ENCRYPTED_SECRET_PATTERN = /^[a-f0-9]{32}:[a-f0-9]{32}:[a-f0-9]*$/i
+
+export const isEncryptedSecret = (value: string): boolean =>
+  ENCRYPTED_SECRET_PATTERN.test(value)
+
+/** Encrypt a value unless it is already ciphertext (safe to call repeatedly). */
+export const encryptSecretOnce = (value: string): string =>
+  isEncryptedSecret(value) ? value : encryptSecret(value)
+
+/**
+ * Decrypt a value that may still be stored as plaintext. Lets encrypted and
+ * legacy rows coexist while the backfill runs.
+ */
+export const decryptSecretIfEncrypted = (value: string): string => {
+  if (!isEncryptedSecret(value)) {
+    return value
+  }
+
+  try {
+    return decryptSecret(value)
+  } catch {
+    // A value that looks encrypted but will not decrypt means the key rotated
+    // or the row was written under a different key. Returning it verbatim
+    // would leak ciphertext into an SMTP AUTH attempt, so fail loudly.
+    throw new Error(
+      'Stored credential could not be decrypted — ENCRYPTION_KEY may have changed since it was written',
+    )
+  }
+}

@@ -424,6 +424,16 @@ export type Log = {
   metadata: Generated<unknown>
   createdAt: Generated<Timestamp>
 }
+export type MailboxAuth = {
+  email: string
+  domain: string
+  serverId: string
+  passwordHash: string
+  maildir: string
+  active: Generated<boolean>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Member = {
   id: string
   organizationId: string
@@ -700,6 +710,7 @@ export type DB = {
   lead_activity: LeadActivity
   list: List
   log: Log
+  mailbox_auth: MailboxAuth
   member: Member
   notification: Notification
   organization: Organization

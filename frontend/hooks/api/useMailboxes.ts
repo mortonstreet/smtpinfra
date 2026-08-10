@@ -26,6 +26,15 @@ export interface ConnectionProbeHealth {
   success: boolean
   error?: string
   latencyMs?: number
+  /**
+   * 'unknown' means the probe could not be carried out (for example the
+   * backend's egress to the submission port is blocked) — it is not evidence
+   * that the mailbox is broken.
+   */
+  state?: 'ok' | 'failed' | 'unknown'
+  /** Which vantage point produced the result. */
+  via?: 'direct' | 'ssh'
+  checkedAt?: string
 }
 
 export interface MailboxWithStats {

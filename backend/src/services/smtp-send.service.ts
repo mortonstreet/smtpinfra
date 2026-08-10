@@ -2,6 +2,7 @@ import nodemailer, { Transporter } from 'nodemailer'
 import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
 import { config } from '@/config'
 import logger from '@/lib/logger'
+import { decryptInboxCredentials } from '@/lib/inbox-credentials'
 
 interface SmtpCredentials {
   host: string
@@ -175,10 +176,11 @@ function createTransporter(credentials: SmtpCredentials): Transporter {
  * Handles both legacy { secure, user, pass } and canonical { encryption, username, password } shapes.
  */
 function parseSmtpCredentials(smtpCredentials: unknown): SmtpCredentials {
+  // Passwords are encrypted at rest; every SMTP path funnels through here, so
+  // this is the one place that needs to unwrap them for transport.
+  const decrypted = decryptInboxCredentials(smtpCredentials)
   const creds =
-    typeof smtpCredentials === 'string'
-      ? JSON.parse(smtpCredentials)
-      : smtpCredentials
+    typeof decrypted === 'string' ? JSON.parse(decrypted) : decrypted
 
   // 'ssl'  → implicit TLS on port 465 (secure: true)
   // 'tls'  → STARTTLS on port 587  (secure: false)

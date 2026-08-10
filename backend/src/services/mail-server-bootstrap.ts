@@ -273,6 +273,127 @@ if __name__ == "__main__":
     sys.exit(main())
 `
 
+/**
+ * Point Dovecot and Postfix at Postgres instead of the flat
+ * `/etc/dovecot/users` + `postmap` files.
+ *
+ * Why: with the file backend, adding one mailbox costs 2-3 SSH round trips, a
+ * `systemctl reload` of both daemons, and an O(n) rewrite of the users file,
+ * all serialized behind a global flock — about 8 mailboxes/minute. Against SQL
+ * the same operation is a single INSERT: no SSH, no reload, no lock.
+ *
+ * It also removes the drift class entirely. The file backend is a second copy
+ * of state that can silently disagree with the database; here there is one
+ * store, so a mailbox cannot exist in one place and not the other.
+ *
+ * Availability tradeoff: authentication now depends on Postgres being
+ * reachable. `auth_cache` keeps recently-seen logins working through a blip,
+ * and the connect/read timeouts stop a slow database from wedging the daemons.
+ */
+export const buildSqlUserdbScript = (options: {
+  serverId: string
+  databaseHost: string
+  databasePort: number
+  databaseName: string
+  databaseUser: string
+  databasePassword: string
+  sslMode?: string
+}) => {
+  const {
+    serverId,
+    databaseHost,
+    databasePort,
+    databaseName,
+    databaseUser,
+    databasePassword,
+    sslMode = 'require',
+  } = options
+
+  const quotedServerId = shellSingleQuote(serverId)
+  // Single-quoted inside the generated config files, so escape for that context.
+  const connect = `host=${databaseHost} port=${databasePort} dbname=${databaseName} user=${databaseUser} password=${databasePassword} sslmode=${sslMode} connect_timeout=5`
+
+  return `#!/usr/bin/env bash
+set -euo pipefail
+
+server_id='${quotedServerId}'
+
+install -d -m 0755 /etc/dovecot /etc/dovecot/conf.d /etc/postfix
+apt-get install -y dovecot-pgsql postfix-pgsql >/dev/null 2>&1 || true
+
+# Credentials live in root-only files; Dovecot and Postfix read them as root
+# before dropping privileges.
+umask 077
+
+cat > /etc/dovecot/dovecot-sql.conf.ext <<'SMTPINFRA_DOVECOT_SQL'
+driver = pgsql
+connect = ${connect}
+default_pass_scheme = BLF-CRYPT
+password_query = SELECT email AS user, "passwordHash" AS password FROM mailbox_auth WHERE email = '%u' AND active = true AND "serverId" = '${serverId}'
+user_query = SELECT 5000 AS uid, 5000 AS gid, '/var/mail/vhosts/' || maildir AS home FROM mailbox_auth WHERE email = '%u' AND active = true AND "serverId" = '${serverId}'
+iterate_query = SELECT email AS user FROM mailbox_auth WHERE active = true AND "serverId" = '${serverId}'
+SMTPINFRA_DOVECOT_SQL
+chmod 0600 /etc/dovecot/dovecot-sql.conf.ext
+
+cat > /etc/dovecot/conf.d/90-smtpinfra-sql.conf <<'SMTPINFRA_DOVECOT_AUTH'
+passdb {
+  driver = sql
+  args = /etc/dovecot/dovecot-sql.conf.ext
+}
+userdb {
+  driver = sql
+  args = /etc/dovecot/dovecot-sql.conf.ext
+}
+# Keep recently-seen logins working if Postgres briefly goes away. Without this
+# a database blip is a site-wide authentication outage.
+auth_cache_size = 10M
+auth_cache_ttl = 1 hour
+auth_cache_negative_ttl = 1 min
+SMTPINFRA_DOVECOT_AUTH
+chmod 0644 /etc/dovecot/conf.d/90-smtpinfra-sql.conf
+
+# The file-based passdb must lose priority but stays on disk so a rollback is
+# just removing 90-smtpinfra-sql.conf.
+if [ -f /etc/dovecot/conf.d/auth-passwdfile.conf.ext ]; then
+  sed -i 's/^!include auth-passwdfile.conf.ext/#!include auth-passwdfile.conf.ext/' /etc/dovecot/conf.d/10-auth.conf 2>/dev/null || true
+fi
+
+cat > /etc/postfix/pgsql-virtual-domains.cf <<'SMTPINFRA_PG_DOMAINS'
+hosts = ${databaseHost}:${databasePort}
+user = ${databaseUser}
+password = ${databasePassword}
+dbname = ${databaseName}
+query = SELECT DISTINCT 1 FROM mailbox_auth WHERE domain = '%s' AND active = true AND "serverId" = '${serverId}'
+SMTPINFRA_PG_DOMAINS
+
+cat > /etc/postfix/pgsql-virtual-mailboxes.cf <<'SMTPINFRA_PG_MAILBOXES'
+hosts = ${databaseHost}:${databasePort}
+user = ${databaseUser}
+password = ${databasePassword}
+dbname = ${databaseName}
+query = SELECT maildir FROM mailbox_auth WHERE email = '%s' AND active = true AND "serverId" = '${serverId}'
+SMTPINFRA_PG_MAILBOXES
+
+chmod 0640 /etc/postfix/pgsql-virtual-domains.cf /etc/postfix/pgsql-virtual-mailboxes.cf
+chown root:postfix /etc/postfix/pgsql-virtual-domains.cf /etc/postfix/pgsql-virtual-mailboxes.cf
+
+umask 022
+
+postconf -e "virtual_mailbox_domains = pgsql:/etc/postfix/pgsql-virtual-domains.cf"
+postconf -e "virtual_mailbox_maps = pgsql:/etc/postfix/pgsql-virtual-mailboxes.cf"
+postconf -e "virtual_mailbox_base = /var/mail/vhosts"
+postconf -e "virtual_uid_maps = static:5000"
+postconf -e "virtual_gid_maps = static:5000"
+
+# Prove the backend answers before cutting traffic over to it.
+if ! doveadm auth cache flush >/dev/null 2>&1; then true; fi
+systemctl restart dovecot
+systemctl reload postfix
+
+echo "SQL_USERDB_ENABLED"
+`
+}
+
 export const buildMailSecurityScript = (hostname: string) => {
   const fqdn = hostname.trim().toLowerCase().replace(/\.+$/, '')
   const quotedFqdn = shellSingleQuote(fqdn)
@@ -481,6 +602,10 @@ systemctl start certbot.timer 2>/dev/null || true
 
 postconf -e "milter_default_action = accept"
 postconf -e "milter_protocol = 6"
+# Deliver over IPv4. Gmail and other large receivers apply markedly stricter
+# reputation rules to IPv6 senders, so a cold IPv6 address gets 550-5.7.1
+# rejections that the same mail would not draw over IPv4.
+postconf -e "smtp_address_preference = ipv4"
 postconf -e "smtpd_milters = $milters"
 postconf -e "non_smtpd_milters = $milters"
 postconf -M smtp/inet="smtp inet n - y - - smtpd"

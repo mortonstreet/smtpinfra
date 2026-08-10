@@ -154,6 +154,10 @@ function getMailboxConnectionHealth(mailbox: MailboxConnectionHealth) {
 
   if (!smtp || !imap) return 'unscanned'
   if (smtp.success && imap.success) return 'healthy'
+  // A probe that could not run says nothing about the mailbox. Counting it as
+  // failing sends operators hunting for a mailbox bug when the checker is what
+  // is broken, so it gets its own bucket.
+  if (smtp.state === 'unknown' || imap.state === 'unknown') return 'unverified'
   return 'failing'
 }
 
@@ -431,6 +435,7 @@ export default function MailboxesPage() {
       {
         healthy: 0,
         failing: 0,
+        unverified: 0,
         unscanned: 0,
         smtpFailed: 0,
         imapFailed: 0,
@@ -448,6 +453,7 @@ export default function MailboxesPage() {
       {
         healthy: 0,
         failing: 0,
+        unverified: 0,
         unscanned: 0,
       },
     )
@@ -1109,7 +1115,7 @@ export default function MailboxesPage() {
 
         {/* Stats */}
         {stats && (
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-5">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
             <StatsCard label="Total Mailboxes" value={stats.totalMailboxes} />
             <StatsCard
               label="SMTP/IMAP Healthy"
@@ -1123,6 +1129,15 @@ export default function MailboxesPage() {
                 overallConnectionHealthCounts.failing > 0
                   ? 'Needs repair before export'
                   : 'No transport failures'
+              }
+            />
+            <StatsCard
+              label="Could Not Verify"
+              value={overallConnectionHealthCounts.unverified}
+              subtext={
+                overallConnectionHealthCounts.unverified > 0
+                  ? 'Probe blocked, not a mailbox fault'
+                  : 'All probes completed'
               }
             />
             <StatsCard

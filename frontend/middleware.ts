@@ -1,4 +1,5 @@
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server'
+import { NextResponse } from 'next/server'
 
 /**
  * Everything under /dashboard requires a Clerk session; the marketing pages,
@@ -22,7 +23,16 @@ const isPublicRoute = createRouteMatcher([
 export default clerkMiddleware(async (auth, request) => {
   if (isPublicRoute(request)) return
 
-  await auth.protect()
+  const { userId } = await auth()
+
+  // Redirect rather than `auth.protect()`, which renders a 404 when the instance
+  // has no Clerk-hosted sign-in page. Sign-in lives at /login here, and that page
+  // already reads `redirect` to return the user where they were headed.
+  if (!userId) {
+    const loginUrl = new URL('/login', request.url)
+    loginUrl.searchParams.set('redirect', request.nextUrl.pathname)
+    return NextResponse.redirect(loginUrl)
+  }
 })
 
 export const config = {

@@ -1,6 +1,9 @@
 import 'dotenv/config'
 import { db } from '@/lib/db'
-import { encryptInboxCredentials } from '@/lib/inbox-credentials'
+import {
+  encryptInboxCredentials,
+  decryptInboxCredentials,
+} from '@/lib/inbox-credentials'
 import { isEncryptedSecret } from '@/lib/secrets'
 
 /**
@@ -8,9 +11,15 @@ import { isEncryptedSecret } from '@/lib/secrets'
  * plaintext. Idempotent — rows already encrypted are skipped, so this is safe
  * to re-run and safe to run while newer writes are already encrypting.
  *
+ * `--decrypt` reverses the backfill. Encrypting the database before the code
+ * that can decrypt it is deployed leaves running services holding ciphertext
+ * they will happily use as a password, so this exists to unwind that state
+ * without waiting on a release.
+ *
  * Usage:
  *   pnpm --filter backend cli:encrypt-inbox-credentials -- --dry-run
  *   pnpm --filter backend cli:encrypt-inbox-credentials
+ *   pnpm --filter backend cli:encrypt-inbox-credentials -- --decrypt
  */
 const readPassword = (value: unknown): string | undefined => {
   if (value == null) return undefined
@@ -33,14 +42,16 @@ const readPassword = (value: unknown): string | undefined => {
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
+  const decrypt = process.argv.includes('--decrypt')
+  const transform = decrypt ? decryptInboxCredentials : encryptInboxCredentials
 
   const inboxes = await db
     .selectFrom('inbox')
     .select(['id', 'email', 'smtpCredentials', 'imapCredentials'])
     .execute()
 
-  let encrypted = 0
-  let alreadyEncrypted = 0
+  let changed = 0
+  let alreadyCorrect = 0
   let noCredentials = 0
   const failures: Array<{ email: string; error: string }> = []
 
@@ -53,16 +64,20 @@ async function main() {
       continue
     }
 
-    const smtpNeeds = smtpPassword ? !isEncryptedSecret(smtpPassword) : false
-    const imapNeeds = imapPassword ? !isEncryptedSecret(imapPassword) : false
+    // Encrypting targets plaintext rows; decrypting targets ciphertext rows.
+    const needsChange = (password: string | undefined) =>
+      password ? isEncryptedSecret(password) === decrypt : false
+
+    const smtpNeeds = needsChange(smtpPassword)
+    const imapNeeds = needsChange(imapPassword)
 
     if (!smtpNeeds && !imapNeeds) {
-      alreadyEncrypted++
+      alreadyCorrect++
       continue
     }
 
     if (dryRun) {
-      encrypted++
+      changed++
       continue
     }
 
@@ -71,23 +86,15 @@ async function main() {
         .updateTable('inbox')
         .set({
           ...(smtpNeeds
-            ? {
-                smtpCredentials: encryptInboxCredentials(
-                  inbox.smtpCredentials,
-                ) as never,
-              }
+            ? { smtpCredentials: transform(inbox.smtpCredentials) as never }
             : {}),
           ...(imapNeeds
-            ? {
-                imapCredentials: encryptInboxCredentials(
-                  inbox.imapCredentials,
-                ) as never,
-              }
+            ? { imapCredentials: transform(inbox.imapCredentials) as never }
             : {}),
         })
         .where('id', '=', inbox.id)
         .execute()
-      encrypted++
+      changed++
     } catch (error) {
       failures.push({
         email: inbox.email,
@@ -99,9 +106,10 @@ async function main() {
   console.log(
     [
       dryRun ? '[dry run]' : '[applied]',
+      decrypt ? 'mode=decrypt' : 'mode=encrypt',
       `total=${inboxes.length}`,
-      `encrypted=${encrypted}`,
-      `alreadyEncrypted=${alreadyEncrypted}`,
+      `${decrypt ? 'decrypted' : 'encrypted'}=${changed}`,
+      `alreadyCorrect=${alreadyCorrect}`,
       `noCredentials=${noCredentials}`,
       `failed=${failures.length}`,
     ].join(' '),

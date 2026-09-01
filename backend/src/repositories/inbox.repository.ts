@@ -675,6 +675,252 @@ function parseConnectionProbe(value: unknown) {
   }
 }
 
+const MAILBOX_IMPAIRMENT_LOOKBACK_DAYS = 7
+
+type MaybeDate = Date | string | null | undefined
+
+type MailboxDeliverabilitySignals = {
+  recentBounceCount: number
+  recentMailDaemonCount: number
+  lastBounceAt?: MaybeDate
+  lastBounceCode?: string | null
+  lastBounceMessage?: string | null
+  lastMailDaemonAt?: MaybeDate
+  lastMailDaemonFromAddress?: string | null
+  lastMailDaemonSubject?: string | null
+  lastMailDaemonPreview?: string | null
+}
+
+type CountLike = number | string | bigint | null
+
+type MailboxDaemonCountRow = {
+  inboxId: string
+  recentMailDaemonCount: CountLike
+  lastMailDaemonAt: MaybeDate
+}
+
+type MailboxDaemonLatestRow = {
+  inboxId: string
+  lastMailDaemonAt: MaybeDate
+  lastMailDaemonFromAddress: string | null
+  lastMailDaemonSubject: string | null
+  lastMailDaemonPreview: string | null
+}
+
+type MailboxBounceCountRow = {
+  inboxId: string
+  recentBounceCount: CountLike
+  lastBounceAt: MaybeDate
+}
+
+type MailboxBounceLatestRow = {
+  inboxId: string
+  lastBounceAt: MaybeDate
+  lastBounceCode: string | null
+  lastBounceMessage: string | null
+}
+
+function toIsoDate(value: MaybeDate): string | undefined {
+  if (!value) return undefined
+  const date = value instanceof Date ? value : new Date(value)
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString()
+}
+
+function latestIsoDate(...values: MaybeDate[]): string | undefined {
+  let latest: Date | null = null
+
+  for (const value of values) {
+    if (!value) continue
+    const date = value instanceof Date ? value : new Date(value)
+    if (Number.isNaN(date.getTime())) continue
+    if (!latest || date > latest) latest = date
+  }
+
+  return latest?.toISOString()
+}
+
+function ensureDeliverabilitySignals(
+  signalsByInboxId: Map<string, MailboxDeliverabilitySignals>,
+  inboxId: string,
+) {
+  let signals = signalsByInboxId.get(inboxId)
+  if (!signals) {
+    signals = {
+      recentBounceCount: 0,
+      recentMailDaemonCount: 0,
+    }
+    signalsByInboxId.set(inboxId, signals)
+  }
+  return signals
+}
+
+function isProbeFailure(probe: ReturnType<typeof parseConnectionProbe>) {
+  return Boolean(probe && !probe.success && probe.state !== 'unknown')
+}
+
+function buildDeliveryImpairment(input: {
+  signals?: MailboxDeliverabilitySignals
+  smtpHealth: ReturnType<typeof parseConnectionProbe>
+  imapHealth: ReturnType<typeof parseConnectionProbe>
+  hasImpairingIssue: boolean
+  issueMessage?: string | null
+}) {
+  if ((input.signals?.recentMailDaemonCount ?? 0) > 0) {
+    return {
+      impaired: true,
+      reason: 'MAILER-DAEMON delivery failure received',
+    }
+  }
+
+  if ((input.signals?.recentBounceCount ?? 0) > 0) {
+    return {
+      impaired: true,
+      reason: 'Recent bounce logged for this inbox',
+    }
+  }
+
+  if (isProbeFailure(input.smtpHealth) || isProbeFailure(input.imapHealth)) {
+    return {
+      impaired: true,
+      reason: 'SMTP/IMAP probe failed from a valid vantage point',
+    }
+  }
+
+  if (input.hasImpairingIssue) {
+    return {
+      impaired: true,
+      reason: input.issueMessage ?? 'Active critical inbox issue',
+    }
+  }
+
+  return {
+    impaired: false,
+    reason: undefined,
+  }
+}
+
+async function getMailboxDeliverabilitySignals(
+  organizationId: string,
+  inboxIds: string[],
+) {
+  const signalsByInboxId = new Map<string, MailboxDeliverabilitySignals>()
+  if (inboxIds.length === 0) return signalsByInboxId
+
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - MAILBOX_IMPAIRMENT_LOOKBACK_DAYS)
+
+  const mailDaemonEvidenceSql = sql`
+    (
+      lower(e."fromAddress") like '%mailer-daemon%'
+      or lower(e."fromAddress") like '%postmaster%'
+      or lower(e."fromAddress") like '%mail delivery subsystem%'
+      or lower(coalesce(e."subject", '')) like any (
+        array[
+          '%undelivered mail returned%',
+          '%delivery status notification%',
+          '%failure notice%',
+          '%mail delivery failed%',
+          '%delivery failure%',
+          '%returned mail%',
+          '%message not delivered%',
+          '%delivery incomplete%'
+        ]
+      )
+      or lower(coalesce(e."bodyPreview", '')) like any (
+        array[
+          '%could not be delivered%',
+          '%delivery has failed%',
+          '%delivery to the following recipient failed%',
+          '%message has been blocked%',
+          '%unsolicited mail%'
+        ]
+      )
+    )
+  `
+
+  const [daemonCounts, latestDaemons, bounceCounts, latestBounces] =
+    await Promise.all([
+      sql<MailboxDaemonCountRow>`
+        select
+          e."inboxId" as "inboxId",
+          count(*)::int as "recentMailDaemonCount",
+          max(e."receivedAt") as "lastMailDaemonAt"
+        from "inbound_email" e
+        where e."organizationId" = ${organizationId}
+          and e."inboxId" = any(${inboxIds}::text[])
+          and e."receivedAt" >= ${cutoff}
+          and ${mailDaemonEvidenceSql}
+        group by e."inboxId"
+      `.execute(db),
+      sql<MailboxDaemonLatestRow>`
+        select distinct on (e."inboxId")
+          e."inboxId" as "inboxId",
+          e."receivedAt" as "lastMailDaemonAt",
+          e."fromAddress" as "lastMailDaemonFromAddress",
+          e."subject" as "lastMailDaemonSubject",
+          e."bodyPreview" as "lastMailDaemonPreview"
+        from "inbound_email" e
+        where e."organizationId" = ${organizationId}
+          and e."inboxId" = any(${inboxIds}::text[])
+          and e."receivedAt" >= ${cutoff}
+          and ${mailDaemonEvidenceSql}
+        order by e."inboxId", e."receivedAt" desc, e."createdAt" desc
+      `.execute(db),
+      sql<MailboxBounceCountRow>`
+        select
+          b."inboxId" as "inboxId",
+          count(*)::int as "recentBounceCount",
+          max(b."createdAt") as "lastBounceAt"
+        from "bounce_log" b
+        where b."organizationId" = ${organizationId}
+          and b."inboxId" = any(${inboxIds}::text[])
+          and b."createdAt" >= ${cutoff}
+        group by b."inboxId"
+      `.execute(db),
+      sql<MailboxBounceLatestRow>`
+        select distinct on (b."inboxId")
+          b."inboxId" as "inboxId",
+          b."createdAt" as "lastBounceAt",
+          b."bounceCode" as "lastBounceCode",
+          b."bounceMessage" as "lastBounceMessage"
+        from "bounce_log" b
+        where b."organizationId" = ${organizationId}
+          and b."inboxId" = any(${inboxIds}::text[])
+          and b."createdAt" >= ${cutoff}
+        order by b."inboxId", b."createdAt" desc
+      `.execute(db),
+    ])
+
+  for (const row of daemonCounts.rows) {
+    const signals = ensureDeliverabilitySignals(signalsByInboxId, row.inboxId)
+    signals.recentMailDaemonCount = Number(row.recentMailDaemonCount) || 0
+    signals.lastMailDaemonAt = row.lastMailDaemonAt
+  }
+
+  for (const row of latestDaemons.rows) {
+    const signals = ensureDeliverabilitySignals(signalsByInboxId, row.inboxId)
+    signals.lastMailDaemonAt = row.lastMailDaemonAt
+    signals.lastMailDaemonFromAddress = row.lastMailDaemonFromAddress
+    signals.lastMailDaemonSubject = row.lastMailDaemonSubject
+    signals.lastMailDaemonPreview = row.lastMailDaemonPreview
+  }
+
+  for (const row of bounceCounts.rows) {
+    const signals = ensureDeliverabilitySignals(signalsByInboxId, row.inboxId)
+    signals.recentBounceCount = Number(row.recentBounceCount) || 0
+    signals.lastBounceAt = row.lastBounceAt
+  }
+
+  for (const row of latestBounces.rows) {
+    const signals = ensureDeliverabilitySignals(signalsByInboxId, row.inboxId)
+    signals.lastBounceAt = row.lastBounceAt
+    signals.lastBounceCode = row.lastBounceCode
+    signals.lastBounceMessage = row.lastBounceMessage
+  }
+
+  return signalsByInboxId
+}
+
 // Get mailboxes with computed stats for the aggregated view
 export const getMailboxesWithStats = async (
   organizationId: string,
@@ -703,6 +949,8 @@ export const getMailboxesWithStats = async (
     dailySent: number | string | bigint | null
     highestIssueSeverity: string | null
     issueMessage: string | null
+    hasImpairingIssue: boolean | null
+    lastIssueAt: Date | null
   }
 
   let inboxes: MailboxStatsRow[]
@@ -751,6 +999,10 @@ export const getMailboxesWithStats = async (
           .as('dailySent'),
         eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
         eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
+        sql<boolean>`coalesce(bool_or("inbox_issue"."severity" in ('error', 'critical')), false)`.as(
+          'hasImpairingIssue',
+        ),
+        sql<Date | null>`max("inbox_issue"."createdAt")`.as('lastIssueAt'),
       ])
       .groupBy([
         'inbox.id',
@@ -817,6 +1069,10 @@ export const getMailboxesWithStats = async (
           .as('dailySent'),
         eb.fn.max(eb.ref('inbox_issue.severity')).as('highestIssueSeverity'),
         eb.fn.max(eb.ref('inbox_issue.message')).as('issueMessage'),
+        sql<boolean>`coalesce(bool_or("inbox_issue"."severity" in ('error', 'critical')), false)`.as(
+          'hasImpairingIssue',
+        ),
+        sql<Date | null>`max("inbox_issue"."createdAt")`.as('lastIssueAt'),
       ])
       .groupBy([
         'inbox.id',
@@ -841,25 +1097,29 @@ export const getMailboxesWithStats = async (
 
   // Fetch latest warmup_stats inboxRate per inbox in one query
   const inboxIds = inboxes.map((i) => i.id)
-  const latestWarmupStats =
-    inboxIds.length > 0
-      ? await db
-          .selectFrom('warmup_stats as ws')
-          .innerJoin(
-            db
-              .selectFrom('warmup_stats')
-              .select((eb) => ['inboxId', eb.fn.max('date').as('maxDate')])
-              .where('inboxId', 'in', inboxIds)
-              .groupBy('inboxId')
-              .as('latest'),
-            (join) =>
-              join
-                .onRef('ws.inboxId', '=', 'latest.inboxId')
-                .onRef('ws.date', '=', 'latest.maxDate'),
-          )
-          .select(['ws.inboxId', 'ws.inboxRate'])
-          .execute()
-      : []
+  const [latestWarmupStats, deliverabilitySignalsByInboxId] = await Promise.all(
+    [
+      inboxIds.length > 0
+        ? db
+            .selectFrom('warmup_stats as ws')
+            .innerJoin(
+              db
+                .selectFrom('warmup_stats')
+                .select((eb) => ['inboxId', eb.fn.max('date').as('maxDate')])
+                .where('inboxId', 'in', inboxIds)
+                .groupBy('inboxId')
+                .as('latest'),
+              (join) =>
+                join
+                  .onRef('ws.inboxId', '=', 'latest.inboxId')
+                  .onRef('ws.date', '=', 'latest.maxDate'),
+            )
+            .select(['ws.inboxId', 'ws.inboxRate'])
+            .execute()
+        : Promise.resolve([]),
+      getMailboxDeliverabilitySignals(organizationId, inboxIds),
+    ],
+  )
 
   const warmupRateByInboxId = new Map(
     latestWarmupStats.map((s) => [s.inboxId, s.inboxRate]),
@@ -885,6 +1145,18 @@ export const getMailboxesWithStats = async (
         : undefined
     const smtpHealth = parseConnectionProbe(connectionHealth.smtp)
     const imapHealth = parseConnectionProbe(connectionHealth.imap)
+    const deliverabilitySignals = deliverabilitySignalsByInboxId.get(inbox.id)
+    const deliveryImpairment = buildDeliveryImpairment({
+      signals: deliverabilitySignals,
+      smtpHealth,
+      imapHealth,
+      hasImpairingIssue: Boolean(inbox.hasImpairingIssue),
+      issueMessage: inbox.issueMessage,
+    })
+    const failedProbeCheckedAt =
+      isProbeFailure(smtpHealth) || isProbeFailure(imapHealth)
+        ? connectionCheckedAt
+        : undefined
     const smartleadDailySent = toFiniteNumber(smartlead.dailySentCount)
     const smartleadDailyLimit = toFiniteNumber(smartlead.messagePerDay)
     const smartleadWarmupReputation = toFiniteNumber(smartlead.warmupReputation)
@@ -972,6 +1244,26 @@ export const getMailboxesWithStats = async (
       smtpHealth,
       imapHealth,
       connectionLastCheckedAt: connectionCheckedAt,
+      recentBounceCount: deliverabilitySignals?.recentBounceCount ?? 0,
+      recentMailDaemonCount: deliverabilitySignals?.recentMailDaemonCount ?? 0,
+      lastBounceAt: toIsoDate(deliverabilitySignals?.lastBounceAt),
+      lastBounceCode: deliverabilitySignals?.lastBounceCode ?? undefined,
+      lastBounceMessage: deliverabilitySignals?.lastBounceMessage ?? undefined,
+      lastMailDaemonAt: toIsoDate(deliverabilitySignals?.lastMailDaemonAt),
+      lastMailDaemonFromAddress:
+        deliverabilitySignals?.lastMailDaemonFromAddress ?? undefined,
+      lastMailDaemonSubject:
+        deliverabilitySignals?.lastMailDaemonSubject ?? undefined,
+      lastMailDaemonPreview:
+        deliverabilitySignals?.lastMailDaemonPreview ?? undefined,
+      deliveryImpaired: deliveryImpairment.impaired,
+      deliveryImpairmentReason: deliveryImpairment.reason,
+      deliveryLastSignalAt: latestIsoDate(
+        deliverabilitySignals?.lastMailDaemonAt,
+        deliverabilitySignals?.lastBounceAt,
+        inbox.hasImpairingIssue ? inbox.lastIssueAt : undefined,
+        failedProbeCheckedAt,
+      ),
     }
   })
 }

@@ -36,6 +36,8 @@ const isOutboundEmail = (organizationId: string) =>
 const isInboundEmail = (organizationId: string) =>
   sql<boolean>`not (${isOutboundEmail(organizationId)})`
 
+const THREAD_DETAIL_EMAIL_LIMIT = 50
+
 type DbErrorLike = {
   code?: unknown
   constraint?: unknown
@@ -623,14 +625,19 @@ export const findEmailByMessageIds = async (
 export const findEmailsByThreadId = async (
   organizationId: string,
   threadId: string,
+  limit: number = THREAD_DETAIL_EMAIL_LIMIT,
 ): Promise<DBInboundEmail[]> => {
-  return db
+  const emails = await db
     .selectFrom('inbound_email')
     .where('organizationId', '=', organizationId)
     .where('threadId', '=', threadId)
-    .orderBy('receivedAt', 'asc')
+    .orderBy('receivedAt', 'desc')
+    .orderBy('createdAt', 'desc')
+    .limit(limit)
     .selectAll()
     .execute()
+
+  return emails.reverse()
 }
 
 export const createEmail = async (

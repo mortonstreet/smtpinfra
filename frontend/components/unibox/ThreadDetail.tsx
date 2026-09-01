@@ -1,8 +1,8 @@
-'use client';
+'use client'
 
-import { useState } from 'react';
-import DOMPurify from 'dompurify';
-import { format } from 'date-fns';
+import { useState } from 'react'
+import DOMPurify from 'dompurify'
+import { format } from 'date-fns'
 import {
   ArrowLeft,
   Star,
@@ -18,28 +18,28 @@ import {
   Flag,
   Archive,
   Trash2,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Skeleton } from '@/components/ui/skeleton';
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
   DropdownMenuSeparator,
-} from '@/components/ui/dropdown-menu';
-import { cn } from '@/lib/utils';
-import { toast } from 'sonner';
-import { useUpdateThread, useUpdateEmail } from '@/hooks/api/useUnibox';
-import { ReplyComposer } from './ReplyComposer';
-import { SnoozeModal } from './SnoozeModal';
-import type { ThreadWithEmails, DBInboundEmail } from '@shared/types/src';
+} from '@/components/ui/dropdown-menu'
+import { cn } from '@/lib/utils'
+import { toast } from 'sonner'
+import { useUpdateThread, useUpdateEmail } from '@/hooks/api/useUnibox'
+import { ReplyComposer } from './ReplyComposer'
+import { SnoozeModal } from './SnoozeModal'
+import type { ThreadWithEmails, DBInboundEmail } from '@shared/types/src'
 
 interface ThreadDetailProps {
-  thread: ThreadWithEmails;
-  loading: boolean;
-  organizationId: string;
-  onBack: () => void;
+  thread: ThreadWithEmails
+  loading: boolean
+  organizationId: string
+  onBack: () => void
 }
 
 export function ThreadDetail({
@@ -48,38 +48,50 @@ export function ThreadDetail({
   organizationId,
   onBack,
 }: ThreadDetailProps) {
-  const [showReplyComposer, setShowReplyComposer] = useState(false);
-  const [showSnoozeModal, setShowSnoozeModal] = useState(false);
-  const updateThread = useUpdateThread(organizationId);
-  const updateEmail = useUpdateEmail(organizationId);
+  const [showReplyComposer, setShowReplyComposer] = useState(false)
+  const [showSnoozeModal, setShowSnoozeModal] = useState(false)
+  const updateThread = useUpdateThread(organizationId)
+  const updateEmail = useUpdateEmail(organizationId)
 
   const handleToggleStar = () => {
     updateThread.mutate({
       threadId: thread.id,
       isStarred: !thread.isStarred,
-    });
-  };
+    })
+  }
 
   const handleToggleImportant = () => {
     updateThread.mutate(
-      { threadId: thread.id, isImportant: !(thread as ThreadWithEmails & { isImportant?: boolean }).isImportant },
+      {
+        threadId: thread.id,
+        isImportant: !(thread as ThreadWithEmails & { isImportant?: boolean })
+          .isImportant,
+      },
       { onSuccess: () => toast.success('Thread updated') },
-    );
-  };
+    )
+  }
 
   const handleArchive = () => {
     updateThread.mutate(
       { threadId: thread.id, isArchived: true },
-      { onSuccess: () => { toast.success('Archived'); } },
-    );
-  };
+      {
+        onSuccess: () => {
+          toast.success('Archived')
+        },
+      },
+    )
+  }
 
   const handleDelete = () => {
     updateThread.mutate(
       { threadId: thread.id, isArchived: true },
-      { onSuccess: () => { toast.success('Conversation removed'); } },
-    );
-  };
+      {
+        onSuccess: () => {
+          toast.success('Conversation removed')
+        },
+      },
+    )
+  }
 
   const handleSnooze = (until: Date) => {
     updateThread.mutate(
@@ -88,20 +100,25 @@ export function ThreadDetail({
         isSnoozed: true,
         snoozeUntil: until.toISOString(),
       },
-      { onSuccess: () => { setShowSnoozeModal(false); toast.success(`Snoozed until ${format(until, 'MMM d, h:mm a')}`); } },
-    );
-  };
+      {
+        onSuccess: () => {
+          setShowSnoozeModal(false)
+          toast.success(`Snoozed until ${format(until, 'MMM d, h:mm a')}`)
+        },
+      },
+    )
+  }
 
   const handleCopyEmail = () => {
-    navigator.clipboard.writeText(thread.contactEmail);
-  };
+    navigator.clipboard.writeText(thread.contactEmail)
+  }
 
   const handleMarkEmailRead = (emailId: string, isRead: boolean) => {
     updateEmail.mutate({
       emailId,
       isRead,
-    });
-  };
+    })
+  }
 
   if (loading) {
     return (
@@ -115,7 +132,7 @@ export function ThreadDetail({
           <Skeleton className="h-48" />
         </div>
       </div>
-    );
+    )
   }
 
   return (
@@ -133,7 +150,11 @@ export function ThreadDetail({
           </Button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-muted-foreground hover:text-foreground gap-1.5"
+              >
                 <MoreHorizontal className="h-4 w-4" />
                 <span className="hidden sm:inline">More</span>
               </Button>
@@ -141,7 +162,10 @@ export function ThreadDetail({
             <DropdownMenuContent align="start">
               <DropdownMenuItem onClick={handleToggleImportant}>
                 <Flag className="mr-2 h-4 w-4" />
-                {(thread as ThreadWithEmails & { isImportant?: boolean }).isImportant ? 'Unmark important' : 'Mark as important'}
+                {(thread as ThreadWithEmails & { isImportant?: boolean })
+                  .isImportant
+                  ? 'Unmark important'
+                  : 'Mark as important'}
               </DropdownMenuItem>
               <DropdownMenuItem onClick={handleArchive}>
                 <Archive className="mr-2 h-4 w-4" />
@@ -180,9 +204,15 @@ export function ThreadDetail({
             className={cn('h-7 w-7', thread.isStarred && 'text-yellow-500')}
             onClick={handleToggleStar}
           >
-            <Star className={cn('h-4 w-4', thread.isStarred && 'fill-current')} />
+            <Star
+              className={cn('h-4 w-4', thread.isStarred && 'fill-current')}
+            />
           </Button>
-          <Button variant="ghost" size="icon" className="h-7 w-7 text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-7 w-7 text-muted-foreground"
+          >
             <Info className="h-4 w-4" />
           </Button>
           <Button
@@ -195,6 +225,13 @@ export function ThreadDetail({
           </Button>
         </div>
       </div>
+
+      {thread.emailsTruncated && (
+        <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-800">
+          Showing latest {thread.emailsLoaded ?? thread.emails.length} of{' '}
+          {thread.emailsTotal ?? thread.emailCount} messages.
+        </div>
+      )}
 
       {/* Activity Timeline */}
       <div className="flex-1 overflow-y-auto overflow-x-hidden">
@@ -223,10 +260,7 @@ export function ThreadDetail({
         />
       ) : (
         <div className="border-t p-4 bg-muted/50">
-          <Button
-            onClick={() => setShowReplyComposer(true)}
-            className="w-full"
-          >
+          <Button onClick={() => setShowReplyComposer(true)} className="w-full">
             <Reply className="mr-2 h-4 w-4" />
             Reply
           </Button>
@@ -239,14 +273,14 @@ export function ThreadDetail({
         onSnooze={handleSnooze}
       />
     </div>
-  );
+  )
 }
 
 interface ActivityItemProps {
-  email: DBInboundEmail;
-  contactEmail: string;
-  onMarkRead: (isRead: boolean) => void;
-  onReply: () => void;
+  email: DBInboundEmail
+  contactEmail: string
+  onMarkRead: (isRead: boolean) => void
+  onReply: () => void
 }
 
 function normalizeEmailAddress(value: string): string {
@@ -256,13 +290,23 @@ function normalizeEmailAddress(value: string): string {
     value
   )
     .trim()
-    .toLowerCase();
+    .toLowerCase()
 }
 
-function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItemProps) {
-  const [expanded, setExpanded] = useState(false);
-  const formattedDate = format(new Date(email.receivedAt), "MMM d, yyyy, h:mm a 'EST'");
-  const isReply = normalizeEmailAddress(email.fromAddress) === normalizeEmailAddress(contactEmail);
+function ActivityItem({
+  email,
+  contactEmail,
+  onMarkRead,
+  onReply,
+}: ActivityItemProps) {
+  const [expanded, setExpanded] = useState(false)
+  const formattedDate = format(
+    new Date(email.receivedAt),
+    "MMM d, yyyy, h:mm a 'EST'",
+  )
+  const isReply =
+    normalizeEmailAddress(email.fromAddress) ===
+    normalizeEmailAddress(contactEmail)
 
   return (
     <div className="py-4 px-4 min-w-0 overflow-hidden">
@@ -278,8 +322,7 @@ function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItem
           </div>
           <div>
             <p className="text-sm text-foreground">
-              {isReply ? 'Received' : 'Sent'}{' '}
-              on {formattedDate}
+              {isReply ? 'Received' : 'Sent'} on {formattedDate}
             </p>
           </div>
         </div>
@@ -289,16 +332,18 @@ function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItem
       <div className="ml-10 rounded-lg border bg-card overflow-hidden min-w-0">
         <button
           onClick={() => {
-            setExpanded(!expanded);
+            setExpanded(!expanded)
             if (!email.isRead) {
-              onMarkRead(true);
+              onMarkRead(true)
             }
           }}
           className="w-full text-left"
         >
           {/* Subject */}
           <div className="px-4 py-3 border-b">
-            <h4 className="font-medium text-foreground">{email.subject || '(No Subject)'}</h4>
+            <h4 className="font-medium text-foreground">
+              {email.subject || '(No Subject)'}
+            </h4>
           </div>
 
           {/* From/To */}
@@ -306,13 +351,18 @@ function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItem
             <div className="flex items-center gap-2 text-sm min-w-0">
               <Mail className="h-4 w-4 text-muted-foreground flex-shrink-0" />
               <span className="font-medium text-foreground truncate flex-shrink-0 max-w-[8rem]">
-                {email.fromAddress.match(/^(.+?)\s*</)?.[1]?.trim() || email.fromAddress.split('@')[0]}
+                {email.fromAddress.match(/^(.+?)\s*</)?.[1]?.trim() ||
+                  email.fromAddress.split('@')[0]}
               </span>
-              <span className="text-muted-foreground truncate">{email.fromAddress.match(/<([^>]+)>/)?.[1] ?? email.fromAddress}</span>
+              <span className="text-muted-foreground truncate">
+                {email.fromAddress.match(/<([^>]+)>/)?.[1] ?? email.fromAddress}
+              </span>
             </div>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <ArrowRight className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-              <span className="text-muted-foreground truncate">To: {email.toAddress}</span>
+              <span className="text-muted-foreground truncate">
+                To: {email.toAddress}
+              </span>
             </div>
           </div>
 
@@ -333,8 +383,36 @@ function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItem
               className="prose prose-sm max-w-none text-foreground break-words overflow-hidden"
               dangerouslySetInnerHTML={{
                 __html: DOMPurify.sanitize(
-                  email.bodyHtml || email.bodyText?.replace(/\n/g, '<br />') || '',
-                  { ALLOWED_TAGS: ['p','br','b','strong','i','em','u','ul','ol','li','a','blockquote','pre','code','span','div','h1','h2','h3','h4','h5','h6'], ALLOWED_ATTR: ['href','target','class'] }
+                  email.bodyHtml ||
+                    email.bodyText?.replace(/\n/g, '<br />') ||
+                    '',
+                  {
+                    ALLOWED_TAGS: [
+                      'p',
+                      'br',
+                      'b',
+                      'strong',
+                      'i',
+                      'em',
+                      'u',
+                      'ul',
+                      'ol',
+                      'li',
+                      'a',
+                      'blockquote',
+                      'pre',
+                      'code',
+                      'span',
+                      'div',
+                      'h1',
+                      'h2',
+                      'h3',
+                      'h4',
+                      'h5',
+                      'h6',
+                    ],
+                    ALLOWED_ATTR: ['href', 'target', 'class'],
+                  },
                 ),
               }}
             />
@@ -347,23 +425,42 @@ function ActivityItem({ email, contactEmail, onMarkRead, onReply }: ActivityItem
             onClick={() => setExpanded(!expanded)}
             className="text-muted-foreground hover:text-muted-foreground"
           >
-            <ChevronDown className={cn('h-5 w-5 transition-transform', expanded && 'rotate-180')} />
+            <ChevronDown
+              className={cn(
+                'h-5 w-5 transition-transform',
+                expanded && 'rotate-180',
+              )}
+            />
           </button>
         </div>
 
         {/* Reply Actions */}
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t bg-muted/50 rounded-b-lg">
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground" onClick={onReply} title="Reply">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground"
+            onClick={onReply}
+            title="Reply"
+          >
             <Reply className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground"
+          >
             <ArrowRight className="h-4 w-4" />
           </Button>
-          <Button variant="ghost" size="icon" className="h-8 w-8 text-muted-foreground">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="h-8 w-8 text-muted-foreground"
+          >
             <MoreHorizontal className="h-4 w-4" />
           </Button>
         </div>
       </div>
     </div>
-  );
+  )
 }

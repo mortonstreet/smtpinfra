@@ -171,6 +171,24 @@ interface LocalSmtpProbeResult {
   error?: string
 }
 
+interface ServerSmtpProbeOverSshResult {
+  success: boolean
+  target: {
+    host: string
+    port: number
+    username?: string
+  }
+  host?: string
+  port: number
+  secure: boolean
+  attempts?: Array<{ host: string; error?: string }>
+  latencyMs?: number
+  tlsEstablished?: boolean
+  authAdvertised?: boolean
+  detail?: string
+  error?: string
+}
+
 interface InboxConnectionProbeResult {
   success: boolean
   latencyMs?: number
@@ -1802,6 +1820,161 @@ fi
   }
 }
 
+const SSH_SERVER_SMTP_REACHABILITY_SCRIPT = `
+import json
+import smtplib
+import ssl
+import sys
+import time
+
+with open(sys.argv[1]) as handle:
+    cfg = json.load(handle)
+
+hosts = cfg["hosts"]
+port = int(cfg["port"])
+secure = bool(cfg.get("secure"))
+require_starttls = bool(cfg.get("requireStarttls"))
+timeout = float(cfg.get("timeoutSeconds", 15))
+
+context = ssl.create_default_context()
+context.check_hostname = False
+context.verify_mode = ssl.CERT_NONE
+
+started = time.time()
+result = {
+    "success": False,
+    "port": port,
+    "secure": secure,
+    "attempts": [],
+}
+
+for host in hosts:
+    client = None
+    attempt = {"host": host}
+    try:
+        if secure:
+            client = smtplib.SMTP_SSL(host, port, timeout=timeout, context=context)
+            result["tlsEstablished"] = True
+        else:
+            client = smtplib.SMTP(host, port, timeout=timeout)
+
+        client.ehlo()
+        if not secure:
+            if client.has_extn("starttls"):
+                client.starttls(context=context)
+                result["tlsEstablished"] = True
+                client.ehlo()
+            elif require_starttls:
+                raise RuntimeError("STARTTLS not advertised")
+            else:
+                result["tlsEstablished"] = False
+
+        result["success"] = True
+        result["host"] = host
+        result["authAdvertised"] = client.has_extn("auth")
+        result["detail"] = "SMTP submission probe succeeded from the mail server via SSH"
+        result["attempts"].append(attempt)
+        break
+    except Exception as exc:
+        attempt["error"] = "{}: {}".format(type(exc).__name__, exc)
+        result["attempts"].append(attempt)
+    finally:
+        if client is not None:
+            try:
+                client.quit()
+            except Exception:
+                pass
+
+if not result["success"]:
+    errors = ["{}: {}".format(item["host"], item.get("error", "failed")) for item in result["attempts"]]
+    result["error"] = "SMTP submission probe failed from the mail server" + (" (tested: " + " | ".join(errors) + ")" if errors else "")
+
+result["latencyMs"] = int((time.time() - started) * 1000)
+print(json.dumps(result))
+`.trim()
+
+async function probeServerSmtpOverSsh(
+  server: ServerRecord,
+  options: {
+    hosts: string[]
+    port: number
+    secure: boolean
+  },
+): Promise<ServerSmtpProbeOverSshResult | null> {
+  if (!config.ssh.provisionPrivateKey || options.hosts.length === 0) {
+    return null
+  }
+
+  const sshConfig = parseSshConfig(server.sshConfig)
+  const target = {
+    host: sshConfig?.host ?? server.ipAddress ?? server.hostname,
+    port: sshConfig?.port ?? 22,
+    username: sshConfig?.username,
+  }
+  const payload = JSON.stringify({
+    hosts: options.hosts,
+    port: options.port,
+    secure: options.secure,
+    requireStarttls: !options.secure && options.port === 587,
+    timeoutSeconds: Math.ceil(config.smtp.connectionTimeout / 1000),
+  })
+  const command = `
+set -eu
+probe_input=$(mktemp)
+probe_script=$(mktemp)
+chmod 600 "$probe_input"
+trap 'rm -f "$probe_input" "$probe_script"' EXIT
+cat > "$probe_input" <<'SMTPINFRA_SERVER_PROBE_INPUT'
+${payload}
+SMTPINFRA_SERVER_PROBE_INPUT
+cat > "$probe_script" <<'SMTPINFRA_SERVER_PROBE_SCRIPT'
+${SSH_SERVER_SMTP_REACHABILITY_SCRIPT}
+SMTPINFRA_SERVER_PROBE_SCRIPT
+python3 "$probe_script" "$probe_input"
+`.trim()
+
+  try {
+    const result = await execSsh(target, command)
+    const parsed = JSON.parse(result.stdout) as {
+      success?: boolean
+      host?: string
+      attempts?: Array<{ host: string; error?: string }>
+      latencyMs?: number
+      tlsEstablished?: boolean
+      authAdvertised?: boolean
+      detail?: string
+      error?: string
+    }
+
+    return {
+      success: Boolean(parsed.success),
+      target,
+      host: parsed.host,
+      port: options.port,
+      secure: options.secure,
+      attempts: parsed.attempts,
+      latencyMs: parsed.latencyMs,
+      tlsEstablished: parsed.tlsEstablished,
+      authAdvertised: parsed.authAdvertised,
+      detail: parsed.detail,
+      error: parsed.success
+        ? undefined
+        : (parsed.error ?? 'SMTP submission probe failed from the mail server'),
+    }
+  } catch (error) {
+    logger.warn(
+      {
+        serverId: server.id,
+        hosts: options.hosts,
+        port: options.port,
+        err: error,
+      },
+      'SSH server SMTP reachability probe failed',
+    )
+    return null
+  }
+}
+
 /**
  * Full SMTP submission probe (TCP + TLS + SASL AUTH) executed *on the mail
  * server itself* over SSH.
@@ -3127,6 +3300,9 @@ export const testServerConnection = async (
   const startTime = Date.now()
   let smtpMetadata: Record<string, unknown> | undefined
   let smtpPort: number | undefined
+  let smtpSecure: boolean | undefined
+  let smtpCandidateHosts: string[] = []
+  let smtpConfiguredHost = ''
 
   try {
     // Parse SMTP config
@@ -3144,6 +3320,8 @@ export const testServerConnection = async (
     ].filter((value, index, values): value is string => {
       return Boolean(value) && values.indexOf(value) === index
     })
+    smtpConfiguredHost = configuredHost
+    smtpCandidateHosts = candidateHosts
 
     if (!smtpConfig || candidateHosts.length === 0) {
       const errorMessage = 'SMTP configuration is missing'
@@ -3177,6 +3355,7 @@ export const testServerConnection = async (
     smtpPort = port
     const secure =
       port === 465 ? true : port === 587 ? false : (smtpConfig.secure ?? false)
+    smtpSecure = secure
     const authUser =
       (smtpConfig.username as string | undefined) ??
       (smtpConfig.user as string | undefined)
@@ -3298,8 +3477,70 @@ export const testServerConnection = async (
     const errorMessage =
       error instanceof Error ? error.message : 'Unknown error'
     const responseTime = Date.now() - startTime
+    const isReachabilityFailure = isSmtpReachabilityError(errorMessage)
+    const serverSmtpProbe =
+      smtpPort && smtpSecure !== undefined && isReachabilityFailure
+        ? await probeServerSmtpOverSsh(server, {
+            hosts: smtpCandidateHosts,
+            port: smtpPort,
+            secure: smtpSecure,
+          })
+        : null
+
+    if (serverSmtpProbe?.success) {
+      const warning =
+        'Backend direct SMTP probe failed, but SMTP submission was verified from the mail server via SSH. This usually means the backend runtime cannot open outbound SMTP submission sockets.'
+      const recoveryMetadata = {
+        ...(smtpMetadata ?? {}),
+        configuredHost: smtpConfiguredHost || null,
+        attemptedHosts: smtpCandidateHosts,
+        backendDirectError: errorMessage,
+        backendSmtpReachable: false,
+        smtpVerifiedFromServer: true,
+        serverSmtpProbe,
+      }
+
+      await serverRepository.updateStatus(
+        organizationId,
+        serverId,
+        'connected',
+        null,
+      )
+
+      await logServerConnectionSafe(organizationId, {
+        serverId,
+        connectionType: 'smtp',
+        status: 'success',
+        responseTime,
+        metadata: recoveryMetadata,
+      })
+
+      await createLog({
+        organizationId,
+        level: 'info',
+        category: 'server',
+        message: `SMTP submission verified for server "${server.name}" from the mail server after backend direct probe failed`,
+        metadata: {
+          serverId,
+          warning,
+          responseTime,
+          serverSmtpProbe,
+          backendDirectError: errorMessage,
+        },
+      })
+
+      return {
+        connected: true,
+        responseTime,
+        smtpReachableExternally: true,
+        smtpReachableLocally: true,
+        provisioningCanContinue: true,
+        warning,
+      }
+    }
+
     const localProbe =
-      smtpPort && isSmtpReachabilityError(errorMessage)
+      smtpPort && isReachabilityFailure
         ? await probeLocalSmtpListener(server, smtpPort)
         : null
     const provisioningCanContinue = Boolean(localProbe?.success)

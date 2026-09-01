@@ -95,6 +95,21 @@ const getMessageIdCandidates = (messageId?: string | null): string[] => {
   return Array.from(values)
 }
 
+const withThreadEmailLoadMeta = (
+  thread: DBEmailThread,
+  emails: DBInboundEmail[],
+): ThreadWithEmails => {
+  const emailsTotal = Number(thread.emailCount) || emails.length
+
+  return {
+    ...thread,
+    emails,
+    emailsLoaded: emails.length,
+    emailsTotal,
+    emailsTruncated: emailsTotal > emails.length,
+  }
+}
+
 const getOrCreateSentThread = async (
   data: RecordSentEmailRequest,
 ): Promise<DBEmailThread> => {
@@ -226,10 +241,7 @@ export const getThread = async (
     request.threadId,
   )
 
-  return {
-    ...thread,
-    emails,
-  }
+  return withThreadEmailLoadMeta(thread, emails)
 }
 
 export const updateThread = async (
@@ -277,10 +289,7 @@ export const updateThread = async (
     request.threadId,
   )
 
-  return {
-    ...thread,
-    emails,
-  }
+  return withThreadEmailLoadMeta(thread, emails)
 }
 
 // ============================================

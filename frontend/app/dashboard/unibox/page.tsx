@@ -1,13 +1,13 @@
-'use client';
+'use client'
 
-import { useState, useCallback } from 'react';
-import { useActiveOrganization } from '@/hooks/useActiveOrganization';
-import { UniboxSidebar } from '@/components/unibox/UniboxSidebar';
-import { ThreadList } from '@/components/unibox/ThreadList';
-import { ThreadDetail } from '@/components/unibox/ThreadDetail';
-import { useThreads, useThread, useUniboxStats } from '@/hooks/api/useUnibox';
-import { useUniboxPusher } from '@/hooks/useUniboxPusher';
-import type { UniboxView, NewEmailPayload } from '@shared/types/src';
+import { useState, useCallback, useEffect } from 'react'
+import { useActiveOrganization } from '@/hooks/useActiveOrganization'
+import { UniboxSidebar } from '@/components/unibox/UniboxSidebar'
+import { ThreadList } from '@/components/unibox/ThreadList'
+import { ThreadDetail } from '@/components/unibox/ThreadDetail'
+import { useThreads, useThread, useUniboxStats } from '@/hooks/api/useUnibox'
+import { useUniboxPusher } from '@/hooks/useUniboxPusher'
+import type { UniboxView, NewEmailPayload } from '@shared/types/src'
 
 const VIEW_TITLES: Record<UniboxView, string> = {
   all: 'All',
@@ -22,28 +22,42 @@ const VIEW_TITLES: Record<UniboxView, string> = {
   reminders: 'Reminders',
   scheduled: 'Scheduled',
   untracked: 'Untracked Replies',
-};
+}
+
+function useDebouncedValue<T>(value: T, delayMs: number) {
+  const [debouncedValue, setDebouncedValue] = useState(value)
+
+  useEffect(() => {
+    const timeoutId = window.setTimeout(() => {
+      setDebouncedValue(value)
+    }, delayMs)
+
+    return () => window.clearTimeout(timeoutId)
+  }, [value, delayMs])
+
+  return debouncedValue
+}
 
 export default function UniboxPage() {
-  const { activeOrganization } = useActiveOrganization();
-  const organizationId = activeOrganization?.id ?? '';
+  const { activeOrganization } = useActiveOrganization()
+  const organizationId = activeOrganization?.id ?? ''
 
-  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
-  const [view, setView] = useState<UniboxView>('inbox');
-  const [inboxFilter, setInboxFilter] = useState<string | undefined>();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [page, setPage] = useState(1);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null)
+  const [view, setView] = useState<UniboxView>('inbox')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [page, setPage] = useState(1)
+  const debouncedSearchQuery = useDebouncedValue(searchQuery, 250).trim()
 
   // Handle new email notification - select the thread
   const handleNewEmail = useCallback((payload: NewEmailPayload) => {
-    setSelectedThreadId(payload.threadId);
-  }, []);
+    setSelectedThreadId(payload.threadId)
+  }, [])
 
   // Real-time notifications via Pusher
   useUniboxPusher({
     organizationId,
     onNewEmail: handleNewEmail,
-  });
+  })
 
   const {
     data: threadsData,
@@ -53,39 +67,44 @@ export default function UniboxPage() {
   } = useThreads({
     organizationId,
     view,
-    inboxId: inboxFilter,
-    search: searchQuery || undefined,
+    search: debouncedSearchQuery || undefined,
     page,
     limit: 20,
-  });
+  })
 
-  const {
-    data: threadData,
-    isLoading: threadLoading,
-  } = useThread(organizationId, selectedThreadId ?? '');
+  const { data: threadData, isLoading: threadLoading } = useThread(
+    organizationId,
+    selectedThreadId ?? '',
+  )
 
-  const { data: statsData } = useUniboxStats(organizationId);
+  const { data: statsData } = useUniboxStats(organizationId)
 
   const handleSelectThread = (threadId: string) => {
-    setSelectedThreadId(threadId);
-  };
+    setSelectedThreadId(threadId)
+  }
 
   const handleBackToList = () => {
-    setSelectedThreadId(null);
-  };
+    setSelectedThreadId(null)
+  }
 
   const handleViewChange = (newView: UniboxView) => {
-    setView(newView);
-    setPage(1);
-    setSelectedThreadId(null);
-  };
+    setView(newView)
+    setPage(1)
+    setSelectedThreadId(null)
+  }
+
+  const handleSearchChange = (query: string) => {
+    setSearchQuery(query)
+    setPage(1)
+    setSelectedThreadId(null)
+  }
 
   if (!organizationId) {
     return (
       <div className="flex h-full items-center justify-center">
         <p className="text-muted-foreground">Please select an organization</p>
       </div>
-    );
+    )
   }
 
   return (
@@ -100,7 +119,9 @@ export default function UniboxPage() {
       </div>
 
       {/* Middle Panel - Thread List */}
-      <div className={`flex-shrink-0 ${selectedThreadId ? 'hidden md:block' : 'block'}`}>
+      <div
+        className={`flex-shrink-0 ${selectedThreadId ? 'hidden md:block' : 'block'}`}
+      >
         <ThreadList
           threads={threadsData?.data ?? []}
           loading={threadsLoading}
@@ -110,14 +131,16 @@ export default function UniboxPage() {
           pagination={threadsData?.pagination}
           onPageChange={setPage}
           searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
+          onSearchChange={handleSearchChange}
           onRefresh={() => refetchThreads()}
           viewTitle={VIEW_TITLES[view]}
         />
       </div>
 
       {/* Right Panel - Thread Detail */}
-      <div className={`flex-1 min-w-0 ${!selectedThreadId ? 'hidden md:flex' : 'flex'}`}>
+      <div
+        className={`flex-1 min-w-0 ${!selectedThreadId ? 'hidden md:flex' : 'flex'}`}
+      >
         {selectedThreadId && threadData ? (
           <ThreadDetail
             thread={threadData}
@@ -143,7 +166,9 @@ export default function UniboxPage() {
                   />
                 </svg>
               </div>
-              <p className="text-foreground font-medium">Select a conversation</p>
+              <p className="text-foreground font-medium">
+                Select a conversation
+              </p>
               <p className="text-sm text-muted-foreground mt-1">
                 Choose a conversation from the list to view details
               </p>
@@ -152,5 +177,5 @@ export default function UniboxPage() {
         )}
       </div>
     </div>
-  );
+  )
 }

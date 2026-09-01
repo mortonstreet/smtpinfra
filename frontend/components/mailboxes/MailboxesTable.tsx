@@ -37,6 +37,9 @@ interface ConnectionProbeHealth {
   success: boolean
   error?: string
   latencyMs?: number
+  state?: 'ok' | 'failed' | 'unknown'
+  via?: 'direct' | 'ssh'
+  checkedAt?: string
 }
 
 export interface MailboxRowData {
@@ -71,6 +74,18 @@ export interface MailboxRowData {
   smtpHealth?: ConnectionProbeHealth | null
   imapHealth?: ConnectionProbeHealth | null
   connectionLastCheckedAt?: string
+  recentBounceCount?: number
+  recentMailDaemonCount?: number
+  lastBounceAt?: string
+  lastBounceCode?: string
+  lastBounceMessage?: string
+  lastMailDaemonAt?: string
+  lastMailDaemonFromAddress?: string
+  lastMailDaemonSubject?: string
+  lastMailDaemonPreview?: string
+  deliveryImpaired?: boolean
+  deliveryImpairmentReason?: string
+  deliveryLastSignalAt?: string
 }
 
 interface MailboxesTableProps {
@@ -129,6 +144,69 @@ function SmartleadRowSyncBadge({ mailbox }: { mailbox: MailboxRowData }) {
       <RefreshCw className={`h-3 w-3 ${isActive ? 'animate-spin' : ''}`} />
       <span className="truncate">{label}</span>
     </span>
+  )
+}
+
+function DeliveryEvidenceBadges({ mailbox }: { mailbox: MailboxRowData }) {
+  const mailDaemonCount = mailbox.recentMailDaemonCount ?? 0
+  const bounceCount = mailbox.recentBounceCount ?? 0
+  const hasMailDaemonEvidence = mailDaemonCount > 0
+  const hasBounceEvidence = bounceCount > 0
+  const hasOnlyComputedImpairment =
+    Boolean(mailbox.deliveryImpaired) &&
+    !hasMailDaemonEvidence &&
+    !hasBounceEvidence
+
+  if (
+    !hasMailDaemonEvidence &&
+    !hasBounceEvidence &&
+    !hasOnlyComputedImpairment
+  ) {
+    return null
+  }
+
+  const mailDaemonTitle = [
+    mailbox.lastMailDaemonSubject,
+    mailbox.lastMailDaemonPreview,
+    mailbox.lastMailDaemonFromAddress,
+  ]
+    .filter(Boolean)
+    .join(' | ')
+
+  const bounceTitle = [mailbox.lastBounceCode, mailbox.lastBounceMessage]
+    .filter(Boolean)
+    .join(' | ')
+
+  return (
+    <>
+      {hasMailDaemonEvidence && (
+        <span
+          title={mailDaemonTitle || mailbox.deliveryImpairmentReason}
+          className="inline-flex max-w-full items-center gap-1 rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[11px] text-destructive"
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          <span className="truncate">MAILER-DAEMON {mailDaemonCount}</span>
+        </span>
+      )}
+      {hasBounceEvidence && (
+        <span
+          title={bounceTitle || mailbox.deliveryImpairmentReason}
+          className="inline-flex max-w-full items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-700"
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          <span className="truncate">Bounce {bounceCount}</span>
+        </span>
+      )}
+      {hasOnlyComputedImpairment && (
+        <span
+          title={mailbox.deliveryImpairmentReason}
+          className="inline-flex max-w-full items-center gap-1 rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] text-amber-700"
+        >
+          <AlertTriangle className="h-3 w-3 shrink-0" />
+          <span className="truncate">Impaired</span>
+        </span>
+      )}
+    </>
   )
 }
 
@@ -418,7 +496,10 @@ function MailboxRow({
               {mailbox.clientName ? ` · ${mailbox.clientName}` : ''}
             </p>
             {(mailbox.smartleadSyncStatus ||
-              mailbox.smartleadCampaignCount != null) && (
+              mailbox.smartleadCampaignCount != null ||
+              mailbox.deliveryImpaired ||
+              (mailbox.recentMailDaemonCount ?? 0) > 0 ||
+              (mailbox.recentBounceCount ?? 0) > 0) && (
               <div className="mt-1 flex max-w-64 flex-wrap items-center gap-1.5">
                 <SmartleadRowSyncBadge mailbox={mailbox} />
                 {mailbox.smartleadCampaignCount != null && (
@@ -427,6 +508,7 @@ function MailboxRow({
                     {mailbox.smartleadCampaignCount === 1 ? '' : 's'}
                   </span>
                 )}
+                <DeliveryEvidenceBadges mailbox={mailbox} />
               </div>
             )}
           </div>
@@ -537,7 +619,7 @@ export function MailboxesTable({
 
   return (
     <div className="overflow-x-auto rounded-lg border bg-card">
-      <table className="w-full min-w-[980px]">
+      <table className="w-full min-w-[1080px]">
         <thead>
           <tr className="border-b bg-muted/50">
             <th className="py-3 px-4 text-left">
@@ -661,11 +743,7 @@ export function BulkActionsBar({
 
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={actionsDisabled}
-            >
+            <Button variant="outline" size="sm" disabled={actionsDisabled}>
               <MoreVertical className="mr-1 h-3 w-3" />
               More actions
               <ChevronDown className="ml-1 h-3 w-3" />
@@ -718,16 +796,10 @@ export function BulkActionsBar({
               Disable warmup
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem
-              onClick={onPause}
-              disabled={actionsDisabled}
-            >
+            <DropdownMenuItem onClick={onPause} disabled={actionsDisabled}>
               Pause sending
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onClick={onResume}
-              disabled={actionsDisabled}
-            >
+            <DropdownMenuItem onClick={onResume} disabled={actionsDisabled}>
               Resume sending
             </DropdownMenuItem>
             <DropdownMenuSeparator />

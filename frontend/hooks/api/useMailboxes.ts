@@ -80,6 +80,18 @@ export interface MailboxWithStats {
   smtpHealth?: ConnectionProbeHealth | null
   imapHealth?: ConnectionProbeHealth | null
   connectionLastCheckedAt?: string
+  recentBounceCount?: number
+  recentMailDaemonCount?: number
+  lastBounceAt?: string
+  lastBounceCode?: string
+  lastBounceMessage?: string
+  lastMailDaemonAt?: string
+  lastMailDaemonFromAddress?: string
+  lastMailDaemonSubject?: string
+  lastMailDaemonPreview?: string
+  deliveryImpaired?: boolean
+  deliveryImpairmentReason?: string
+  deliveryLastSignalAt?: string
 }
 
 export interface WarmupStats {

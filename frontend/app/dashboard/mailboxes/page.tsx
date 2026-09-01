@@ -86,9 +86,33 @@ type ConnectionHealthFilter =
   | 'imap_failed'
   | 'unscanned'
 
+type DeliverabilityHealthFilter =
+  | 'all'
+  | 'impaired'
+  | 'mail_daemon'
+  | 'bounced'
+  | 'clean'
+
+type MailboxConnectionHealthState =
+  | 'healthy'
+  | 'failing'
+  | 'unverified'
+  | 'unscanned'
+
 type MailboxConnectionHealth = Pick<
   MailboxWithStats,
   'smtpHealth' | 'imapHealth'
+>
+
+type MailboxDeliverabilityHealth = Pick<
+  MailboxWithStats,
+  | 'deliveryImpaired'
+  | 'recentBounceCount'
+  | 'recentMailDaemonCount'
+  | 'hasIssue'
+  | 'issueSeverity'
+  | 'smtpHealth'
+  | 'imapHealth'
 >
 
 function StatsCard({
@@ -148,7 +172,9 @@ function bulkRequestFailureMessage(error: unknown) {
   return error instanceof Error ? error.message : 'API request failed'
 }
 
-function getMailboxConnectionHealth(mailbox: MailboxConnectionHealth) {
+function getMailboxConnectionHealth(
+  mailbox: MailboxConnectionHealth,
+): MailboxConnectionHealthState {
   const smtp = mailbox.smtpHealth
   const imap = mailbox.imapHealth
 
@@ -173,12 +199,46 @@ function matchesConnectionHealthFilter(
     return getMailboxConnectionHealth(mailbox) === 'failing'
   }
   if (filter === 'smtp_failed') {
-    return mailbox.smtpHealth ? !mailbox.smtpHealth.success : false
+    return mailbox.smtpHealth
+      ? !mailbox.smtpHealth.success && mailbox.smtpHealth.state !== 'unknown'
+      : false
   }
   if (filter === 'imap_failed') {
-    return mailbox.imapHealth ? !mailbox.imapHealth.success : false
+    return mailbox.imapHealth
+      ? !mailbox.imapHealth.success && mailbox.imapHealth.state !== 'unknown'
+      : false
   }
   return getMailboxConnectionHealth(mailbox) === 'unscanned'
+}
+
+function hasFailedVerifiedProbe(
+  probe: MailboxWithStats['smtpHealth'] | MailboxWithStats['imapHealth'],
+) {
+  return Boolean(probe && !probe.success && probe.state !== 'unknown')
+}
+
+function isActuallyImpaired(mailbox: MailboxDeliverabilityHealth) {
+  return Boolean(
+    mailbox.deliveryImpaired ||
+      (mailbox.recentMailDaemonCount ?? 0) > 0 ||
+      (mailbox.recentBounceCount ?? 0) > 0 ||
+      hasFailedVerifiedProbe(mailbox.smtpHealth) ||
+      hasFailedVerifiedProbe(mailbox.imapHealth) ||
+      (mailbox.hasIssue &&
+        (mailbox.issueSeverity === 'error' ||
+          mailbox.issueSeverity === 'critical')),
+  )
+}
+
+function matchesDeliveryHealthFilter(
+  mailbox: MailboxDeliverabilityHealth,
+  filter: DeliverabilityHealthFilter,
+) {
+  if (filter === 'all') return true
+  if (filter === 'impaired') return isActuallyImpaired(mailbox)
+  if (filter === 'mail_daemon') return (mailbox.recentMailDaemonCount ?? 0) > 0
+  if (filter === 'bounced') return (mailbox.recentBounceCount ?? 0) > 0
+  return !isActuallyImpaired(mailbox)
 }
 
 function ConnectionOperationProgressPanel({
@@ -343,6 +403,8 @@ export default function MailboxesPage() {
   const [warmupFilter, setWarmupFilter] = useState<string>('all')
   const [connectionHealthFilter, setConnectionHealthFilter] =
     useState<ConnectionHealthFilter>('all')
+  const [deliveryHealthFilter, setDeliveryHealthFilter] =
+    useState<DeliverabilityHealthFilter>('all')
   const [clientFilter, setClientFilter] = useState<string>('all')
   const [serverFilter, setServerFilter] = useState<string>('all')
   const [bulkActionPending, setBulkActionPending] = useState<string | null>(
@@ -459,11 +521,63 @@ export default function MailboxesPage() {
     )
   }, [mailboxes])
 
-  const filteredMailboxes = useMemo(() => {
-    return scopedMailboxes.filter((mailbox) =>
-      matchesConnectionHealthFilter(mailbox, connectionHealthFilter),
+  const deliveryHealthCounts = useMemo(() => {
+    return scopedMailboxes.reduce(
+      (counts, mailbox) => {
+        if (isActuallyImpaired(mailbox)) {
+          counts.impaired++
+        } else {
+          counts.clean++
+        }
+        if ((mailbox.recentMailDaemonCount ?? 0) > 0) {
+          counts.mailDaemon++
+        }
+        if ((mailbox.recentBounceCount ?? 0) > 0) {
+          counts.bounced++
+        }
+        return counts
+      },
+      {
+        impaired: 0,
+        mailDaemon: 0,
+        bounced: 0,
+        clean: 0,
+      },
     )
-  }, [connectionHealthFilter, scopedMailboxes])
+  }, [scopedMailboxes])
+
+  const overallDeliveryHealthCounts = useMemo(() => {
+    return (mailboxes ?? []).reduce(
+      (counts, mailbox) => {
+        if (isActuallyImpaired(mailbox)) {
+          counts.impaired++
+        } else {
+          counts.clean++
+        }
+        if ((mailbox.recentMailDaemonCount ?? 0) > 0) {
+          counts.mailDaemon++
+        }
+        if ((mailbox.recentBounceCount ?? 0) > 0) {
+          counts.bounced++
+        }
+        return counts
+      },
+      {
+        impaired: 0,
+        mailDaemon: 0,
+        bounced: 0,
+        clean: 0,
+      },
+    )
+  }, [mailboxes])
+
+  const filteredMailboxes = useMemo(() => {
+    return scopedMailboxes.filter(
+      (mailbox) =>
+        matchesConnectionHealthFilter(mailbox, connectionHealthFilter) &&
+        matchesDeliveryHealthFilter(mailbox, deliveryHealthFilter),
+    )
+  }, [connectionHealthFilter, deliveryHealthFilter, scopedMailboxes])
 
   // Convert to table row data
   const tableData: MailboxRowData[] = useMemo(() => {
@@ -493,6 +607,18 @@ export default function MailboxesPage() {
       smtpHealth: m.smtpHealth,
       imapHealth: m.imapHealth,
       connectionLastCheckedAt: m.connectionLastCheckedAt,
+      recentBounceCount: m.recentBounceCount ?? 0,
+      recentMailDaemonCount: m.recentMailDaemonCount ?? 0,
+      lastBounceAt: m.lastBounceAt,
+      lastBounceCode: m.lastBounceCode,
+      lastBounceMessage: m.lastBounceMessage,
+      lastMailDaemonAt: m.lastMailDaemonAt,
+      lastMailDaemonFromAddress: m.lastMailDaemonFromAddress,
+      lastMailDaemonSubject: m.lastMailDaemonSubject,
+      lastMailDaemonPreview: m.lastMailDaemonPreview,
+      deliveryImpaired: m.deliveryImpaired ?? false,
+      deliveryImpairmentReason: m.deliveryImpairmentReason,
+      deliveryLastSignalAt: m.deliveryLastSignalAt,
     }))
   }, [filteredMailboxes])
   const visibleSelectedIds = useMemo(
@@ -1115,7 +1241,7 @@ export default function MailboxesPage() {
 
         {/* Stats */}
         {stats && (
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-8">
             <StatsCard label="Total Mailboxes" value={stats.totalMailboxes} />
             <StatsCard
               label="SMTP/IMAP Healthy"
@@ -1130,6 +1256,20 @@ export default function MailboxesPage() {
                   ? 'Needs repair before export'
                   : 'No transport failures'
               }
+            />
+            <StatsCard
+              label="Actually Impaired"
+              value={overallDeliveryHealthCounts.impaired}
+              subtext={
+                overallDeliveryHealthCounts.impaired > 0
+                  ? 'Daemon, bounce, or failed probe'
+                  : 'No impairment signals'
+              }
+            />
+            <StatsCard
+              label="MAILER-DAEMON"
+              value={overallDeliveryHealthCounts.mailDaemon}
+              subtext="Last 7 days"
             />
             <StatsCard
               label="Could Not Verify"
@@ -1183,7 +1323,7 @@ export default function MailboxesPage() {
         )}
 
         {/* Filters */}
-        <div className="flex items-center gap-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-4">
           <div className="relative flex-1 max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <input
@@ -1194,7 +1334,7 @@ export default function MailboxesPage() {
               className="w-full pl-10 pr-4 py-2 border border-border rounded-lg bg-background text-sm outline-none focus:ring-2 focus:ring-ring"
             />
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Filter className="h-4 w-4 text-muted-foreground" />
             <select
               value={clientFilter}
@@ -1260,6 +1400,29 @@ export default function MailboxesPage() {
               </option>
             </select>
             <select
+              value={deliveryHealthFilter}
+              onChange={(e) =>
+                setDeliveryHealthFilter(
+                  e.target.value as DeliverabilityHealthFilter,
+                )
+              }
+              className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            >
+              <option value="all">All Delivery</option>
+              <option value="impaired">
+                Actually impaired ({deliveryHealthCounts.impaired})
+              </option>
+              <option value="mail_daemon">
+                MAILER-DAEMON ({deliveryHealthCounts.mailDaemon})
+              </option>
+              <option value="bounced">
+                Bounced ({deliveryHealthCounts.bounced})
+              </option>
+              <option value="clean">
+                No impairment ({deliveryHealthCounts.clean})
+              </option>
+            </select>
+            <select
               value={warmupFilter}
               onChange={(e) => setWarmupFilter(e.target.value)}
               className="border border-border rounded-lg bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
@@ -1298,6 +1461,7 @@ export default function MailboxesPage() {
               {searchQuery ||
               statusFilter !== 'all' ||
               connectionHealthFilter !== 'all' ||
+              deliveryHealthFilter !== 'all' ||
               warmupFilter !== 'all' ||
               clientFilter !== 'all' ||
               serverFilter !== 'all'
@@ -1308,6 +1472,7 @@ export default function MailboxesPage() {
               {searchQuery ||
               statusFilter !== 'all' ||
               connectionHealthFilter !== 'all' ||
+              deliveryHealthFilter !== 'all' ||
               warmupFilter !== 'all' ||
               clientFilter !== 'all' ||
               serverFilter !== 'all'
@@ -1317,6 +1482,7 @@ export default function MailboxesPage() {
             {!searchQuery &&
               statusFilter === 'all' &&
               connectionHealthFilter === 'all' &&
+              deliveryHealthFilter === 'all' &&
               warmupFilter === 'all' &&
               clientFilter === 'all' &&
               serverFilter === 'all' && (

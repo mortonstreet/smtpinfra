@@ -67,15 +67,14 @@ export function getDomainDnsStatusSummary(
 ): { state: DomainDnsStatusState; label: string } {
   const dnsStatus = parseDomainDnsStatus(dnsStatusValue)
   const authRecords = [dnsStatus.spf, dnsStatus.dkim, dnsStatus.dmarc]
-  const allAuthVerified = authRecords.every((record) => record?.verified)
+  const allAuthVerified = authRecords.every(
+    (record) => record?.verified === true,
+  )
   const delegationSatisfied =
     dnsStatus.delegation?.verified !== false &&
     (dnsStatus.delegation?.verified === true || !dnsStatus.delegation)
 
-  if (
-    delegationSatisfied &&
-    (verifiedAt || dnsStatus.publicDnsVerified || allAuthVerified)
-  ) {
+  if (delegationSatisfied && allAuthVerified) {
     return { state: 'verified', label: 'Verified' }
   }
 
@@ -105,6 +104,10 @@ export function getDomainDnsStatusSummary(
 
   if (hasAuthCheck && hasAuthFailure) {
     return { state: 'public_dns_pending', label: 'Public DNS pending' }
+  }
+
+  if (verifiedAt || dnsStatus.publicDnsVerified) {
+    return { state: 'public_dns_pending', label: 'Recheck DNS' }
   }
 
   if (dnsStatus.provisioned) {

@@ -35,6 +35,20 @@ type SmartleadStats = {
   [key: string]: unknown
 }
 
+export type SmartleadMailboxReconciliationSummary = {
+  checkedAt: string
+  scopeClientId: string | null
+  localTotal: number
+  smartleadLiveTotal: number
+  matched: number
+  missingFromSmartlead: number
+  externalOnly: number
+  duplicateSmartleadAccounts: number
+  missingFromSmartleadSample: string[]
+  externalOnlySample: string[]
+  source: 'smartlead_api'
+}
+
 export type SmartleadMailboxSyncRequest = {
   organizationId: string
   clientId?: string | null
@@ -76,6 +90,63 @@ function getTodayDate() {
 
 function getAccountEmail(account: smartleadIntegration.SmartleadEmailAccount) {
   return account.from_email?.trim().toLowerCase()
+}
+
+function summarizeSmartleadMailboxPresence(
+  targets: InboxSyncTarget[],
+  accounts: smartleadIntegration.SmartleadEmailAccount[],
+  checkedAt: string,
+  scopeClientId: string | null,
+) {
+  const accountByEmail = new Map<
+    string,
+    smartleadIntegration.SmartleadEmailAccount
+  >()
+  let duplicateSmartleadAccounts = 0
+
+  for (const account of accounts) {
+    const email = getAccountEmail(account)
+    if (!email) continue
+    if (accountByEmail.has(email)) {
+      duplicateSmartleadAccounts += 1
+      continue
+    }
+    accountByEmail.set(email, account)
+  }
+
+  const localEmails = new Set(
+    targets.map((target) => target.email.toLowerCase()),
+  )
+  const missingInboxes = targets.filter(
+    (target) => !accountByEmail.has(target.email.toLowerCase()),
+  )
+  const externalOnlyAccounts = Array.from(accountByEmail.entries()).filter(
+    ([email]) => !localEmails.has(email),
+  )
+  const summary: SmartleadMailboxReconciliationSummary = {
+    checkedAt,
+    scopeClientId,
+    localTotal: targets.length,
+    smartleadLiveTotal: accountByEmail.size,
+    matched: targets.length - missingInboxes.length,
+    missingFromSmartlead: missingInboxes.length,
+    externalOnly: externalOnlyAccounts.length,
+    duplicateSmartleadAccounts,
+    missingFromSmartleadSample: missingInboxes
+      .slice(0, 25)
+      .map((target) => target.email),
+    externalOnlySample: externalOnlyAccounts
+      .slice(0, 25)
+      .map(([email]) => email),
+    source: 'smartlead_api',
+  }
+
+  return {
+    accountByEmail,
+    missingInboxes,
+    externalOnlyAccounts,
+    summary,
+  }
 }
 
 async function delay(ms: number) {
@@ -173,13 +244,151 @@ async function setSyncState(
   })
 }
 
+async function markInboxMissingFromSmartlead(
+  inbox: InboxSyncTarget,
+  source: SmartleadSyncSource,
+  runId: string,
+  completedAt: string,
+  reconciliation: SmartleadMailboxReconciliationSummary,
+) {
+  const message = 'No matching Smartlead email account'
+  const currentStats = parseObject(inbox.stats) as SmartleadStats
+  const currentWarmupConfig = parseObject(inbox.warmupConfig)
+
+  await inboxRepository.update(inbox.organizationId, inbox.id, {
+    warmupConfig: {
+      ...currentWarmupConfig,
+      provider: 'smartlead',
+      enabled: false,
+      smartleadAccountId: null,
+      smartleadMissing: true,
+    },
+    stats: {
+      ...currentStats,
+      smartlead: {
+        ...parseObject(currentStats.smartlead),
+        accountId: null,
+        email: inbox.email,
+        username: null,
+        clientId: null,
+        accountType: null,
+        campaignCount: null,
+        messagePerDay: null,
+        dailySentCount: null,
+        smtpSuccess: null,
+        imapSuccess: null,
+        smtpFailureError: null,
+        imapFailureError: null,
+        warmupStatus: null,
+        warmupReputation: null,
+        warmupTotalSent: null,
+        warmupSpamCount: null,
+        warmupReplyRate: null,
+        warmupBlockedReason: null,
+        liveAccountMissing: true,
+        lastPresenceCheckedAt: completedAt,
+        reconciliation,
+        sync: buildSyncState(source, runId, 'not_found', {
+          completedAt,
+          error: message,
+          lastPresenceCheckedAt: completedAt,
+        }),
+      },
+    },
+  })
+
+  await inboxRepository.upsertIssue({
+    organizationId: inbox.organizationId,
+    inboxId: inbox.id,
+    type: 'smartlead_not_found',
+    severity: 'warning',
+    message:
+      'Mailbox exists in SMTP INFRA but is not present in Smartlead. It will not warm up or send through Smartlead until it is re-added or archived locally.',
+    details: {
+      source: 'smartlead',
+      runId,
+      email: inbox.email,
+      checkedAt: completedAt,
+      reconciliation,
+    },
+  })
+}
+
+async function markInboxPresentInSmartlead(
+  inbox: InboxSyncTarget,
+  account: smartleadIntegration.SmartleadEmailAccount,
+  source: SmartleadSyncSource,
+  runId: string,
+  checkedAt: string,
+  reconciliation: SmartleadMailboxReconciliationSummary,
+) {
+  const warmupStatus = account.warmup_details?.status ?? null
+  const smartleadWarmupEnabled = warmupStatus
+    ? warmupStatus === 'ACTIVE'
+    : (account.warmup_enabled ?? false)
+  const messagePerDay = Number(account.message_per_day ?? 0)
+  const dailySent = Number(account.daily_sent_count ?? 0)
+  const currentStats = parseObject(inbox.stats) as SmartleadStats
+  const currentWarmupConfig = parseObject(inbox.warmupConfig)
+
+  await inboxRepository.update(inbox.organizationId, inbox.id, {
+    warmupConfig: {
+      ...currentWarmupConfig,
+      provider: 'smartlead',
+      enabled: smartleadWarmupEnabled,
+      smartleadAccountId: account.id,
+      smartleadMissing: false,
+    },
+    stats: {
+      ...currentStats,
+      smartlead: {
+        ...parseObject(currentStats.smartlead),
+        accountId: account.id,
+        email: account.from_email,
+        username: account.username,
+        clientId: account.client_id ?? null,
+        accountType: account.type,
+        campaignCount: Number(account.campaign_count ?? 0),
+        messagePerDay: messagePerDay || null,
+        dailySentCount: dailySent,
+        smtpSuccess: account.is_smtp_success ?? null,
+        imapSuccess: account.is_imap_success ?? null,
+        smtpFailureError: account.smtp_failure_error ?? null,
+        imapFailureError: account.imap_failure_error ?? null,
+        warmupStatus,
+        warmupReputation: parsePercent(
+          account.warmup_details?.warmup_reputation,
+        ),
+        warmupBlockedReason: account.warmup_details?.blocked_reason ?? null,
+        liveAccountMissing: false,
+        lastPresenceCheckedAt: checkedAt,
+        reconciliation,
+        sync: buildSyncState(source, runId, 'synced', {
+          completedAt: checkedAt,
+          lastPresenceCheckedAt: checkedAt,
+          presenceOnly: true,
+        }),
+      },
+    },
+  })
+
+  await inboxRepository.resolveIssuesByType(inbox.organizationId, inbox.id, [
+    'smartlead_not_found',
+  ])
+  await syncConnectionIssues(inbox, account)
+}
+
 export async function prepareSmartleadMailboxSync(
   organizationId: string,
   clientId?: string | null,
   source: SmartleadSyncSource = 'manual',
+  options: { runId?: string; excludeInboxIds?: string[] } = {},
 ) {
-  const runId = randomUUID()
-  const targets = await getTargetInboxes(organizationId, clientId)
+  const runId = options.runId ?? randomUUID()
+  const excluded = new Set(options.excludeInboxIds ?? [])
+  const targets = (await getTargetInboxes(organizationId, clientId)).filter(
+    (inbox) => !excluded.has(inbox.id),
+  )
 
   if (targets.length === 0) {
     return {
@@ -293,6 +502,7 @@ async function syncInboxFromAccount(
   apiKey: string,
   source: SmartleadSyncSource,
   runId: string,
+  reconciliation: SmartleadMailboxReconciliationSummary,
 ) {
   const startedAt = new Date().toISOString()
   await setSyncState(inbox, source, runId, 'syncing', { startedAt })
@@ -366,6 +576,9 @@ async function syncInboxFromAccount(
           account.warmup_details?.total_spam_count ?? warmupSummary.spam_count,
         warmupReplyRate: account.warmup_details?.reply_rate ?? null,
         warmupBlockedReason: account.warmup_details?.blocked_reason ?? null,
+        liveAccountMissing: false,
+        lastPresenceCheckedAt: completedAt,
+        reconciliation,
         lastSyncedAt: completedAt,
         sync: buildSyncState(source, runId, 'synced', {
           startedAt,
@@ -381,6 +594,9 @@ async function syncInboxFromAccount(
   })
 
   await syncConnectionIssues(inbox, account)
+  await inboxRepository.resolveIssuesByType(inbox.organizationId, inbox.id, [
+    'smartlead_not_found',
+  ])
 }
 
 export async function syncSmartleadMailboxData(
@@ -418,11 +634,13 @@ export async function syncSmartleadMailboxData(
   }
 
   const accounts = await smartleadIntegration.listAllEmailAccounts(apiKey)
-  const accountByEmail = new Map(
-    accounts
-      .map((account) => [getAccountEmail(account), account] as const)
-      .filter(([email]) => Boolean(email)),
-  )
+  const { accountByEmail, summary: reconciliation } =
+    summarizeSmartleadMailboxPresence(
+      targets,
+      accounts,
+      new Date().toISOString(),
+      clientId,
+    )
 
   let synced = 0
   let failed = 0
@@ -433,16 +651,26 @@ export async function syncSmartleadMailboxData(
 
     if (!account) {
       missing += 1
-      await setSyncState(inbox, source, runId, 'not_found', {
-        completedAt: new Date().toISOString(),
-        error: 'No matching Smartlead email account',
-      })
+      await markInboxMissingFromSmartlead(
+        inbox,
+        source,
+        runId,
+        new Date().toISOString(),
+        reconciliation,
+      )
       await delay(SMARTLEAD_CALL_SPACING_MS)
       continue
     }
 
     try {
-      await syncInboxFromAccount(inbox, account, apiKey, source, runId)
+      await syncInboxFromAccount(
+        inbox,
+        account,
+        apiKey,
+        source,
+        runId,
+        reconciliation,
+      )
       synced += 1
     } catch (error) {
       failed += 1
@@ -461,7 +689,89 @@ export async function syncSmartleadMailboxData(
     await delay(SMARTLEAD_CALL_SPACING_MS)
   }
 
-  return { runId, status: 'completed', synced, failed, missing }
+  return { runId, status: 'completed', synced, failed, missing, reconciliation }
+}
+
+export async function syncSmartleadMailboxPresence(
+  request: SmartleadMailboxSyncRequest,
+) {
+  const runId = request.runId ?? randomUUID()
+  const source = request.source
+  const clientId = request.clientId ?? null
+  const [apiKey, targets] = await Promise.all([
+    settingsService.getSmartleadApiKeyForClient(
+      request.organizationId,
+      clientId,
+    ),
+    getTargetInboxes(request.organizationId, clientId),
+  ])
+
+  if (!apiKey) {
+    throw new Error('Smartlead integration is not configured for this scope')
+  }
+
+  const checkedAt = new Date().toISOString()
+  const accounts = await smartleadIntegration.listAllEmailAccounts(apiKey)
+  const { accountByEmail, summary: reconciliation } =
+    summarizeSmartleadMailboxPresence(targets, accounts, checkedAt, clientId)
+
+  let synced = 0
+  let failed = 0
+  let missing = 0
+  const missingInboxIds: string[] = []
+
+  for (const inbox of targets) {
+    const account = accountByEmail.get(inbox.email.toLowerCase())
+
+    try {
+      if (!account) {
+        missing += 1
+        missingInboxIds.push(inbox.id)
+        await markInboxMissingFromSmartlead(
+          inbox,
+          source,
+          runId,
+          checkedAt,
+          reconciliation,
+        )
+        continue
+      }
+
+      await markInboxPresentInSmartlead(
+        inbox,
+        account,
+        source,
+        runId,
+        checkedAt,
+        reconciliation,
+      )
+      synced += 1
+    } catch (error) {
+      failed += 1
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'Smartlead presence sync failed'
+      await setSyncState(inbox, source, runId, 'failed', {
+        completedAt: checkedAt,
+        error: message,
+      })
+      logger.error(
+        { error, inboxId: inbox.id, smartleadAccountId: account?.id },
+        'Failed to sync Smartlead mailbox presence',
+      )
+    }
+  }
+
+  return {
+    runId,
+    status: 'completed',
+    synced,
+    failed,
+    missing,
+    missingInboxIds,
+    reconciliation,
+  }
 }
 
 export async function getSmartleadSyncGroups(organizationId?: string) {

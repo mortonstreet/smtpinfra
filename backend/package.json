@@ -27,6 +27,7 @@
     "cli:repair-missing-mailboxes": "node_modules/.bin/tsx cli/repair-missing-mailboxes.ts",
     "cli:encrypt-inbox-credentials": "node_modules/.bin/tsx cli/encrypt-inbox-credentials.ts",
     "cli:reconcile-mailboxes": "node_modules/.bin/tsx cli/reconcile-mailboxes.ts",
+    "cli:reconcile-smartlead-mailboxes": "node_modules/.bin/tsx cli/reconcile-smartlead-mailboxes.ts",
     "cli:setup-mailbox-auth": "node_modules/.bin/tsx cli/setup-mailbox-auth.ts"
   },
   "keywords": [],

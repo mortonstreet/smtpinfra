@@ -959,18 +959,15 @@ function getNestedStatus(value: unknown) {
 
 function isDomainPublicDnsVerified(domain: { dnsStatus?: unknown }) {
   const dnsStatus = parseRecordObject(domain.dnsStatus)
-  const verifiedAt = (domain as { verifiedAt?: unknown }).verifiedAt
   const delegation = getNestedStatus(dnsStatus.delegation)
   const delegationSatisfied =
     Object.keys(delegation).length === 0 || delegation.verified === true
 
   return Boolean(
-    verifiedAt ||
-      dnsStatus.publicDnsVerified === true ||
-      (delegationSatisfied &&
-        getNestedStatus(dnsStatus.spf).verified === true &&
-        getNestedStatus(dnsStatus.dkim).verified === true &&
-        getNestedStatus(dnsStatus.dmarc).verified === true),
+    delegationSatisfied &&
+      getNestedStatus(dnsStatus.spf).verified === true &&
+      getNestedStatus(dnsStatus.dkim).verified === true &&
+      getNestedStatus(dnsStatus.dmarc).verified === true,
   )
 }
 
@@ -8022,12 +8019,23 @@ export const refreshMailboxesSmartleadData = async (
 
   const preparedScopes = []
   for (const scope of scopes) {
+    // Check live Smartlead presence first so missing inboxes are marked
+    // not_found before anything is queued. Only inboxes that still exist in
+    // Smartlead are queued for the detailed per-account sync.
+    const runId = randomUUID()
+    const presence = await smartleadSyncService.syncSmartleadMailboxPresence({
+      organizationId,
+      clientId: scope.clientId ?? null,
+      source: 'manual',
+      runId,
+    })
     const prepared = await smartleadSyncService.prepareSmartleadMailboxSync(
       organizationId,
       scope.clientId ?? null,
       'manual',
+      { runId, excludeInboxIds: presence.missingInboxIds },
     )
-    preparedScopes.push({ ...scope, ...prepared })
+    preparedScopes.push({ ...scope, ...prepared, presence })
   }
 
   for (const prepared of preparedScopes) {
@@ -8044,6 +8052,56 @@ export const refreshMailboxesSmartleadData = async (
     (sum, prepared) => sum + prepared.queuedCount,
     0,
   )
+  const reconciliations = preparedScopes
+    .map((prepared) => prepared.presence.reconciliation)
+    .filter(Boolean)
+  const latestCheckedAt = reconciliations.reduce<string | null>(
+    (latest, reconciliation) => {
+      if (!latest) return reconciliation.checkedAt
+      return new Date(reconciliation.checkedAt) > new Date(latest)
+        ? reconciliation.checkedAt
+        : latest
+    },
+    null,
+  )
+  const smartleadReconciliation =
+    reconciliations.length > 0
+      ? {
+          checkedAt: latestCheckedAt,
+          localTotal: reconciliations.reduce(
+            (sum, reconciliation) => sum + reconciliation.localTotal,
+            0,
+          ),
+          smartleadLiveTotal: reconciliations.reduce(
+            (sum, reconciliation) => sum + reconciliation.smartleadLiveTotal,
+            0,
+          ),
+          matched: reconciliations.reduce(
+            (sum, reconciliation) => sum + reconciliation.matched,
+            0,
+          ),
+          missingFromSmartlead: reconciliations.reduce(
+            (sum, reconciliation) => sum + reconciliation.missingFromSmartlead,
+            0,
+          ),
+          externalOnly: reconciliations.reduce(
+            (sum, reconciliation) => sum + reconciliation.externalOnly,
+            0,
+          ),
+          duplicateSmartleadAccounts: reconciliations.reduce(
+            (sum, reconciliation) =>
+              sum + reconciliation.duplicateSmartleadAccounts,
+            0,
+          ),
+          missingFromSmartleadSample: reconciliations.flatMap(
+            (reconciliation) => reconciliation.missingFromSmartleadSample,
+          ),
+          externalOnlySample: reconciliations.flatMap(
+            (reconciliation) => reconciliation.externalOnlySample,
+          ),
+          source: 'smartlead_api' as const,
+        }
+      : null
 
   return {
     status: queuedCount > 0 ? 'queued' : 'empty',
@@ -8051,6 +8109,7 @@ export const refreshMailboxesSmartleadData = async (
     runIds: preparedScopes.map((prepared) => prepared.runId),
     queuedCount,
     skipAutoUntil: preparedScopes[0]?.skipAutoUntil ?? null,
+    smartleadReconciliation,
   }
 }
 

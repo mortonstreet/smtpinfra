@@ -724,6 +724,23 @@ export default function MailboxesPage() {
       const result = await refreshSmartleadData.mutateAsync({
         clientId: selectedClientId,
       })
+      const reconciliation = result.smartleadReconciliation
+
+      if (reconciliation) {
+        const summary = `${reconciliation.matched} of ${reconciliation.localTotal} local inboxes found in Smartlead (${reconciliation.smartleadLiveTotal} live).`
+        const followUp =
+          result.queuedCount > 0
+            ? ` Refreshing stats for ${result.queuedCount}.`
+            : ''
+        if (reconciliation.missingFromSmartlead > 0) {
+          toast.warning(
+            `${summary} ${reconciliation.missingFromSmartlead} missing from Smartlead.${followUp}`,
+          )
+        } else {
+          toast.success(`${summary}${followUp}`)
+        }
+        return
+      }
 
       if (result.queuedCount === 0) {
         toast.info('No inboxes available for Smartlead refresh')
@@ -1242,7 +1259,15 @@ export default function MailboxesPage() {
         {/* Stats */}
         {stats && (
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4 xl:grid-cols-8">
-            <StatsCard label="Total Mailboxes" value={stats.totalMailboxes} />
+            <StatsCard
+              label="Total Mailboxes"
+              value={stats.totalMailboxes}
+              subtext={
+                stats.smartleadLastCheckedAt
+                  ? `${stats.smartleadMissing} not in Smartlead`
+                  : 'Rows in SMTP INFRA'
+              }
+            />
             <StatsCard
               label="SMTP/IMAP Healthy"
               value={overallConnectionHealthCounts.healthy}
@@ -1295,6 +1320,7 @@ export default function MailboxesPage() {
 
         <SmartleadSyncPanel
           mailboxes={mailboxes ?? []}
+          stats={stats}
           isRefreshing={refreshSmartleadData.isPending}
           onRefresh={handleRefreshSmartleadData}
         />

@@ -1138,6 +1138,9 @@ export const getMailboxesWithStats = async (
     const stats = parseJsonObject(inbox.stats)
     const smartlead = parseJsonObject(stats.smartlead)
     const smartleadSync = parseJsonObject(smartlead.sync)
+    const smartleadMissing =
+      smartlead.liveAccountMissing === true ||
+      smartleadSync.status === 'not_found'
     const connectionHealth = parseJsonObject(stats.connectionHealth)
     const connectionCheckedAt =
       typeof connectionHealth.checkedAt === 'string'
@@ -1164,7 +1167,8 @@ export const getMailboxesWithStats = async (
       typeof smartlead.warmupStatus === 'string'
         ? smartlead.warmupStatus
         : undefined
-    const hasSmartleadSnapshot = Boolean(smartlead.accountId)
+    const hasSmartleadSnapshot =
+      Boolean(smartlead.accountId) && !smartleadMissing
 
     // Use real warmup stats inboxRate when available; null means no data yet
     const rawRate = warmupRateByInboxId.get(inbox.id)
@@ -1192,8 +1196,9 @@ export const getMailboxesWithStats = async (
       clientName: inbox.clientName as string | undefined,
       dailySent: smartleadDailySent ?? (Number(inbox.dailySent) || 0),
       dailyLimit: smartleadDailyLimit ?? sendingLimits?.dailyLimit ?? 100,
-      warmupEnabled:
-        hasSmartleadSnapshot && smartleadWarmupStatus
+      warmupEnabled: smartleadMissing
+        ? false
+        : hasSmartleadSnapshot && smartleadWarmupStatus
           ? smartleadWarmupStatus === 'ACTIVE'
           : (warmupConfig?.enabled ?? false),
       warmupReputation,
@@ -1205,8 +1210,10 @@ export const getMailboxesWithStats = async (
         | 'critical'
         | undefined,
       issueMessage: inbox.issueMessage as string | undefined,
-      smartleadAccountId:
-        toFiniteNumber(smartlead.accountId) ?? warmupConfig?.smartleadAccountId,
+      smartleadAccountId: smartleadMissing
+        ? null
+        : (toFiniteNumber(smartlead.accountId) ??
+          warmupConfig?.smartleadAccountId),
       smartleadLastSyncedAt:
         typeof smartlead.lastSyncedAt === 'string'
           ? smartlead.lastSyncedAt
@@ -1296,6 +1303,33 @@ export const getMailboxesOverviewStats = async (
 
   let warmupEnabled = 0
   const warmupInboxIds: string[] = []
+  let smartleadSynced = 0
+  let smartleadFailed = 0
+  let smartleadQueued = 0
+  let smartleadSyncing = 0
+  let smartleadUnscanned = 0
+  // Per-inbox presence against live Smartlead. These are counted row by row so
+  // they stay correct under any client filter and while a sync is mid-run.
+  let smartleadMatched = 0
+  let smartleadMissing = 0
+  let smartleadPresenceChecked = 0
+  let smartleadLastCheckedAt: string | null = null
+  // Scope-level numbers (live total, Smartlead-only) come from the newest
+  // reconciliation snapshot per Smartlead sync scope. Inboxes in one scope can
+  // briefly carry snapshots from two runs (presence check, then the queued
+  // per-account sync), so keep only the newest per scope rather than summing
+  // every distinct snapshot.
+  const smartleadReconciliationByScope = new Map<
+    string,
+    {
+      checkedAt: string
+      smartleadLiveTotal: number
+      externalOnly: number
+    }
+  >()
+
+  const laterIso = (a: string | null, b: string) =>
+    !a || new Date(b).getTime() > new Date(a).getTime() ? b : a
 
   inboxes.forEach((inbox) => {
     const config = inbox.warmupConfig as {
@@ -1305,7 +1339,106 @@ export const getMailboxesOverviewStats = async (
       warmupEnabled++
       warmupInboxIds.push(inbox.id)
     }
+
+    const stats = parseJsonObject(inbox.stats)
+    const smartlead = parseJsonObject(stats.smartlead)
+    const smartleadSync = parseJsonObject(smartlead.sync)
+    const syncStatus =
+      typeof smartleadSync.status === 'string' ? smartleadSync.status : null
+
+    if (syncStatus === 'synced') {
+      smartleadSynced++
+    } else if (syncStatus === 'failed') {
+      smartleadFailed++
+    } else if (syncStatus === 'queued') {
+      smartleadQueued++
+    } else if (syncStatus === 'syncing') {
+      smartleadSyncing++
+    } else if (syncStatus !== 'not_found') {
+      smartleadUnscanned++
+    }
+
+    const liveAccountMissing = smartlead.liveAccountMissing
+    const presenceCheckedAt =
+      typeof smartlead.lastPresenceCheckedAt === 'string'
+        ? smartlead.lastPresenceCheckedAt
+        : null
+    if (liveAccountMissing === true || syncStatus === 'not_found') {
+      smartleadMissing++
+      smartleadPresenceChecked++
+    } else if (
+      liveAccountMissing === false ||
+      (liveAccountMissing === undefined &&
+        Boolean(smartlead.accountId) &&
+        ['synced', 'queued', 'syncing', 'failed'].includes(syncStatus ?? ''))
+    ) {
+      smartleadMatched++
+      smartleadPresenceChecked++
+    }
+    if (presenceCheckedAt) {
+      smartleadLastCheckedAt = laterIso(
+        smartleadLastCheckedAt,
+        presenceCheckedAt,
+      )
+    }
+
+    const reconciliation = parseJsonObject(smartlead.reconciliation)
+    const checkedAt =
+      typeof reconciliation.checkedAt === 'string'
+        ? reconciliation.checkedAt
+        : null
+    const reconciliationLiveTotal = toFiniteNumber(
+      reconciliation.smartleadLiveTotal,
+    )
+    const reconciliationExternalOnly = toFiniteNumber(
+      reconciliation.externalOnly,
+    )
+
+    if (
+      checkedAt &&
+      reconciliationLiveTotal != null &&
+      reconciliationExternalOnly != null
+    ) {
+      const scopeKey =
+        typeof reconciliation.scopeClientId === 'string'
+          ? reconciliation.scopeClientId
+          : reconciliation.scopeClientId === null
+            ? 'workspace'
+            : inbox.clientId
+              ? `legacy:${inbox.clientId}`
+              : 'workspace'
+      const existing = smartleadReconciliationByScope.get(scopeKey)
+      if (
+        !existing ||
+        new Date(checkedAt).getTime() > new Date(existing.checkedAt).getTime()
+      ) {
+        smartleadReconciliationByScope.set(scopeKey, {
+          checkedAt,
+          smartleadLiveTotal: reconciliationLiveTotal,
+          externalOnly: reconciliationExternalOnly,
+        })
+      }
+      smartleadLastCheckedAt = laterIso(smartleadLastCheckedAt, checkedAt)
+    }
   })
+
+  const smartleadReconciliations = Array.from(
+    smartleadReconciliationByScope.values(),
+  )
+  const smartleadLiveTotal =
+    smartleadReconciliations.length > 0
+      ? smartleadReconciliations.reduce(
+          (sum, reconciliation) => sum + reconciliation.smartleadLiveTotal,
+          0,
+        )
+      : null
+  const smartleadExternalOnly =
+    smartleadReconciliations.length > 0
+      ? smartleadReconciliations.reduce(
+          (sum, reconciliation) => sum + reconciliation.externalOnly,
+          0,
+        )
+      : null
 
   // Count inboxes with active issues
   let issueCount
@@ -1398,5 +1531,15 @@ export const getMailboxesOverviewStats = async (
     withIssues: Number(issueCount?.count ?? 0),
     totalSentToday: Number(todayStats?.totalSent ?? 0),
     avgWarmupReputation,
+    smartleadLiveTotal,
+    smartleadMatched: smartleadPresenceChecked > 0 ? smartleadMatched : null,
+    smartleadMissing,
+    smartleadExternalOnly,
+    smartleadSynced,
+    smartleadFailed,
+    smartleadQueued,
+    smartleadSyncing,
+    smartleadUnscanned,
+    smartleadLastCheckedAt,
   }
 }

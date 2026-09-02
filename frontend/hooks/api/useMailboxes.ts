@@ -160,6 +160,39 @@ interface RefreshSmartleadMailboxesData {
   clientId?: string
 }
 
+export interface SmartleadMailboxReconciliationSummary {
+  checkedAt: string | null
+  scopeClientId?: string | null
+  localTotal: number
+  smartleadLiveTotal: number
+  matched: number
+  missingFromSmartlead: number
+  externalOnly: number
+  duplicateSmartleadAccounts: number
+  missingFromSmartleadSample: string[]
+  externalOnlySample: string[]
+  source: 'smartlead_api'
+}
+
+export interface MailboxesOverviewStats {
+  totalMailboxes: number
+  activeMailboxes: number
+  warmupEnabled: number
+  withIssues: number
+  totalSentToday: number
+  avgWarmupReputation: number | null
+  smartleadLiveTotal: number | null
+  smartleadMatched: number | null
+  smartleadMissing: number
+  smartleadExternalOnly: number | null
+  smartleadSynced: number
+  smartleadFailed: number
+  smartleadQueued: number
+  smartleadSyncing: number
+  smartleadUnscanned: number
+  smartleadLastCheckedAt: string | null
+}
+
 interface TestConnectionResult {
   smtp: {
     success: boolean
@@ -603,17 +636,18 @@ export function useMailboxesStats(clientId?: string) {
   return useQuery({
     queryKey: QUERY_KEYS.mailboxesStats(orgId, clientId),
     queryFn: async () => {
-      const result = await get<{
-        totalMailboxes: number
-        activeMailboxes: number
-        warmupEnabled: number
-        withIssues: number
-        totalSentToday: number
-        avgWarmupReputation: number | null
-      }>(ENDPOINTS.MAILBOXES.STATS(orgId!, clientId))
+      const result = await get<MailboxesOverviewStats>(
+        ENDPOINTS.MAILBOXES.STATS(orgId!, clientId),
+      )
       return result
     },
     enabled: !!orgId,
+    refetchInterval: (query) => {
+      const data = query.state.data as MailboxesOverviewStats | undefined
+      const hasActiveSync =
+        (data?.smartleadQueued ?? 0) > 0 || (data?.smartleadSyncing ?? 0) > 0
+      return hasActiveSync ? 2500 : 15 * 60 * 1000
+    },
   })
 }
 
@@ -908,6 +942,7 @@ export function useRefreshMailboxesSmartleadData() {
         runIds?: string[]
         queuedCount: number
         skipAutoUntil: string | null
+        smartleadReconciliation: SmartleadMailboxReconciliationSummary | null
       }>(ENDPOINTS.MAILBOXES.REFRESH_SMARTLEAD(orgId!), data)
     },
     onSuccess: (_, variables) => {

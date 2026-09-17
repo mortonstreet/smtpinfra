@@ -8,6 +8,7 @@ import {
   buildDnsServerCloudInit,
   DNS_SERVER_FIREWALL_RULES,
 } from '@/services/dns-server-bootstrap'
+import { resolveBuildableServerType } from '@/services/hetzner-capacity.service'
 
 /**
  * Stand up authoritative nameservers that are not mail servers.
@@ -42,103 +43,11 @@ export interface ProvisionedDnsHost {
 }
 
 /**
- * Hetzner rejects every CAX (ARM) type on this account with
- * `422 unsupported location for server type`, in all three EU locations, with
- * either the ARM or the generic image, started or not — while x86 types create
- * fine in the same location seconds later. It is an account entitlement, not
- * availability, and nothing in the API advertises it, so ARM is excluded here
- * rather than discovered at create time.
+ * Only used when a single host is provisioned directly, bypassing the pair
+ * flow that resolves a type from live capacity. Kept in step with what this
+ * account can actually build.
  */
-const USABLE_ARCHITECTURE = 'x86'
-
-/**
- * Pick the cheapest type that can actually be built in every given location.
- *
- * Both of the obvious sources have now been wrong once. `/server_types` lists
- * prices for combinations that cannot be provisioned — cpx11 is priced in fsn1
- * and nbg1 and available in neither. And a datacenter's `available` array is
- * not account-scoped: it lists every CAX type, all of which this account is
- * refused. So availability is treated as necessary but not sufficient, ARM is
- * excluded outright, and the remainder is ordered by real price rather than by
- * a hardcoded guess that goes stale.
- */
-const resolveServerTypeForLocations = async (
-  apiKey: string,
-  locations: string[],
-  preferred?: string,
-): Promise<string> => {
-  const headers = { Authorization: `Bearer ${apiKey}` }
-
-  const [types, datacenters] = await Promise.all([
-    fetch('https://api.hetzner.cloud/v1/server_types?per_page=100', {
-      headers,
-    }).then(
-      (r) =>
-        r.json() as Promise<{
-          server_types: {
-            id: number
-            name: string
-            architecture: string
-            deprecated?: unknown
-            prices: { location: string; price_monthly: { gross: string } }[]
-          }[]
-        }>,
-    ),
-    fetch('https://api.hetzner.cloud/v1/datacenters', { headers }).then(
-      (r) =>
-        r.json() as Promise<{
-          datacenters: {
-            location: { name: string }
-            server_types: { available: number[] }
-          }[]
-        }>,
-    ),
-  ])
-
-  const availableIn = (location: string) =>
-    new Set(
-      datacenters.datacenters
-        .filter((dc) => dc.location.name === location)
-        .flatMap((dc) => dc.server_types.available),
-    )
-
-  const perLocation = locations.map(availableIn)
-  const availableEverywhere = (id: number) =>
-    perLocation.every((set) => set.has(id))
-
-  const monthlyAt = (
-    type: { prices: { location: string; price_monthly: { gross: string } }[] },
-    location: string,
-  ) => {
-    const price = type.prices.find((p) => p.location === location)
-    return price ? Number(price.price_monthly.gross) : Number.POSITIVE_INFINITY
-  }
-
-  const candidates = types.server_types
-    .filter((t) => availableEverywhere(t.id))
-    .filter((t) => t.architecture === USABLE_ARCHITECTURE)
-    .filter((t) => !t.deprecated)
-    .sort((a, b) => monthlyAt(a, locations[0]) - monthlyAt(b, locations[0]))
-
-  if (preferred) {
-    const match = candidates.find((t) => t.name === preferred)
-    if (!match) {
-      throw new Error(
-        `Server type ${preferred} cannot be built in all of ${locations.join(', ')} on this account. Buildable there, cheapest first: ${candidates.map((t) => t.name).join(', ') || 'none'}`,
-      )
-    }
-    return preferred
-  }
-
-  const choice = candidates[0]
-  if (!choice) {
-    throw new Error(
-      `No ${USABLE_ARCHITECTURE} server type is available in all of ${locations.join(', ')}. Pick different locations or pass an explicit serverType.`,
-    )
-  }
-
-  return choice.name
-}
+const DEFAULT_DNS_SERVER_TYPE = 'cpx12'
 
 /**
  * EU by default, and not for cost alone.
@@ -225,7 +134,7 @@ export const provisionDnsHost = async (
 
   const created = await hetzner.createServer(apiKey, {
     name: plan.fqdn.replace(/\./g, '-'),
-    server_type: plan.serverType ?? 'cpx12',
+    server_type: plan.serverType ?? DEFAULT_DNS_SERVER_TYPE,
     image: 'ubuntu-24.04',
     location: plan.location,
     ssh_keys: sshKeyIds,
@@ -342,15 +251,10 @@ export const provisionDnsPair = async (
     throw new Error('Active Hetzner provider not found')
   }
 
-  const serverType = await resolveServerTypeForLocations(
+  const serverType = await resolveBuildableServerType(
     decryptSecret(provider.encryptedApiKey),
     [locationA, locationB],
     options.serverType,
-  )
-
-  logger.info(
-    { serverType, locations: [locationA, locationB] },
-    'Resolved the cheapest buildable server type for both locations',
   )
 
   const shared = {

@@ -1,6 +1,7 @@
 import * as Sentry from '@sentry/nextjs'
+import { isUsableSentryDsn } from '@/lib/sentry-dsn'
 
-if (process.env.NEXT_PUBLIC_SENTRY_DSN) {
+if (isUsableSentryDsn(process.env.NEXT_PUBLIC_SENTRY_DSN)) {
   Sentry.init({
     dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
     environment:

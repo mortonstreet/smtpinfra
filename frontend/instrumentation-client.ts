@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/nextjs'
+import { isUsableSentryDsn } from '@/lib/sentry-dsn'
 import posthog from 'posthog-js'
 
 const isPostHogEnabled = process.env.NEXT_PUBLIC_POSTHOG_ENABLED === 'true'
@@ -8,7 +9,7 @@ const postHogToken =
 const postHogHost =
   process.env.NEXT_PUBLIC_POSTHOG_HOST || 'https://us.i.posthog.com'
 
-if (process.env.NEXT_PUBLIC_SENTRY_DSN) {
+if (isUsableSentryDsn(process.env.NEXT_PUBLIC_SENTRY_DSN)) {
   Sentry.init({
     dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
     environment:

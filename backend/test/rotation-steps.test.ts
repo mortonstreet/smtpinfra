@@ -152,7 +152,8 @@ describe('gate approval is per step', () => {
 
 /** Mirrors the repeat signal that keeps the warmup ramp going. */
 const REPEAT = '__repeatStep'
-const shouldRepeat = (output: Record<string, unknown>) => Boolean(output[REPEAT])
+const shouldRepeat = (output: Record<string, unknown>) =>
+  Boolean(output[REPEAT])
 
 describe('warm repeats until it reaches the ceiling', () => {
   const ceiling = 30
@@ -184,5 +185,53 @@ describe('warm repeats until it reaches the ceiling', () => {
       if (!shouldRepeat(result)) break
     }
     expect(path).toEqual([5, 10, 20, 30])
+  })
+})
+
+/** Mirrors the scoped bounce gate in stepWarm. */
+const mayRamp = (
+  newIpRows: { label: string; ratePct: number }[],
+  ceiling: number,
+) => {
+  if (newIpRows.length === 0) return true
+  const worst = newIpRows.reduce((m, r) => (r.ratePct > m.ratePct ? r : m))
+  return worst.ratePct <= ceiling
+}
+
+describe('warm gates on the new IPs, not the estate', () => {
+  it('allows the first ramp when the new IPs have no history', () => {
+    // The estate is still bouncing at ~39% from the burned IP here. Gating on
+    // that would refuse every ramp forever and strand the estate at 5/day.
+    expect(mayRamp([], 2)).toBe(true)
+  })
+
+  it('refuses when a new IP is itself bouncing', () => {
+    expect(mayRamp([{ label: '1.2.3.4', ratePct: 6 }], 2)).toBe(false)
+  })
+
+  it('refuses on the worst IP, not the average', () => {
+    // Averaging would let a failing IP hide behind a healthy one and keep
+    // ramping it into a block.
+    expect(
+      mayRamp(
+        [
+          { label: '1.2.3.4', ratePct: 0.1 },
+          { label: '5.6.7.8', ratePct: 9 },
+        ],
+        2,
+      ),
+    ).toBe(false)
+  })
+
+  it('allows when every new IP is healthy', () => {
+    expect(
+      mayRamp(
+        [
+          { label: '1.2.3.4', ratePct: 0.4 },
+          { label: '5.6.7.8', ratePct: 1.1 },
+        ],
+        2,
+      ),
+    ).toBe(true)
   })
 })

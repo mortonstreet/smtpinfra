@@ -736,10 +736,28 @@ export const stepWarm = async (ctx: RotationContext): Promise<StepOutput> => {
     windowHours: 24,
   })
 
+  // Scoped to the new IPs, not the whole estate.
+  //
+  // The org-wide rate still contains the burned IP's failures — it was at ~39%
+  // when this rotation was proposed, and the old server keeps bouncing as its
+  // queue drains. Gating on that would refuse every ramp forever and strand
+  // the estate at the opening limit, which is the same silent stall as not
+  // ramping at all. What matters is whether the *new* IPs are healthy.
+  const servers = await targetServers(ctx)
+  const newIps = new Set(servers.map((s) => s.ipAddress))
+  const newIpRows = attribution.ips.filter((row) => newIps.has(row.label))
+
   const ceiling = ctx.constraints.warmupBounceCeilingPct
-  if (attribution.totals.ratePct > ceiling) {
+  const worst = newIpRows.reduce(
+    (max, row) => (row.ratePct > max.ratePct ? row : max),
+    { label: '', ratePct: 0, sends: 0 } as (typeof newIpRows)[number],
+  )
+
+  // No rows means the new IPs have not sent enough to rank yet, which is the
+  // expected state at the first rung and not a reason to refuse.
+  if (newIpRows.length > 0 && worst.ratePct > ceiling) {
     throw new Error(
-      `Refusing to ramp: the estate is bouncing at ${attribution.totals.ratePct.toFixed(1)}%, above the ${ceiling}% ceiling. Raising volume now repeats exactly what burned the previous IP. Resolve the bounces, then re-run this step.`,
+      `Refusing to ramp: ${worst.label} is bouncing at ${worst.ratePct.toFixed(1)}% over ${worst.sends} sends, above the ${ceiling}% ceiling. Raising volume while a new IP is already failing is exactly what burned the previous one.`,
     )
   }
 
@@ -814,7 +832,8 @@ export const stepWarm = async (ctx: RotationContext): Promise<StepOutput> => {
     atCeiling,
     mailboxes: inboxIds.length,
     warmupEnabled: enabled,
-    bounceRatePct: attribution.totals.ratePct,
+    newIpBounceRatePct: newIpRows.length > 0 ? worst.ratePct : null,
+    estateBounceRatePct: attribution.totals.ratePct,
   }
 }
 

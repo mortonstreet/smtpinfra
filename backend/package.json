@@ -33,7 +33,8 @@
     "cli:reconcile-mailboxes": "node_modules/.bin/tsx cli/reconcile-mailboxes.ts",
     "cli:setup-mailbox-auth": "node_modules/.bin/tsx cli/setup-mailbox-auth.ts",
     "cli:provision-dns-pair": "node_modules/.bin/tsx cli/provision-dns-pair.ts",
-    "cli:rotate": "node_modules/.bin/tsx cli/rotate.ts"
+    "cli:rotate": "node_modules/.bin/tsx cli/rotate.ts",
+    "cli:dns-mirror": "node_modules/.bin/tsx cli/dns-mirror.ts"
   },
   "keywords": [],
   "author": "",

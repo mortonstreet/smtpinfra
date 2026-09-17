@@ -5,6 +5,8 @@ import Link from 'next/link'
 import { Page } from '@/components/dashboard/Page'
 import { MetricCardsGrid } from '@/components/dashboard/metrics'
 import { SendingActivityChart } from '@/components/dashboard/charts'
+import { ProviderSpikePanel } from '@/components/dashboard/ProviderSpikePanel'
+import { useActiveOrganization } from '@/hooks/useActiveOrganization'
 import {
   InfrastructureHealthCard,
   WarmupStatusCard,
@@ -21,6 +23,8 @@ import { useClients } from '@/hooks/api/useSettings'
 import { Loader2, Search } from 'lucide-react'
 
 export default function DashboardPage() {
+  const { activeOrganization } = useActiveOrganization()
+  const organizationId = activeOrganization?.id
   const {
     preset,
     start,
@@ -107,6 +111,14 @@ export default function DashboardPage() {
           <>
             {overviewData?.metrics && (
               <MetricCardsGrid metrics={overviewData.metrics} />
+            )}
+
+            {/* Rejection rate per receiving provider, above the generic
+                activity chart: a provider-specific reputation problem is
+                invisible in an aggregate number, and invisible entirely in the
+                sending platform's own reporting. */}
+            {organizationId && (
+              <ProviderSpikePanel organizationId={organizationId} />
             )}
 
             {timelineData?.data && (

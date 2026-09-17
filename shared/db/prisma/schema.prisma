@@ -898,6 +898,10 @@ model InboundEmail {
   isRead         Boolean  @default(false)
   isStarred      Boolean  @default(false)
   isArchived     Boolean  @default(false)
+  /// True when fromAddress is one of the org's own mailboxes. Stored at write
+  /// time because deriving it with lower(fromAddress) IN (SELECT ...) made
+  /// every unibox list and counter a full sequential scan.
+  isOutbound     Boolean  @default(false)
   receivedAt     DateTime
   createdAt      DateTime @default(now())
 
@@ -914,6 +918,9 @@ model InboundEmail {
   @@index([isRead])
   @@index([isArchived])
   @@index([receivedAt])
+  @@index([threadId, receivedAt(sort: Desc), createdAt(sort: Desc)])
+  @@index([organizationId, isOutbound, isArchived, threadId])
+  @@index([organizationId, isOutbound, isArchived, isRead])
   @@map("inbound_email")
 }
 
@@ -947,6 +954,7 @@ model EmailThread {
 
   @@index([organizationId])
   @@index([organizationId, contactEmail])
+  @@index([organizationId, isArchived, lastEmailAt(sort: Desc)])
   @@index([leadId])
   @@index([lastEmailAt])
   @@index([isArchived])

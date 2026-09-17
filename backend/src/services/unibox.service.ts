@@ -189,6 +189,8 @@ export const recordSentEmail = async (
     isRead: true,
     isStarred: false,
     isArchived: false,
+    // Mirrored copy of a message this org sent.
+    isOutbound: true,
     receivedAt: data.receivedAt ?? new Date(),
   })
 
@@ -547,23 +549,31 @@ export const getUniboxStats = async (
   request: GetUniboxStatsRequest,
 ): Promise<UniboxStats> => {
   const stats = await uniboxRepo.getUniboxStats(request.organizationId)
-  const inboxStatsRaw = await uniboxRepo.getInboxStats(request.organizationId)
 
-  const inboxStats: InboxEmailStats[] = inboxStatsRaw.map((s) => ({
-    inboxId: s.inboxId,
-    inboxEmail: s.inboxEmail,
-    totalEmails: s.totalEmails,
-    unreadCount: s.unreadCount,
-    repliesCount: s.repliesCount,
-    sentCount: s.sentCount,
-  }))
-
-  return {
+  const base: UniboxStats = {
     totalUnread: stats.totalUnread,
     totalReplies: stats.totalReplies,
     totalSent: stats.totalSent,
     totalStarred: stats.totalStarred,
-    inboxStats,
+  }
+
+  // The per-mailbox breakdown groups every message the org has ever sent or
+  // received by inbox. It is not used by the unibox sidebar, so it is only
+  // computed when a caller explicitly asks for it.
+  if (!request.includeInboxStats) return base
+
+  const inboxStatsRaw = await uniboxRepo.getInboxStats(request.organizationId)
+
+  return {
+    ...base,
+    inboxStats: inboxStatsRaw.map((s) => ({
+      inboxId: s.inboxId,
+      inboxEmail: s.inboxEmail,
+      totalEmails: s.totalEmails,
+      unreadCount: s.unreadCount,
+      repliesCount: s.repliesCount,
+      sentCount: s.sentCount,
+    })),
   }
 }
 

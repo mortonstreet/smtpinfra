@@ -279,6 +279,12 @@ export type InboundEmail = {
   isRead: Generated<boolean>
   isStarred: Generated<boolean>
   isArchived: Generated<boolean>
+  /**
+   * True when fromAddress is one of the org's own mailboxes. Stored at write
+   * time because deriving it with lower(fromAddress) IN (SELECT ...) made
+   * every unibox list and counter a full sequential scan.
+   */
+  isOutbound: Generated<boolean>
   receivedAt: Timestamp
   createdAt: Generated<Timestamp>
 }

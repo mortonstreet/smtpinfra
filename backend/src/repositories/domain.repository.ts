@@ -284,3 +284,61 @@ export const getDomainsWithInboxCount = async (
 
   return domains
 }
+
+// ============================================
+// Deliverability / burn detection
+// ============================================
+
+export interface DomainBurnRow {
+  domainId: string
+  domainName: string
+  serverId: string
+  serverIp: string
+  sends: number
+  bounces: number
+  spamBlocks: number
+  blocklistBounces: number
+  hardBounces: number
+  lastSpamBlockAt: Date | null
+}
+
+/**
+ * Per-domain delivery evidence over a lookback window.
+ *
+ * Reads `inbound_email` rather than `bounce_log` on purpose: the bounce
+ * pipeline only started writing `bounce_log` in Sept 2026, while the raw DSNs
+ * go back to the start of sending, so this works on day one.
+ */
+export const getDomainBurnSignals = async (
+  organizationId: string,
+  lookbackDays: number = 14,
+): Promise<DomainBurnRow[]> => {
+  const cutoff = new Date()
+  cutoff.setDate(cutoff.getDate() - lookbackDays)
+
+  const result = await sql<DomainBurnRow>`
+    select
+      d."id"          as "domainId",
+      d."name"        as "domainName",
+      s."id"          as "serverId",
+      s."ipAddress"   as "serverIp",
+      count(*) filter (where e."isOutbound" = true)::int as "sends",
+      count(*) filter (where e."isOutbound" = false and (
+        lower(e."fromAddress") like '%mailer-daemon%'
+        or lower(e."fromAddress") like '%postmaster%'
+      ))::int as "bounces",
+      count(*) filter (where e."bodyText" ~* '(unsolicited|\\yspam\\y|5\\.7\\.1|5\\.7\\.26|reputation)')::int as "spamBlocks",
+      count(*) filter (where e."bodyText" ~* '(spamhaus|barracuda|spamcop|sorbs|uceprotect|dnsbl|blocklist|blacklist)')::int as "blocklistBounces",
+      count(*) filter (where e."bodyText" ~* '(user unknown|no such user|5\\.1\\.[01])')::int as "hardBounces",
+      max(e."receivedAt") filter (where e."bodyText" ~* '(unsolicited|5\\.7\\.1|5\\.7\\.26)') as "lastSpamBlockAt"
+    from "domain" d
+    join "inbox" i on i."domainId" = d."id"
+    join "server" s on s."id" = d."serverId"
+    join "inbound_email" e on e."inboxId" = i."id"
+    where d."organizationId" = ${organizationId}
+      and e."receivedAt" >= ${cutoff}
+    group by d."id", d."name", s."id", s."ipAddress"
+  `.execute(db)
+
+  return result.rows
+}

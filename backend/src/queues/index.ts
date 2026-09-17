@@ -7,6 +7,7 @@ export {
   addSmartleadMailboxSync,
   addSmartleadInboxRegistration,
   scheduleRecurringBlacklistCheck,
+  scheduleRecurringDomainDnsCheck,
   scheduleRecurringScoreCalculation,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,

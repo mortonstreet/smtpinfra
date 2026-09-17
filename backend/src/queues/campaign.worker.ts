@@ -209,11 +209,12 @@ const processCampaignBatch = async (event: ProcessCampaignEvent) => {
     const inboxId = await campaignService.getNextInboxForSending(
       event.campaignId,
       settings,
+      campaign.organizationId,
     )
     if (!inboxId) {
       logger.info(
         { campaignId: event.campaignId },
-        'No available inbox (throttling)',
+        'No available inbox (throttled or blocked by the bounce-rate guard)',
       )
       break
     }

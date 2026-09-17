@@ -6,6 +6,11 @@ import logger from '@/lib/logger'
 import Sentry from '@/lib/sentry'
 import { db } from '@/lib/db'
 import * as uniboxRepository from '@/repositories/unibox.repository'
+import {
+  isBounceMessage,
+  parseBounce,
+} from '@/services/bounce-classification.service'
+import { recordBounce } from '@/services/bounce.service'
 import { pushNewEmail, pushThreadUpdated } from '@/clients/pusher.client'
 import type { NewEmailPayload, ThreadUpdatedPayload } from '@shared/types/src'
 import { ImapFlow } from 'imapflow'
@@ -355,6 +360,12 @@ async function processInboxSync(organizationId: string, inboxId: string) {
         : null
 
       const contact = getExternalContact(email, organizationInboxEmails)
+
+      // Store direction at write time so the unibox never has to derive it by
+      // lowercasing fromAddress against the inbox table on every read.
+      const isOutbound = organizationInboxEmails.has(
+        normalizeEmailAddress(email.from),
+      )
       const threadId =
         existingThread?.id ??
         (await createThreadForEmail(
@@ -366,6 +377,15 @@ async function processInboxSync(organizationId: string, inboxId: string) {
 
       // Create preview (first 200 chars of text)
       const bodyPreview = email.text.substring(0, 200).replace(/\s+/g, ' ')
+
+      // A delivery status notification is not a reply. File it as read so it
+      // stays out of the unread inbox, and route it to the bounce pipeline
+      // instead of the lead-reply path.
+      const isBounce = isBounceMessage({
+        fromAddress: email.from,
+        subject: email.subject,
+        bodyText: email.text,
+      })
 
       // Create inbound email record
       const inboundEmail = await uniboxRepository.createEmail({
@@ -382,9 +402,10 @@ async function processInboxSync(organizationId: string, inboxId: string) {
         inReplyTo: email.inReplyTo ?? null,
         campaignId: original?.campaignId ?? null,
         leadId: original?.leadId ?? null,
-        isRead: false,
+        isRead: isBounce,
         isStarred: false,
         isArchived: false,
+        isOutbound,
         receivedAt: email.date,
       })
 
@@ -392,7 +413,25 @@ async function processInboxSync(organizationId: string, inboxId: string) {
       const thread = await uniboxRepository.incrementThreadCounts(
         organizationId,
         threadId,
+        !isBounce,
       )
+
+      if (isBounce) {
+        await recordBounce({
+          organizationId,
+          inboxId,
+          threadId,
+          bounce: parseBounce({
+            fromAddress: email.from,
+            subject: email.subject,
+            bodyText: email.text,
+          }),
+          receivedAt: email.date,
+        })
+
+        // Skip the reply path and the "new email" notification entirely.
+        continue
+      }
 
       // Update lead status and thread leadId if this is a campaign reply
       if (original?.leadId) {

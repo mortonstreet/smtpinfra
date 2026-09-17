@@ -2,6 +2,7 @@ import * as campaignRepository from '@/repositories/campaign.repository'
 import * as spintaxService from './spintax.service'
 import * as smartleadIntegration from '@/integrations/smartlead.integration'
 import * as settingsService from './settings.service'
+import * as sendingGuardService from './sending-guard.service'
 import { db } from '@/lib/db'
 import {
   CampaignStatus,
@@ -821,6 +822,7 @@ export const validateSpintax = (text: string): SpintaxValidationResult => {
 export const getNextInboxForSending = async (
   campaignId: string,
   settings: CampaignSettings,
+  organizationId: string,
 ): Promise<string | null> => {
   const availableInboxes =
     await campaignRepository.getAvailableInboxesForCampaign(campaignId)
@@ -835,11 +837,21 @@ export const getNextInboxForSending = async (
     ])
 
     if (
-      hourlyCount < settings.throttlePerInbox &&
-      dailyCount < settings.dailyLimitPerInbox
+      hourlyCount >= settings.throttlePerInbox ||
+      dailyCount >= settings.dailyLimitPerInbox
     ) {
-      return inboxId
+      continue
     }
+
+    // Volume limits alone do not stop a mailbox whose mail is being rejected.
+    // Refuse to keep sending from an inbox, domain or IP that is bouncing.
+    const guard = await sendingGuardService.canSendFromInbox(
+      organizationId,
+      inboxId,
+    )
+    if (!guard.allowed) continue
+
+    return inboxId
   }
 
   return null

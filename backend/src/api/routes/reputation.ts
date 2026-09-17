@@ -11,6 +11,7 @@ import {
   GetIpReputationHistoryRequestSchema,
   TriggerBlacklistCheckRequestSchema,
   ListDomainHealthRequestSchema,
+  GetDomainBurnRequestSchema,
   GetDomainHealthRequestSchema,
   GetDomainHealthHistoryRequestSchema,
   TriggerDnsCheckRequestSchema,
@@ -178,6 +179,27 @@ router.get(
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listDomainHealths),
+)
+
+// Standing audit of everything that decides inbox placement: PTR, SPF, DKIM
+// key validity, DMARC, Postmaster Tools, IP density, warmup, unsubscribe and
+// tracking domains - checked against live DNS and live sending data.
+router.get(
+  '/:organizationId/deliverability-audit',
+  withClerkAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDeliverabilityAudit),
+)
+
+// Which domains are burned, and whether the cause is the domain or the IP
+// it shares with every other domain on the server.
+router.get(
+  '/:organizationId/domains/burn',
+  withClerkAuth,
+  validateAndMerge(GetDomainBurnRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDomainBurn),
 )
 
 router.get(

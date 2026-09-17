@@ -282,10 +282,35 @@ async function defaultMailboxCommandsNeedRepair(
   return result.code !== 0
 }
 
+/**
+ * Resolved helper paths, per host, for the life of the process.
+ *
+ * Locating the mailbox helpers costs three SSH round trips — one per candidate
+ * path, plus a version check — and the answer cannot change while a process
+ * runs. Without this, creating 360 mailboxes pays that cost 360 times: four
+ * connections per mailbox at roughly three seconds of handshake each, which is
+ * most of the ~2 minutes per mailbox observed on a real run and projected to
+ * about eleven hours for the estate.
+ *
+ * Only fully resolved, repair-free results are cached. A host that needed
+ * repair, or whose helpers could not be found, is looked at again next time
+ * rather than having a bad answer pinned for the rest of the run.
+ */
+const resolvedMailboxCommands = new Map<string, ResolvedMailboxCommands>()
+
+const mailboxCommandCacheKey = (target: SshTarget) =>
+  `${target.host}:${target.port ?? 22}`
+
 export async function ensureMailboxProvisioningCommands(
   target: SshTarget,
   sshConfig: ServerSshConfig | null,
 ): Promise<EnsuredMailboxCommands> {
+  const cacheKey = mailboxCommandCacheKey(target)
+  const cached = resolvedMailboxCommands.get(cacheKey)
+  if (cached) {
+    return { ...cached, repaired: false }
+  }
+
   const initial = await resolveMailboxProvisioningCommands(target, sshConfig)
   const needsRepair =
     initial.addCommand && initial.removeCommand
@@ -293,6 +318,7 @@ export async function ensureMailboxProvisioningCommands(
       : true
 
   if (initial.addCommand && initial.removeCommand && !needsRepair) {
+    resolvedMailboxCommands.set(cacheKey, initial)
     return { ...initial, repaired: false }
   }
 
@@ -315,6 +341,13 @@ export async function ensureMailboxProvisioningCommands(
   }
 
   const repaired = await resolveMailboxProvisioningCommands(target, sshConfig)
+
+  // Cache the post-repair answer too. A host that needed its helpers installed
+  // does not need them installed again for the next 29 mailboxes on it.
+  if (repaired.addCommand && repaired.removeCommand) {
+    resolvedMailboxCommands.set(cacheKey, repaired)
+  }
+
   return {
     ...repaired,
     repaired: Boolean(repaired.addCommand && repaired.removeCommand),

@@ -165,10 +165,7 @@ const withDbRetry = async <T>(run: () => Promise<T>): Promise<T> => {
 
       if (!transient || attempt === 4) throw error
 
-      logger.warn(
-        { attempt, err: error },
-        'Transient database fault; retrying',
-      )
+      logger.warn({ attempt, err: error }, 'Transient database fault; retrying')
       await new Promise((resolve) => setTimeout(resolve, attempt * 2000))
     }
   }

@@ -565,6 +565,25 @@ export async function createFirewall(
   }
 }
 
+/**
+ * Find a firewall by exact name.
+ *
+ * Hetzner enforces uniqueness on firewall names, so a leftover from a failed
+ * run is not an inert artifact — it is a permanent block on every retry that
+ * derives the same name.
+ */
+export async function findFirewallByName(
+  apiKey: string,
+  name: string,
+): Promise<HetznerFirewall | null> {
+  const response = await apiRequest<{ firewalls?: HetznerFirewall[] }>(
+    apiKey,
+    `/firewalls?name=${encodeURIComponent(name)}`,
+  )
+
+  return response.firewalls?.find((firewall) => firewall.name === name) ?? null
+}
+
 export async function createMailFirewall(
   apiKey: string,
   name: string,
@@ -608,13 +627,47 @@ export async function createMailFirewall(
       ...(missingRules.length > 0 ? { missingRules } : {}),
     }
   } catch (error) {
-    logger.warn({ error, serverId }, 'Hetzner firewall setup failed')
+    const message =
+      error instanceof Error ? error.message : 'Hetzner firewall setup failed'
+
+    // Firewall names are unique per project, and this name is derived from the
+    // server name, which a rotation generates deterministically (mail-1,
+    // mail-2...). A provisioning failure rolls the *server* back but leaves
+    // its firewall, so the next attempt asks for a name that already exists
+    // and gets 409 — and every attempt after that does too. Left unhandled,
+    // one failed run blocks the plan permanently.
+    //
+    // Adopting the existing firewall is safe because the rules are then set
+    // explicitly rather than assumed: whatever it was left holding, it ends up
+    // holding the mail ruleset and attached to this server.
+    if (message.includes('uniqueness_error') || message.includes('already used')) {
+      try {
+        const existing = await findFirewallByName(apiKey, name)
+        if (existing?.id) {
+          await setMailFirewallRules(apiKey, existing.id)
+          await applyFirewallToServer(apiKey, existing.id, serverId)
+
+          logger.info(
+            { serverId, firewallId: existing.id, name },
+            'Adopted an existing Hetzner firewall left by an earlier run',
+          )
+
+          return { id: existing.id, rules: MAIL_SERVER_FIREWALL_RULES }
+        }
+      } catch (adoptError) {
+        logger.warn(
+          { err: adoptError, serverId, name },
+          'Could not adopt the existing Hetzner firewall',
+        )
+      }
+    }
+
+    // `err`, not `error`: pino serializes the former and renders the latter as
+    // an empty object, which is how this failure stayed invisible.
+    logger.warn({ err: error, serverId, name }, 'Hetzner firewall setup failed')
     return {
       rules: MAIL_SERVER_FIREWALL_RULES,
-      warning:
-        error instanceof Error
-          ? error.message
-          : 'Hetzner firewall setup failed',
+      warning: message,
     }
   }
 }

@@ -419,7 +419,13 @@ export const runRotationPlan = async (
         .where('id', '=', planId)
         .execute()
 
-      logger.error({ planId, step: spec.step, error }, 'Rotation step failed')
+      // `err`, not `error`: pino has a serializer for the former and renders
+      // the latter as `error: {}`, which is how a firewall name collision
+      // spent two provisioning runs looking like an empty object.
+      logger.error(
+        { planId, step: spec.step, err: error, message },
+        'Rotation step failed',
+      )
       break
     }
   }

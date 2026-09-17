@@ -40,6 +40,16 @@ if (!isValidUrl(process.env.REDIS_URL)) {
 // eventually kills a long-running CLI for.
 process.env.SMTPINFRA_CLI = '1'
 
+// The server talks to Postgres from inside the same network; these CLIs talk
+// to the Supabase pooler across the internet, where the handshake alone
+// regularly takes 2-3s and occasionally longer. The 5s default then fails
+// intermittently with "Connection terminated due to connection timeout",
+// which reads like an outage rather than a too-tight timeout, and kills
+// multi-hour runs partway through.
+if (!process.env.DB_CONNECTION_TIMEOUT_MS) {
+  process.env.DB_CONNECTION_TIMEOUT_MS = '20000'
+}
+
 const main = async () => {
   const { db } = await import('@/lib/db')
   const hetzner = await import('@/integrations/hetzner.integration')

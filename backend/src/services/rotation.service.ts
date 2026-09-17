@@ -262,8 +262,19 @@ export const getRotationPlan = async (
     .orderBy('sequence')
     .execute()
 
+  // 'running' counts as next, not as in-progress.
+  //
+  // A step is only 'running' while a process is executing it, so finding one
+  // here means that process died — the OS killed it, the machine slept, the
+  // terminal closed. That step is exactly the one that needs running, but
+  // treating it as active made it invisible: the plan reported the *following*
+  // step as next, and an operator resuming would skip the work that never
+  // finished. runRotationPlan already re-runs these; this makes the view agree.
   const next = steps.find(
-    (s) => s.status === 'pending' || s.status === 'failed',
+    (s) =>
+      s.status === 'pending' ||
+      s.status === 'failed' ||
+      s.status === 'running',
   )
   const spec = next ? STEPS.find((s) => s.step === next.step) : undefined
 

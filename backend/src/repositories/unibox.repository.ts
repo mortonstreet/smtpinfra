@@ -31,14 +31,14 @@ export interface FindThreadsOptions extends PaginationRequest {
 }
 
 /**
- * Direction is stored on the row (`isOutbound`) rather than derived by
+ * Direction is read from the stored `direction` column rather than derived by
  * lowercasing `fromAddress` against the inbox table on every read. The old
  * predicate could not use an index, so every Inbox view and every counter
  * sequentially scanned the org's entire mail history.
  */
-const isOutboundEmail = () => sql<boolean>`"isOutbound" = true`
+const isOutboundEmail = () => sql<boolean>`"direction" = 'outbound'`
 
-const isInboundEmail = () => sql<boolean>`"isOutbound" = false`
+const isInboundEmail = () => sql<boolean>`"direction" = 'inbound'`
 
 type DbErrorLike = {
   code?: unknown
@@ -106,9 +106,9 @@ const threadHasEmailMatching = (
   ]
 
   if (options.direction === 'outbound')
-    conditions.push(sql`e."isOutbound" = true`)
+    conditions.push(sql`e."direction" = 'outbound'`)
   if (options.direction === 'inbound')
-    conditions.push(sql`e."isOutbound" = false`)
+    conditions.push(sql`e."direction" = 'inbound'`)
   if (options.campaignOnly) conditions.push(sql`e."campaignId" is not null`)
   if (options.unreadOnly) conditions.push(sql`e."isRead" = false`)
   if (options.inboxId) conditions.push(sql`e."inboxId" = ${options.inboxId}`)
@@ -295,7 +295,7 @@ export const findThreads = async (
               'latest.subject as subject',
               'latest.bodyPreview as bodyPreview',
               'latest.isRead as isRead',
-              'latest.isOutbound as isOutbound',
+              'latest.direction as direction',
             ])
             .whereRef('latest.threadId', '=', 'email_thread.id')
             .orderBy('latest.receivedAt', 'desc')
@@ -306,7 +306,7 @@ export const findThreads = async (
       )
       .selectAll('email_thread')
       .select([
-        sql<string>`case when "latest"."isOutbound" then 'outbound' else 'inbound' end`.as(
+        sql<string>`coalesce("latest"."direction", 'inbound')`.as(
           'latestEmailDirection',
         ),
         'latest.fromAddress as latestEmailFromAddress',
@@ -904,17 +904,17 @@ export const getInboxStats = async (
       sql<number>`count(*) filter (
         where "inbound_email"."isRead" = false
           and "inbound_email"."isArchived" = false
-          and "inbound_email"."isOutbound" = false
+          and "inbound_email"."direction" = 'inbound'
       )::int`.as('unreadCount'),
       sql<number>`count(*) filter (
         where "inbound_email"."campaignId" is not null
           and "inbound_email"."isRead" = false
           and "inbound_email"."isArchived" = false
-          and "inbound_email"."isOutbound" = false
+          and "inbound_email"."direction" = 'inbound'
       )::int`.as('repliesCount'),
       sql<number>`count(*) filter (
         where "inbound_email"."isArchived" = false
-          and "inbound_email"."isOutbound" = true
+          and "inbound_email"."direction" = 'outbound'
       )::int`.as('sentCount'),
     ])
     .execute()

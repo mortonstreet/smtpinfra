@@ -322,8 +322,8 @@ export const getDomainBurnSignals = async (
       d."name"        as "domainName",
       s."id"          as "serverId",
       s."ipAddress"   as "serverIp",
-      count(*) filter (where e."isOutbound" = true)::int as "sends",
-      count(*) filter (where e."isOutbound" = false and (
+      count(*) filter (where e."direction" = 'outbound')::int as "sends",
+      count(*) filter (where e."direction" = 'inbound' and (
         lower(e."fromAddress") like '%mailer-daemon%'
         or lower(e."fromAddress") like '%postmaster%'
       ))::int as "bounces",

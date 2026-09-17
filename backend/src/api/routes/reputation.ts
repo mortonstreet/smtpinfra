@@ -181,6 +181,16 @@ router.get(
   authenticatedRoute(reputationController.listDomainHealths),
 )
 
+// Infrastructure alerts for the login modal: provider rejection spikes,
+// bounce rate, broken domain auth, blacklisted IPs.
+router.get(
+  '/:organizationId/infrastructure-alerts',
+  withClerkAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getInfrastructureAlerts),
+)
+
 // Standing audit of everything that decides inbox placement: PTR, SPF, DKIM
 // key validity, DMARC, Postmaster Tools, IP density, warmup, unsubscribe and
 // tracking domains - checked against live DNS and live sending data.

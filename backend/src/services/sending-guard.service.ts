@@ -130,7 +130,7 @@ const getRate = async (
       (select count(*)::int from "inbound_email" e
         join "inbox" i on i."id" = e."inboxId"
         where e."organizationId" = ${organizationId}
-          and e."isOutbound" = true
+          and e."direction" = 'outbound'
           and e."receivedAt" >= ${since}
           and ${scopeFilter}) as "sends",
       (select count(*)::int from "bounce_log" b

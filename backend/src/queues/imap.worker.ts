@@ -502,9 +502,11 @@ export async function processInboxSync(
 
       // Store direction at write time so the unibox never has to derive it by
       // lowercasing fromAddress against the inbox table on every read.
-      const isOutbound = organizationInboxEmails.has(
+      const direction = organizationInboxEmails.has(
         normalizeEmailAddress(email.from),
       )
+        ? 'outbound'
+        : 'inbound'
       const threadId =
         existingThread?.id ??
         (await createThreadForEmail(

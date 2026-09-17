@@ -75,7 +75,7 @@ const run = async () => {
         'isRead',
       ])
       .where('receivedAt', '>=', cutoff)
-      .where('isOutbound', '=', false)
+      .where('direction', '=', 'inbound')
       .orderBy('id')
       .limit(BATCH_SIZE)
 

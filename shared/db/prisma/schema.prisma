@@ -921,8 +921,8 @@ model InboundEmail {
   @@index([isArchived])
   @@index([receivedAt])
   @@index([threadId, receivedAt(sort: Desc), createdAt(sort: Desc)])
-  @@index([organizationId, isOutbound, isArchived, threadId])
-  @@index([organizationId, isOutbound, isArchived, isRead])
+  @@index([organizationId, direction, isArchived, threadId])
+  @@index([organizationId, direction, isArchived, isRead])
   @@map("inbound_email")
 }
 

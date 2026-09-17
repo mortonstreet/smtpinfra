@@ -242,6 +242,20 @@ export const scheduleRecurringDomainDnsCheck = async () => {
   )
 }
 
+/** Daily deliverability rollup, 05:10 UTC - after the overnight send window. */
+export const scheduleDailyDeliverabilitySnapshot = async () => {
+  await reputationQueue.add(
+    ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT,
+    { type: ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT },
+    {
+      repeat: { pattern: '10 5 * * *' },
+      jobId: 'recurring-deliverability-snapshot',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
 /**
  * Schedule recurring reputation score calculation
  * Runs every hour

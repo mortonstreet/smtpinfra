@@ -342,13 +342,13 @@ export const runDeliverabilityAudit = async (
         (select string_agg(distinct ld, ', ') from (
            select substring("bodyText" from 'https?://([A-Za-z0-9.-]+)') as ld
            from "inbound_email"
-           where "organizationId" = ${organizationId} and "isOutbound"
+           where "organizationId" = ${organizationId} and "direction" = 'outbound'
              and "receivedAt" >= now() - interval '7 days'
              and "bodyText" ~* 'https?://'
            limit 2000
          ) t where ld is not null) as "linkDomains"
       from "inbound_email"
-      where "organizationId" = ${organizationId} and "isOutbound"
+      where "organizationId" = ${organizationId} and "direction" = 'outbound'
         and "receivedAt" >= now() - interval '7 days'
     `.execute(db),
   ])

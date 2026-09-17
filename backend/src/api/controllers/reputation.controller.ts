@@ -2,6 +2,7 @@ import { AuthRequestHandler } from '@/types/handlers'
 import * as reputationService from '@/services/reputation.service'
 import * as domainBurnService from '@/services/domain-burn.service'
 import * as deliverabilityAuditService from '@/services/deliverability-audit.service'
+import * as infrastructureAlertService from '@/services/infrastructure-alert.service'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
@@ -84,6 +85,19 @@ export const listDomainHealths: AuthRequestHandler<
 > = async (req, res) => {
   const { organizationId } = req.validated
   const result = await reputationService.getDomainHealths(organizationId)
+  return res.json({ data: result })
+}
+
+/**
+ * Alerts shown on login. Kept cheap and window-scoped so it can run on every
+ * dashboard load without adding meaningful latency.
+ */
+export const getInfrastructureAlerts: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const result =
+    await infrastructureAlertService.getInfrastructureAlerts(organizationId)
   return res.json({ data: result })
 }
 

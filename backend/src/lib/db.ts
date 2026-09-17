@@ -7,19 +7,41 @@ import logger from '@/lib/logger'
 
 const { PrismaClient } = prismaClientPkg
 
-const dialect = new PostgresDialect({
-  pool: new Pool({
-    host: config.db.host,
-    port: config.db.port,
-    user: config.db.user,
-    password: config.db.password,
-    database: config.db.database,
-    max: config.db.poolMax,
-    connectionTimeoutMillis: config.db.connectionTimeoutMs,
-    idleTimeoutMillis: config.db.idleTimeoutMs,
-    allowExitOnIdle: true,
-  }),
+const pool = new Pool({
+  host: config.db.host,
+  port: config.db.port,
+  user: config.db.user,
+  password: config.db.password,
+  database: config.db.database,
+  max: config.db.poolMax,
+  connectionTimeoutMillis: config.db.connectionTimeoutMs,
+  idleTimeoutMillis: config.db.idleTimeoutMs,
+  allowExitOnIdle: true,
 })
+
+/**
+ * An idle connection dying must not kill the process.
+ *
+ * `Pool` is an EventEmitter, and Node throws on an unhandled 'error' event. A
+ * pooled connection that the server closes — which Supabase's pooler does
+ * routinely to idle clients — emits exactly that, so without this listener the
+ * whole process exits with "Connection terminated unexpectedly" and a stack
+ * ending in `throw er; // Unhandled 'error' event`.
+ *
+ * That is not theoretical: it killed a rotation partway through creating 360
+ * mailboxes, during a step slow enough for connections to go idle between
+ * writes. In the API it would take the server down the same way, for the same
+ * reason, at a moment nobody is watching.
+ *
+ * pg replaces the dead connection on the next acquire, so logging is the
+ * correct response — the query that needed it will fail and be retried by its
+ * caller, rather than taking everything else with it.
+ */
+pool.on('error', (error) => {
+  logger.error({ err: error }, 'Idle Postgres client errored; pool will replace it')
+})
+
+const dialect = new PostgresDialect({ pool })
 
 export const db = new Kysely<DB>({
   dialect,

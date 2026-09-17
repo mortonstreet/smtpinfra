@@ -255,6 +255,17 @@ export const stepMailboxes = async (
     throw new Error('Cannot create mailboxes before the split step has run')
   }
 
+  // Checked once, up front, because provisionMailbox returns null rather than
+  // throwing when this is missing. Without the guard every one of the several
+  // hundred mailboxes would be recorded as created while nothing was created
+  // at all, and the failure would surface at cutover — after the MX had moved
+  // to servers with no mailboxes on them.
+  if (!process.env.SSH_PROVISION_PRIVATE_KEY) {
+    throw new Error(
+      'SSH_PROVISION_PRIVATE_KEY is not set. Mailbox provisioning would silently do nothing and report success.',
+    )
+  }
+
   const inboxes = await db
     .selectFrom('inbox')
     .select(['id', 'email', 'domainId'])

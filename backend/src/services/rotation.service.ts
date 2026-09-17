@@ -494,6 +494,13 @@ const executeStep = async (
           image: 'ubuntu-24.04',
           sshKeyIds: [],
           createFirewall: true,
+          // Load-bearing, and the entire point of the rebuild. False makes the
+          // server `dnsAuthority: 'shared'`, so its zones publish to the
+          // dedicated nameserver pair instead of to a PowerDNS on the mail
+          // host itself. True would recreate the coupling being escaped here:
+          // the old box is authoritative for all 90 domains, which is why
+          // retiring it takes them off the internet rather than just stopping
+          // their mail.
           provisionNameservers: false,
           startAfterCreate: true,
         })

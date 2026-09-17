@@ -133,7 +133,9 @@ const main = async () => {
       const monthly = cheapest.monthlyEur * serverCount
 
       console.log(`\ncost of this plan`)
-      console.log(`  ${serverCount} x ${cheapest.name} @ EUR${cheapest.monthlyEur.toFixed(2)} = EUR${monthly.toFixed(2)}/mo`)
+      console.log(
+        `  ${serverCount} x ${cheapest.name} @ EUR${cheapest.monthlyEur.toFixed(2)} = EUR${monthly.toFixed(2)}/mo`,
+      )
       console.log(
         `  driven by ${domainCount} domains at 8 per IP, not by mailbox count`,
       )

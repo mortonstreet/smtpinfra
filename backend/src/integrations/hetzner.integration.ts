@@ -15,6 +15,8 @@ export interface HetznerServer {
   public_net?: {
     ipv4?: HetznerIp
     ipv6?: HetznerIp
+    /** Firewalls currently attached, as the provider reports them. */
+    firewalls?: { id: number; status?: string }[]
   }
   created?: string
 }
@@ -172,6 +174,18 @@ export const MAIL_SERVER_FIREWALL_RULES: HetznerFirewallRule[] = [
     source_ips: ['0.0.0.0/0', '::/0'],
   },
 ]
+
+/**
+ * Inbound rules for a mail server that does not serve DNS.
+ *
+ * The full mail ruleset opens 53 because the old topology put the estate's
+ * nameservers on the mail box. A server provisioned with
+ * `provisionNameservers: false` is authoritative for nothing, so 53 is pure
+ * attack surface: PowerDNS is still installed and running from the cloud-init
+ * package list, unconfigured, answering REFUSED to the entire internet.
+ */
+export const MAIL_ONLY_FIREWALL_RULES: HetznerFirewallRule[] =
+  MAIL_SERVER_FIREWALL_RULES.filter((rule) => rule.port !== '53')
 
 function normalizeIps(value: string[] | undefined) {
   return [...(value ?? [])].sort()

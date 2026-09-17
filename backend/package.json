@@ -36,7 +36,8 @@
     "cli:rotate": "node_modules/.bin/tsx cli/rotate.ts",
     "cli:dns-mirror": "node_modules/.bin/tsx cli/dns-mirror.ts",
     "cli:dns-delegate": "node_modules/.bin/tsx cli/dns-delegate.ts",
-    "cli:dns-verify": "node_modules/.bin/tsx cli/dns-verify.ts"
+    "cli:dns-verify": "node_modules/.bin/tsx cli/dns-verify.ts",
+    "cli:harden-mail-servers": "node_modules/.bin/tsx cli/harden-mail-servers.ts"
   },
   "keywords": [],
   "author": "",

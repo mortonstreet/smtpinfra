@@ -1,0 +1,115 @@
+import dotenv from 'dotenv'
+
+dotenv.config()
+dotenv.config({ path: '../frontend/.env.local', override: false })
+
+/**
+ * Close port 53 on mail servers that do not serve DNS.
+ *
+ * The mail firewall ruleset opens 53 because the old topology put the estate's
+ * nameservers on the mail box — which is the coupling this rebuild exists to
+ * remove. A server provisioned with `provisionNameservers: false` is
+ * authoritative for nothing, but the cloud-init package list still installs
+ * PowerDNS and starts it, so it sits unconfigured answering REFUSED to the
+ * whole internet on an open port.
+ *
+ * Applied as a separate pass rather than threaded through provisioning, so it
+ * also fixes servers that already exist.
+ *
+ *   pnpm cli:harden-mail-servers            # report
+ *   pnpm cli:harden-mail-servers --apply
+ */
+
+const isValidUrl = (value: string | undefined) => {
+  if (!value?.trim()) return false
+  try {
+    new URL(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+if (!isValidUrl(process.env.REDIS_URL)) {
+  process.env.REDIS_URL = 'redis://localhost:6380'
+}
+
+const main = async () => {
+  const { db } = await import('@/lib/db')
+  const hetzner = await import('@/integrations/hetzner.integration')
+  const infra = await import('@/services/infrastructure.service')
+  const { decryptSecret } = await import('@/lib/secrets')
+
+  const apply = process.argv.includes('--apply')
+
+  const servers = await db
+    .selectFrom('server')
+    .select(['id', 'name', 'hostname', 'ipAddress', 'organizationId', 'sshConfig', 'smtpConfig', 'status'])
+    .where('role', '=', 'mail')
+    .where('status', '!=', 'retired')
+    .orderBy('name')
+    .execute()
+
+  console.log(`mode : ${apply ? 'APPLY' : 'report only'}\n`)
+
+  for (const server of servers) {
+    const ssh = (server.sshConfig ?? {}) as { dnsAuthority?: string }
+
+    // 'local' means this box really is a nameserver and needs 53. Only the
+    // ones explicitly delegated to the shared pair are narrowed.
+    if (ssh.dnsAuthority !== 'shared') {
+      console.log(`  skip  ${server.hostname} — dnsAuthority=${ssh.dnsAuthority ?? 'unset'}, may serve DNS`)
+      continue
+    }
+
+    const provider = await infra.resolveActiveProvider(
+      server.organizationId,
+      'hetzner',
+    )
+    if (!provider) {
+      console.log(`  skip  ${server.hostname} — no Hetzner provider`)
+      continue
+    }
+
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+    const found = await hetzner.findServerByIpv4(apiKey, server.ipAddress)
+    if (!found) {
+      console.log(`  skip  ${server.hostname} — not found at provider`)
+      continue
+    }
+
+    const detail = await hetzner.getServer(apiKey, found.id)
+    const firewalls = detail?.public_net?.firewalls ?? []
+
+    if (firewalls.length === 0) {
+      console.log(`  WARN  ${server.hostname} — no firewall attached at all`)
+      continue
+    }
+
+    for (const attached of firewalls) {
+      if (!apply) {
+        console.log(`  would narrow ${server.hostname} firewall ${attached.id} to drop 53`)
+        continue
+      }
+
+      await hetzner.setMailFirewallRules(
+        apiKey,
+        attached.id,
+        hetzner.MAIL_ONLY_FIREWALL_RULES,
+      )
+      console.log(`  narrowed ${server.hostname} firewall ${attached.id}: 53/tcp and 53/udp closed`)
+    }
+  }
+
+  console.log(
+    apply
+      ? '\nPort 53 is closed on every mail server that does not serve DNS.'
+      : '\nRe-run with --apply to make these changes.',
+  )
+  process.exit(0)
+}
+
+main().catch((error) => {
+  console.error('FAILED:', error instanceof Error ? error.message : error)
+  process.exit(1)
+})

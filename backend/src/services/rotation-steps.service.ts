@@ -1,4 +1,5 @@
 import { db } from '@/lib/db'
+import { sql } from 'kysely'
 import { randomBytes } from 'node:crypto'
 import logger from '@/lib/logger'
 import * as smartlead from '@/integrations/smartlead.integration'
@@ -98,6 +99,81 @@ const saveAssignment = async (
     .set({ assignment, updatedAt: new Date() })
     .where('id', '=', planId)
     .execute()
+}
+
+/**
+ * Persist one mailbox without rewriting the whole assignment.
+ *
+ * saveAssignment serialises the entire object, which for this step means a
+ * JSON blob holding every mailbox created so far with its encrypted
+ * credentials. Writing that after each of 360 mailboxes moves O(n²) bytes and
+ * grows heavier exactly as the run goes on — against a pooler across the
+ * internet, which is where "Connection terminated due to connection timeout"
+ * came from.
+ *
+ * jsonb_set touches one key, so the write stays the same small size at mailbox
+ * 1 and mailbox 360. The per-mailbox durability that matters is unchanged: a
+ * created mailbox is still recorded before the next one starts.
+ */
+const saveMailboxRecord = async (
+  planId: string,
+  inboxId: string,
+  record: NonNullable<RotationAssignment['mailboxes']>[string],
+) => {
+  await withDbRetry(() =>
+    sql`
+      update "rotation_plan"
+      set "assignment" = jsonb_set(
+            jsonb_set(
+              coalesce("assignment", '{}'::jsonb),
+              '{mailboxes}',
+              coalesce("assignment"->'mailboxes', '{}'::jsonb),
+              true
+            ),
+            ${sql.raw(`'{mailboxes,${inboxId.replace(/"/g, '')}}'`)},
+            ${JSON.stringify(record)}::jsonb,
+            true
+          ),
+          "updatedAt" = now()
+      where "id" = ${planId}
+    `.execute(db),
+  )
+}
+
+/**
+ * Retry a database call through a transient connection fault.
+ *
+ * The pooler drops and refuses connections under a long run, and a step that
+ * takes hours will meet that several times. Losing hundreds of completed
+ * mailboxes because one write landed in the wrong second is not a useful
+ * failure — and the retry is safe because every write here is idempotent.
+ */
+const withDbRetry = async <T>(run: () => Promise<T>): Promise<T> => {
+  let lastError: unknown
+
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      return await run()
+    } catch (error) {
+      lastError = error
+      const message = String(error)
+      const transient =
+        message.includes('Connection terminated') ||
+        message.includes('ECONNRESET') ||
+        message.includes('connection timeout') ||
+        message.includes('Connection is closed')
+
+      if (!transient || attempt === 4) throw error
+
+      logger.warn(
+        { attempt, err: error },
+        'Transient database fault; retrying',
+      )
+      await new Promise((resolve) => setTimeout(resolve, attempt * 2000))
+    }
+  }
+
+  throw lastError
 }
 
 /**
@@ -320,9 +396,8 @@ export const stepMailboxes = async (
     // Persisted after every single mailbox, not batched. A mailbox that exists
     // on the new server but whose password was never recorded cannot be
     // authenticated to, and on retry it is indistinguishable from one that was
-    // never created. One small write per mailbox is a cheap price for that not
-    // being possible; this step runs once per rotation, not in a hot path.
-    await saveAssignment(ctx.planId, ctx.assignment)
+    // never created.
+    await saveMailboxRecord(ctx.planId, inbox.id, done[inbox.id])
 
     if (created % 25 === 0) {
       logger.info(

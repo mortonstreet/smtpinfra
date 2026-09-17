@@ -410,6 +410,19 @@ export const runRotationPlan = async (
         endedAt: new Date(),
         output,
       })
+
+      // Clear a stale failure. A step failing sets the plan to 'failed', and
+      // nothing cleared it when a later run succeeded — so a plan that had
+      // recovered still read 'failed' with every step complete, which is the
+      // kind of contradiction that makes an operator distrust the whole view
+      // and go poking at infrastructure that is fine.
+      await db
+        .updateTable('rotation_plan')
+        .set({ status: 'running', failureReason: null, updatedAt: new Date() })
+        .where('id', '=', planId)
+        .where('status', '=', 'failed')
+        .execute()
+
       logger.info({ planId, step: spec.step }, 'Rotation step complete')
     } catch (error) {
       const message = String(error).slice(0, 500)

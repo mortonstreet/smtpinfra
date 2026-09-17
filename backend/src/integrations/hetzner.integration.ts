@@ -640,7 +640,10 @@ export async function createMailFirewall(
     // Adopting the existing firewall is safe because the rules are then set
     // explicitly rather than assumed: whatever it was left holding, it ends up
     // holding the mail ruleset and attached to this server.
-    if (message.includes('uniqueness_error') || message.includes('already used')) {
+    if (
+      message.includes('uniqueness_error') ||
+      message.includes('already used')
+    ) {
       try {
         const existing = await findFirewallByName(apiKey, name)
         if (existing?.id) {

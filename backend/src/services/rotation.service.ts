@@ -515,7 +515,13 @@ const executeStep = async (
           // the one thing an operator must not confuse during a rotation is
           // which box is DNS and which is mail: deleting the wrong one takes
           // 90 domains off the internet instead of stopping mail.
-          nameserverLabel: `mx-${i + 1}`,
+          //
+          // A constant label, not a per-server one. allocateHostname builds
+          // `<slug><n>.<zone>` and picks n itself, so passing `mx-1` yields
+          // mx-11.smtpinfra.com and passing `mx-2` yields mx-21 — the index
+          // ends up in the name twice. Passing `mx` lets it number the hosts
+          // as mx1, mx2, ... which is what the MX records should say.
+          nameserverLabel: 'mx',
           image: 'ubuntu-24.04',
           sshKeyIds: [],
           createFirewall: true,

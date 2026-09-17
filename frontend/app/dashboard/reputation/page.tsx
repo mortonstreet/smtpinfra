@@ -28,6 +28,8 @@ import {
   RblTargetSummary,
 } from '@shared/types/src'
 import { toast } from 'sonner'
+import { ProviderBounceRateChart } from '@/components/dashboard/charts/ProviderBounceRateChart'
+import { useActiveOrganization } from '@/hooks/useActiveOrganization'
 
 const CACHE_WINDOW_MS = 24 * 60 * 60 * 1000
 
@@ -1353,6 +1355,7 @@ function EventLog({
 // ------------------------------------------------------------------
 
 export default function ReputationPage() {
+  const { activeOrganization } = useActiveOrganization()
   const [selectedTarget, setSelectedTarget] = useState<string>()
   const [manualIp, setManualIp] = useState('')
   const [manualResult, setManualResult] = useState<RblCheckSummary>()
@@ -1501,6 +1504,12 @@ export default function ReputationPage() {
       />
 
       {monitorError && <MonitorBanner error={monitorError} />}
+
+      {/* Blocklists tell you who has flagged the IP. This tells you what the
+          receiving providers are actually doing with the mail. */}
+      {activeOrganization?.id && (
+        <ProviderBounceRateChart organizationId={activeOrganization.id} />
+      )}
 
       <MetricStrip
         ipsClean={summary?.ips_clean ?? 0}

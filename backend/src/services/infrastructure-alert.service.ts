@@ -290,3 +290,128 @@ export const recordDeliverabilitySnapshot = async (
 
   return { metrics: rows.length }
 }
+
+// ============================================
+// Time series
+// ============================================
+
+export interface DeliverabilityPoint {
+  /** YYYY-MM-DD, UTC. */
+  date: string
+  sends: number
+  google: number
+  microsoft: number
+  other: number
+  /** Each provider's rejections as a share of all mail sent that day. */
+  googleRatePct: number
+  microsoftRatePct: number
+  otherRatePct: number
+  totalRatePct: number
+  /**
+   * False while rejections for this day are still arriving.
+   *
+   * A DSN lands on average 4.8 hours after the send and can take up to five
+   * days, so the newest day always undercounts - it would read as a dramatic
+   * overnight improvement every morning. Unsettled points must be drawn
+   * de-emphasised and excluded from any trend the user is asked to act on.
+   */
+  settled: boolean
+}
+
+export interface DeliverabilityTimeseries {
+  /**
+   * The denominator is *all* mail sent that day, not mail sent to that
+   * provider. We know the recipient ESP only for messages that bounced - a
+   * delivered message to a custom domain behind Google Workspace is
+   * indistinguishable from one behind a self-hosted server without an MX
+   * lookup per recipient. So each series reads "share of everything we sent
+   * that this provider rejected", which is the number that matters for
+   * reputation anyway.
+   */
+  denominator: 'all_sends'
+  days: number
+  points: DeliverabilityPoint[]
+}
+
+const PROVIDER_BUCKETS = ['Google', 'Microsoft'] as const
+
+export const getDeliverabilityTimeseries = async (
+  organizationId: string,
+  days: number = 45,
+): Promise<DeliverabilityTimeseries> => {
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+
+  const rows = await sql<{
+    date: string
+    sends: number
+    google: number
+    microsoft: number
+    other: number
+  }>`
+    with days as (
+      select generate_series(
+        date_trunc('day', ${since}::timestamptz),
+        date_trunc('day', now()),
+        interval '1 day'
+      )::date as "date"
+    ),
+    sends as (
+      select date_trunc('day', "receivedAt")::date as "date", count(*)::int as "n"
+      from "inbound_email"
+      where "organizationId" = ${organizationId}
+        and "direction" = 'outbound'
+        and "receivedAt" >= ${since}
+      group by 1
+    ),
+    bounces as (
+      select
+        date_trunc('day', "createdAt")::date as "date",
+        count(*) filter (where "metadata"->>'receiver' = 'Google')::int    as "google",
+        count(*) filter (where "metadata"->>'receiver' = 'Microsoft')::int as "microsoft",
+        count(*) filter (where coalesce("metadata"->>'receiver', 'Other')
+                               not in (${sql.join(PROVIDER_BUCKETS.map((p) => sql.lit(p)))}))::int as "other"
+      from "bounce_log"
+      where "organizationId" = ${organizationId} and "createdAt" >= ${since}
+      group by 1
+    )
+    select
+      to_char(d."date", 'YYYY-MM-DD') as "date",
+      coalesce(s."n", 0)          as "sends",
+      coalesce(b."google", 0)     as "google",
+      coalesce(b."microsoft", 0)  as "microsoft",
+      coalesce(b."other", 0)      as "other"
+    from days d
+    left join sends s   on s."date" = d."date"
+    left join bounces b on b."date" = d."date"
+    order by d."date"
+  `.execute(db)
+
+  const pct = (n: number, d: number) =>
+    d > 0 ? Math.round((n / d) * 1000) / 10 : 0
+
+  // Allow a full day past the send window for late DSNs before calling a day
+  // settled. Anything newer is still filling in.
+  const settledBefore = new Date(Date.now() - 36 * 60 * 60 * 1000)
+
+  const points: DeliverabilityPoint[] = rows.rows.map((r) => {
+    const sends = Number(r.sends)
+    const google = Number(r.google)
+    const microsoft = Number(r.microsoft)
+    const other = Number(r.other)
+
+    return {
+      date: r.date,
+      sends,
+      google,
+      microsoft,
+      other,
+      googleRatePct: pct(google, sends),
+      microsoftRatePct: pct(microsoft, sends),
+      otherRatePct: pct(other, sends),
+      totalRatePct: pct(google + microsoft + other, sends),
+      settled: new Date(`${r.date}T23:59:59Z`) < settledBefore,
+    }
+  })
+
+  return { denominator: 'all_sends', days, points }
+}

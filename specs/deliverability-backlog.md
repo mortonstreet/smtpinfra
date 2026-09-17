@@ -42,21 +42,39 @@ Two further reasons to hold:
 
 ---
 
-## 2. Smartlead sync is partially stalled **[verified]**
+## 2. Smartlead audit — completed 2026-09-17 **[verified]**
 
-- The API works: `listAllEmailAccounts` returns **245 accounts in 2.5s**.
-- **245 of 360 inboxes match. 115 do not exist in Smartlead at all** — they are
-  provisioned here and are not sending from there.
-- Only **176 of 360** inboxes have any `stats.smartlead` state, so the sync
-  writes for fewer inboxes than it matches. The gap between 245 matched and 176
-  written is the bug.
-- The UI's "Last updated Never" reads a field the sync never populates, which is
-  a separate display bug from the sync gap.
+The API is healthy: `listAllEmailAccounts` returns **245 accounts in 2.5s**,
+pagination is correct (100+100+45), and Smartlead reports **0 SMTP failures,
+0 IMAP failures** across all 245.
 
-Start at `syncSmartleadMailboxData` in `smartlead-sync.service.ts` and log per
-inbox where the write is skipped or throws. Then reconcile the 115 — either
-register them in Smartlead or mark them inactive so they stop counting as
-capacity.
+**Finding A — 115 orphaned mailboxes.** 245 of 360 inboxes exist in Smartlead;
+115 do not. The decisive detail is *when they stopped*:
+
+- All **245** connected mailboxes sent **today**.
+- All **115** orphans stopped between **Aug 13 and Sep 9**, clustered on
+  Aug 13 (12), Aug 14 (23), Aug 20 (12), Aug 23 (30), Aug 31 (35).
+
+That is the same window the bounce rate climbed from 8% to 22%. They were shed
+from Smartlead as they began failing. **Real sending capacity is 245, not 360**,
+and the dashboard's "360 healthy" is wrong. Retire them or re-register them —
+they currently only inflate the count.
+
+**Finding B — the sync write gap.** 127 inboxes are in Smartlead but carry no
+`stats.smartlead` state. `getSmartleadSyncGroups` correctly produces two groups
+(org-level and the Morton Street client), and all 360 inboxes belong to that
+client, so the client-scoped group should cover them. The org-level group
+targets **zero** inboxes, because `getTargetInboxes` with a null `clientId`
+excludes every inbox whose client has its own key — correct behaviour, but it
+means the org-level run is pure overhead.
+
+The 176-written / 245-matched gap is consistent with the client-scoped run
+dying partway: it loops all 360 targets sequentially, doing per-inbox DB writes
+and issue upserts, with no batching or resume. Fix by batching the writes and
+making the run resumable, then verifying it completes for all 245.
+
+**Finding C — the UI.** "Last updated Never" reads a field the sync never
+populates. Separate display bug from B.
 
 ## 3. "Refresh inbox data" does nothing visible
 
@@ -79,6 +97,17 @@ Not yet audited. Known overlaps worth collapsing:
 - Server actions (Test SMTP / Test Provisioning / Repair) each re-run
   overlapping probes. One health-check pipeline with cached sub-results would
   cut the runtime substantially.
+
+## 4b. Reputation section is showing stale, wrong domain data **[verified]**
+
+`domain_health` has not been written since **2026-08-31** — 17 days stale — and
+the newest row per domain records `dkim.valid = true` for all 90, which was
+false at the time: every key was truncated. The reputation section is therefore
+reporting healthy authentication that did not exist.
+
+The 6-hourly `CHECK_ALL_DOMAIN_DNS` sweep merged in PR #1 fixes this once
+deployed: it re-verifies with `createPublicKey` rather than a `v=DKIM1` prefix
+match. Confirm `domain_health.checkedAt` starts advancing after the deploy.
 
 ## 5. Server page shows a stale, misleading warning **[verified]**
 

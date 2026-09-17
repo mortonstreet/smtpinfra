@@ -480,6 +480,10 @@ model Server {
   hostname       String
   ipAddress      String
   provider       String?
+  /// 'mail' or 'dns'. A DNS host runs PowerDNS and no mail stack at all, so it
+  /// cannot be burned by sending. Separating the roles is what stops a
+  /// deprovision from taking every domain offline along with the mail.
+  role           String    @default("mail")
   status         String    @default("disconnected")
   smtpConfig     Json
   imapConfig     Json?
@@ -503,6 +507,7 @@ model Server {
   @@index([organizationId])
   @@index([clientId])
   @@index([status])
+  @@index([role])
   @@map("server")
 }
 

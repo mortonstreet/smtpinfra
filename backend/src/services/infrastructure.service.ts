@@ -423,7 +423,7 @@ async function resolveProviderById(organizationId: string, providerId: string) {
   return provider ? withSettingsSource(provider) : undefined
 }
 
-async function resolveActiveProvider(
+export async function resolveActiveProvider(
   organizationId: string,
   providerName: InfrastructureProviderName,
 ) {

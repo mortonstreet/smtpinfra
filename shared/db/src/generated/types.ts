@@ -623,6 +623,12 @@ export type Server = {
   hostname: string
   ipAddress: string
   provider: string | null
+  /**
+   * 'mail' or 'dns'. A DNS host runs PowerDNS and no mail stack at all, so it
+   * cannot be burned by sending. Separating the roles is what stops a
+   * deprovision from taking every domain offline along with the mail.
+   */
+  role: Generated<string>
   status: Generated<string>
   smtpConfig: unknown
   imapConfig: unknown | null

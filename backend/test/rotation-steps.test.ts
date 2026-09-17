@@ -235,3 +235,42 @@ describe('warm gates on the new IPs, not the estate', () => {
     ).toBe(true)
   })
 })
+
+import * as steps from '@/services/rotation-steps.service'
+
+/**
+ * Every step in the plan must have something behind it.
+ *
+ * The eight steps after preflight existed as plan rows for a while with no
+ * implementation, so a plan could be created, displayed, and run — and would
+ * fail at `split` with "not implemented yet" after having already provisioned
+ * and billed servers. This asserts the dispatch surface is complete rather
+ * than trusting a switch statement to stay exhaustive.
+ */
+describe('every live rotation step is implemented', () => {
+  const liveSteps = [
+    'stepSplit',
+    'stepMailboxes',
+    'stepDns',
+    'stepCutover',
+    'stepRepoint',
+    'stepDrain',
+    'stepWarm',
+    'stepRetire',
+  ] as const
+
+  for (const name of liveSteps) {
+    it(`${name} exists and is callable`, () => {
+      expect(typeof steps[name]).toBe('function')
+    })
+  }
+
+  it('exposes the repeat signal the state machine depends on', () => {
+    // If this helper disappeared, warm would silently complete at the first
+    // rung again rather than failing loudly.
+    expect(typeof steps.shouldRepeatStep).toBe('function')
+    expect(steps.shouldRepeatStep({ [steps.REPEAT_STEP]: true })).toBe(true)
+    expect(steps.shouldRepeatStep({})).toBe(false)
+    expect(steps.shouldRepeatStep(null)).toBe(false)
+  })
+})

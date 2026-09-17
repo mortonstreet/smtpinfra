@@ -461,7 +461,34 @@ async function generateDkimKeys(
   target: SshTarget,
   domain: string,
   selector: string,
-): Promise<{ publicKey: string | null; error?: string }> {
+): Promise<{ publicKey: string | null; error?: string; reused?: boolean }> {
+  // Reuse an existing key rather than minting a new one.
+  //
+  // opendkim-genkey overwrites by default, and this function is called more
+  // than once per domain during a rotation — once to publish authentication
+  // ahead of traffic, once again at cutover. Regenerating each time rotates
+  // the key underneath a domain for no reason, and any message signed with the
+  // previous key that is still in flight when the new one is published fails
+  // DKIM at the receiver.
+  //
+  // The existing key is only reused if it actually parses. A key that does not
+  // is worse than no key, and this estate ran for months on 90 that did not.
+  const existing = await execSsh(
+    target,
+    `sudo cat /etc/opendkim/keys/${domain}/${selector}.txt 2>/dev/null`,
+  )
+
+  if (existing.code === 0) {
+    const publicKey = extractDkimPublicKey(existing.stdout)
+    if (publicKey) {
+      return { publicKey, reused: true }
+    }
+    logger.warn(
+      { domain, selector },
+      'Existing DKIM key does not parse; regenerating it',
+    )
+  }
+
   // Create key directory and generate keys
   const genCmd = [
     `sudo mkdir -p /etc/opendkim/keys/${domain}`,

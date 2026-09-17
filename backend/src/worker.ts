@@ -3,6 +3,7 @@ import {
   scheduleRecurringScoreCalculation,
   scheduleRecurringBlacklistCheck,
   scheduleRecurringDomainDnsCheck,
+  scheduleDailyDeliverabilitySnapshot,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,
   scheduleRecurringSmartleadMailboxSync,
@@ -76,6 +77,10 @@ export const startWorker = async () => {
       // authentication records stay broken and keep reporting healthy.
       await scheduleRecurringDomainDnsCheck()
       logger.info('Scheduled recurring domain DNS check (every 6 hours)')
+
+      // Daily deliverability rollup, so remediation has a trend to measure.
+      await scheduleDailyDeliverabilitySnapshot()
+      logger.info('Scheduled daily deliverability snapshot')
 
       // Schedule daily full RBL monitor scan and Slack digest
       await scheduleDailyRblReputationDigest()

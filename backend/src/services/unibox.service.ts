@@ -190,7 +190,7 @@ export const recordSentEmail = async (
     isStarred: false,
     isArchived: false,
     // Mirrored copy of a message this org sent.
-    isOutbound: true,
+    direction: 'outbound',
     receivedAt: data.receivedAt ?? new Date(),
   })
 

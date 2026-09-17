@@ -898,10 +898,12 @@ model InboundEmail {
   isRead         Boolean  @default(false)
   isStarred      Boolean  @default(false)
   isArchived     Boolean  @default(false)
-  /// True when fromAddress is one of the org's own mailboxes. Stored at write
-  /// time because deriving it with lower(fromAddress) IN (SELECT ...) made
-  /// every unibox list and counter a full sequential scan.
-  isOutbound     Boolean  @default(false)
+  /// IMAP folder the message was read from (INBOX, Sent, Junk, ...).
+  folder         String   @default("INBOX")
+  /// 'inbound' or 'outbound' — whether the mailbox received or sent this.
+  direction      String   @default("inbound")
+  /// Landed in a junk/spam folder, a direct deliverability signal.
+  isSpam         Boolean  @default(false)
   receivedAt     DateTime
   createdAt      DateTime @default(now())
 
@@ -919,8 +921,8 @@ model InboundEmail {
   @@index([isArchived])
   @@index([receivedAt])
   @@index([threadId, receivedAt(sort: Desc), createdAt(sort: Desc)])
-  @@index([organizationId, isOutbound, isArchived, threadId])
-  @@index([organizationId, isOutbound, isArchived, isRead])
+  @@index([organizationId, direction, isArchived, threadId])
+  @@index([organizationId, direction, isArchived, isRead])
   @@map("inbound_email")
 }
 

@@ -280,11 +280,17 @@ export type InboundEmail = {
   isStarred: Generated<boolean>
   isArchived: Generated<boolean>
   /**
-   * True when fromAddress is one of the org's own mailboxes. Stored at write
-   * time because deriving it with lower(fromAddress) IN (SELECT ...) made
-   * every unibox list and counter a full sequential scan.
+   * IMAP folder the message was read from (INBOX, Sent, Junk, ...).
    */
-  isOutbound: Generated<boolean>
+  folder: Generated<string>
+  /**
+   * 'inbound' or 'outbound' — whether the mailbox received or sent this.
+   */
+  direction: Generated<string>
+  /**
+   * Landed in a junk/spam folder, a direct deliverability signal.
+   */
+  isSpam: Generated<boolean>
   receivedAt: Timestamp
   createdAt: Generated<Timestamp>
 }

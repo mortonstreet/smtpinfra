@@ -44,7 +44,8 @@ interface CampaignStats {
  * rate — display a hardcoded zero while a third of outbound was being rejected.
  *
  * Sends come from the mirrored copy of what actually left the server
- * (`inbound_email` where `isOutbound`), and bounces from `bounce_log`, which
+ * (`inbound_email` where `direction = 'outbound'`), and bounces from
+ * `bounce_log`, which
  * the IMAP bounce pipeline populates from the DSNs.
  */
 export const getEmailStats = async (
@@ -55,7 +56,7 @@ export const getEmailStats = async (
     db
       .selectFrom('inbound_email')
       .where('organizationId', '=', organizationId)
-      .where('isOutbound', '=', true)
+      .where('direction', '=', 'outbound')
       .where('receivedAt', '>=', dateRange.start)
       .where('receivedAt', '<=', dateRange.end)
       .select(sql<number>`count(*)::int`.as('sent'))

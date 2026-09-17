@@ -5,6 +5,7 @@ import { setRequestContext } from '@/lib/context'
 import logger from '@/lib/logger'
 import Sentry from '@/lib/sentry'
 import { db } from '@/lib/db'
+import { recordDeliverabilitySnapshot } from '@/services/infrastructure-alert.service'
 import * as blacklistService from '@/services/blacklist.service'
 import * as reputationScoreService from '@/services/reputation-score.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
@@ -324,6 +325,28 @@ async function processAllDomainDnsChecks(organizationId?: string) {
   return { checked: domains.length, broken: broken.length }
 }
 
+/** Write one day's deliverability rollup per organization. */
+async function processDeliverabilitySnapshot(organizationId?: string) {
+  const orgs = organizationId
+    ? [{ id: organizationId }]
+    : await db.selectFrom('organization').select(['id']).execute()
+
+  for (const org of orgs) {
+    try {
+      const { metrics } = await recordDeliverabilitySnapshot(org.id)
+      logger.info(
+        { organizationId: org.id, metrics },
+        'Recorded deliverability snapshot',
+      )
+    } catch (error) {
+      logger.error(
+        { error, organizationId: org.id },
+        'Deliverability snapshot failed',
+      )
+    }
+  }
+}
+
 /**
  * Calculate reputation scores for all IPs
  */
@@ -367,6 +390,10 @@ export class ReputationWorker {
                   job.data.organizationId,
                   job.data.ipAddressId,
                 )
+                break
+
+              case ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT:
+                await processDeliverabilitySnapshot(job.data.organizationId)
                 break
 
               case ReputationEventType.CHECK_ALL_DOMAIN_DNS:

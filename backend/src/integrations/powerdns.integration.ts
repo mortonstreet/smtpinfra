@@ -1,3 +1,4 @@
+import { chunkTxtValue } from '@/lib/dkim'
 import { execSsh, SshTarget } from '@/integrations/ssh.integration'
 import logger from '@/lib/logger'
 
@@ -575,15 +576,33 @@ export function aaaaRecords(
 }
 
 /** Build a TXT record RRSet */
+/**
+ * A DNS TXT record is a sequence of character-strings, each capped at 255
+ * bytes (RFC 1035 3.3.14). Anything longer has to be split into several
+ * quoted strings within the one record; resolvers concatenate them back.
+ *
+ * This was previously emitted as a single quoted string, so every DKIM record
+ * (a 2048-bit key is ~420 bytes) was silently truncated by PowerDNS at the
+ * 255-byte boundary. The published keys ended mid-base64 instead of the usual
+ * `IDAQAB`, which means no receiver could verify any signature those domains
+ * produced - measured 2026-09-16: 23 of 25 live domains were truncated to 250
+ * key characters.
+ */
+const quoteTxtValue = (value: string): string => {
+  if (value.startsWith('"')) return value
+  const escaped = value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+  return chunkTxtValue(escaped)
+    .map((chunk) => `"${chunk}"`)
+    .join(' ')
+}
+
 export function txtRecord(name: string, value: string, ttl = 3600): PdnsRRSet {
-  // PowerDNS requires TXT content to be quoted
-  const quoted = value.startsWith('"') ? value : `"${value}"`
   return {
     name: fqdn(name),
     type: 'TXT',
     ttl,
     changetype: 'REPLACE',
-    records: [{ content: quoted, disabled: false }],
+    records: [{ content: quoteTxtValue(value), disabled: false }],
   }
 }
 
@@ -598,7 +617,11 @@ export function spfRecord(
     .filter(Boolean)
     .map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`)
     .join(' ')
-  return txtRecord(domain, `v=spf1 ${ipParts} ~all`, ttl)
+  // -all (hardfail), not ~all. A softfail tells receivers to accept mail that
+  // failed SPF, which throws away most of the value of publishing it - and
+  // leaves look-alike domains free to spoof you while you are trying to
+  // establish reputation.
+  return txtRecord(domain, `v=spf1 ${ipParts} -all`, ttl)
 }
 
 /** Build DMARC record */

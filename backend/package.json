@@ -5,7 +5,8 @@
   "description": "",
   "main": "dist/server.mjs",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "vitest run --root .",
+    "test:watch": "vitest",
     "dev": "node_modules/.bin/tsx watch src/server.ts",
     "build": "prisma generate --generator prisma --schema ../shared/db/prisma/schema.prisma && tsdown",
     "tsc": "tsc --noEmit",
@@ -14,6 +15,8 @@
     "migrate:deploy:production": "node scripts/run-production-migrations.mjs deploy",
     "migrate:status:production": "node scripts/run-production-migrations.mjs status",
     "cli:backfill-clerk": "node_modules/.bin/tsx cli/backfill-clerk.ts",
+    "cli:backfill-bounces": "node_modules/.bin/tsx cli/backfill-bounces.ts",
+    "cli:repair-dkim": "node_modules/.bin/tsx cli/repair-dkim.ts",
     "cli:script": "node_modules/.bin/tsx cli/script.ts",
     "cli:check-imap": "node_modules/.bin/tsx cli/check-imap.ts",
     "cli:bulk-register-smartlead": "node_modules/.bin/tsx cli/bulk-register-smartlead.ts",
@@ -50,6 +53,7 @@
     "better-auth": "^1.4.1",
     "body-parser": "^2.2.0",
     "bullmq": "^5.61.0",
+    "compression": "^1.8.2",
     "cors": "^2.8.5",
     "csv-parse": "^6.1.0",
     "dotenv": "^17.2.3",
@@ -78,6 +82,7 @@
     "@rolldown/binding-linux-x64-gnu": "1.0.0-beta.51",
     "@types/bcryptjs": "^3.0.0",
     "@types/body-parser": "^1.19.6",
+    "@types/compression": "^1.8.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.3",
     "@types/nodemailer": "^7.0.4",
@@ -87,6 +92,7 @@
     "@types/ssh2": "^1.15.5",
     "tsdown": "^0.16.7",
     "tsx": "^4.20.6",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vitest": "^5.0.1"
   }
 }

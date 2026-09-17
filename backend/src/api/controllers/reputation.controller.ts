@@ -1,11 +1,14 @@
 import { AuthRequestHandler } from '@/types/handlers'
 import * as reputationService from '@/services/reputation.service'
+import * as domainBurnService from '@/services/domain-burn.service'
+import * as deliverabilityAuditService from '@/services/deliverability-audit.service'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
   GetIpReputationHistoryRequest,
   TriggerBlacklistCheckRequest,
   ListDomainHealthRequest,
+  GetDomainBurnRequest,
   GetDomainHealthRequest,
   GetDomainHealthHistoryRequest,
   TriggerDnsCheckRequest,
@@ -81,6 +84,27 @@ export const listDomainHealths: AuthRequestHandler<
 > = async (req, res) => {
   const { organizationId } = req.validated
   const result = await reputationService.getDomainHealths(organizationId)
+  return res.json({ data: result })
+}
+
+export const getDeliverabilityAudit: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const result =
+    await deliverabilityAuditService.runDeliverabilityAudit(organizationId)
+  return res.json({ data: result })
+}
+
+export const getDomainBurn: AuthRequestHandler<GetDomainBurnRequest> = async (
+  req,
+  res,
+) => {
+  const { organizationId, lookbackDays } = req.validated
+  const result = await domainBurnService.getDomainBurnReport(
+    organizationId,
+    lookbackDays,
+  )
   return res.json({ data: result })
 }
 

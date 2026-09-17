@@ -32,6 +32,11 @@ export const ListDomainHealthRequestSchema = z.object({
   organizationId: z.string(),
 })
 
+export const GetDomainBurnRequestSchema = z.object({
+  organizationId: z.string(),
+  lookbackDays: z.coerce.number().int().min(1).max(90).default(14),
+})
+
 export const GetDomainHealthRequestSchema = z.object({
   organizationId: z.string(),
   domainId: z.string(),
@@ -172,6 +177,10 @@ export type TriggerBlacklistCheckRequest = z.infer<
 export type ListDomainHealthRequest = z.infer<
   typeof ListDomainHealthRequestSchema
 >
+export type GetDomainBurnRequest = z.infer<
+  typeof GetDomainBurnRequestSchema
+>
+
 export type GetDomainHealthRequest = z.infer<
   typeof GetDomainHealthRequestSchema
 >

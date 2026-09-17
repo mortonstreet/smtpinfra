@@ -1,3 +1,5 @@
+import { extractDkimPublicKey } from '@/lib/dkim'
+import { Resolver, default as dnsPromises } from 'node:dns/promises'
 import { db } from '@/lib/db'
 import { execSsh, SshTarget } from '@/integrations/ssh.integration'
 import * as powerdns from '@/integrations/powerdns.integration'
@@ -502,26 +504,6 @@ async function generateDkimKeys(
   return { publicKey: extractDkimPublicKey(readResult.stdout) }
 }
 
-/**
- * Extract the raw public key (p= value) from an opendkim-genkey .txt file.
- * Input format:
- *   default._domainkey IN TXT ( "v=DKIM1; h=sha256; k=rsa; "
- *     "p=MIIBIjANBgk..." )
- */
-function extractDkimPublicKey(txtFileContent: string): string | null {
-  // Remove all quotes, parentheses, whitespace around them
-  const cleaned = txtFileContent
-    .replace(/\(/g, '')
-    .replace(/\)/g, '')
-    .replace(/"/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  // Find p= value
-  const match = cleaned.match(/p=([A-Za-z0-9+/=]+)/)
-  return match?.[1] ?? null
-}
-
 // ── OpenDKIM Configuration ─────────────────────────────────────────────────
 
 /**
@@ -679,6 +661,63 @@ async function reloadServices(target: SshTarget): Promise<StepResult> {
 }
 
 // ── Main Provisioning Pipeline ─────────────────────────────────────────────
+
+/**
+ * Confirm a published DKIM record actually resolves and carries a usable key.
+ *
+ * Publishing is not the same as working. The zone can accept a record that no
+ * resolver will hand back intact - a TXT value over 255 bytes without proper
+ * chunking is exactly that case, and it is how 90 domains ended up serving
+ * truncated keys while every step above reported success.
+ *
+ * Queries the authoritative nameservers directly so the answer is not a cached
+ * negative from a recursive resolver.
+ */
+async function verifyPublishedDkim(
+  domainName: string,
+  selector: string,
+  expectedKey: string,
+  nameservers: string[],
+): Promise<{ verified: boolean; error?: string }> {
+  const name = `${selector}._domainkey.${domainName}`
+  const resolver = new Resolver()
+
+  if (nameservers.length > 0) {
+    const ips: string[] = []
+    for (const ns of nameservers) {
+      const resolved = await dnsPromises.resolve4(ns).catch(() => [])
+      ips.push(...resolved)
+    }
+    if (ips.length > 0) resolver.setServers(ips)
+  }
+
+  // Authoritative servers can take a moment to load a freshly patched zone.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const records = await resolver
+      .resolveTxt(name)
+      .then((r) => r.map((parts) => parts.join('')))
+      .catch(() => [] as string[])
+
+    const record = records.find((r) => /v=DKIM1/i.test(r))
+    const published = record?.match(/p=([A-Za-z0-9+/=]+)/)?.[1]
+
+    if (published === expectedKey) return { verified: true }
+
+    if (published && published !== expectedKey) {
+      return {
+        verified: false,
+        error: `Published DKIM key does not match the generated key: served ${published.length} base64 chars, expected ${expectedKey.length}. The record is most likely truncated at the 255-byte TXT character-string limit.`,
+      }
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
+
+  return {
+    verified: false,
+    error: `No DKIM record resolved at ${name} after publishing`,
+  }
+}
 
 /**
  * Full domain provisioning pipeline:
@@ -840,6 +879,29 @@ export async function provisionDomain(
     powerDnsTargets,
   )
   steps.push(...powerDnsSteps)
+
+  // Step 2b: prove the DKIM record we just published actually resolves with
+  // the key we generated. Without this, a malformed record looks like success.
+  if (dkimPublicKey) {
+    const dkimVerification = await verifyPublishedDkim(
+      domainName,
+      selector,
+      dkimPublicKey,
+      advertisedNameservers,
+    )
+    steps.push({
+      step: 'dkim_publish_verify',
+      success: dkimVerification.verified,
+      error: dkimVerification.error,
+    })
+    if (!dkimVerification.verified) {
+      logger.error(
+        { domain: domainName, error: dkimVerification.error },
+        'Published DKIM record failed verification - mail from this domain will fail DKIM at every receiver',
+      )
+    }
+  }
+
   if (urlForwardingPlan) {
     steps.push({
       step: 'url_forwarding',

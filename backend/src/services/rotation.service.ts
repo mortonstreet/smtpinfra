@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto'
 import logger from '@/lib/logger'
 import { getBounceAttribution } from '@/services/bounce-attribution.service'
 import { runMailServerPreflight } from '@/services/mail-server-preflight.service'
+import * as infrastructureService from '@/services/infrastructure.service'
+import * as serverRepository from '@/repositories/server.repository'
 
 /**
  * Orchestrates an IP rotation as a durable, resumable plan.
@@ -389,14 +391,149 @@ const executeStep = async (
   planId: string,
   step: RotationStepName,
 ): Promise<Record<string, unknown>> => {
-  switch (step) {
-    case 'preflight': {
-      const plan = await db
-        .selectFrom('rotation_plan')
-        .select(['targetServerIds'])
-        .where('id', '=', planId)
-        .executeTakeFirstOrThrow()
+  const plan = await db
+    .selectFrom('rotation_plan')
+    .selectAll()
+    .where('id', '=', planId)
+    .executeTakeFirstOrThrow()
 
+  const constraints = (plan.constraints ?? {}) as Record<string, number> & {
+    targetServerCount?: number
+  }
+
+  switch (step) {
+    /**
+     * Create the replacement servers.
+     *
+     * Resumable by construction: `targetServerIds` on the plan is the record of
+     * what already exists, so a retry after a partial failure provisions only
+     * the shortfall rather than duplicating machines that are already running
+     * and already being billed.
+     */
+    case 'provision': {
+      const existing = plan.targetServerIds ?? []
+      const wanted = Math.max(constraints.targetServerCount ?? 2, 1)
+      const shortfall = wanted - existing.length
+
+      if (shortfall <= 0) {
+        return { created: 0, serverIds: existing, note: 'already provisioned' }
+      }
+
+      const source = plan.sourceServerId
+        ? await serverRepository.findById(
+            plan.organizationId,
+            plan.sourceServerId,
+          )
+        : null
+
+      const created: string[] = [...existing]
+
+      for (let i = existing.length; i < wanted; i++) {
+        const result = await infrastructureService.provisionHetznerMailServer({
+          organizationId: plan.organizationId,
+          clientId: source?.clientId ?? '',
+          name: `mail-${i + 1}`,
+          // A neutral label. The old estate used nameserver hostnames
+          // containing "smtpinfra", which told every receiver what the
+          // machine was for and let one lookup enumerate all 90 domains.
+          nameserverLabel: `ns-${i + 1}`,
+          image: 'ubuntu-24.04',
+          sshKeyIds: [],
+          createFirewall: true,
+          provisionNameservers: false,
+          startAfterCreate: true,
+        })
+
+        if (!result.server?.id) {
+          // Provisioning rolls the Hetzner server back itself on failure, so
+          // stopping here leaves nothing orphaned.
+          throw new Error(
+            `Provisioning returned no server record for replacement ${i + 1}`,
+          )
+        }
+
+        created.push(result.server.id)
+
+        // Persist after each server, not at the end: a crash between two
+        // creations must not lose track of a machine that now exists.
+        await db
+          .updateTable('rotation_plan')
+          .set({ targetServerIds: created, updatedAt: new Date() })
+          .where('id', '=', planId)
+          .execute()
+
+        logger.info(
+          { planId, serverId: result.server.id, index: i + 1, of: wanted },
+          'Rotation: provisioned replacement server',
+        )
+      }
+
+      return { created: shortfall, serverIds: created }
+    }
+
+    /**
+     * Wait for the stack to finish coming up.
+     *
+     * The mail stack is installed by cloud-init during provisioning, so there
+     * is nothing to install here — what is missing is proof it finished. A
+     * server that answers SSH is not the same as one whose Postfix is
+     * listening, and preflight against a half-booted host produces confusing
+     * failures rather than useful ones.
+     */
+    case 'bootstrap': {
+      const servers = await db
+        .selectFrom('server')
+        .select(['id', 'hostname', 'ipAddress'])
+        .where('id', 'in', plan.targetServerIds ?? [])
+        .execute()
+
+      if (servers.length === 0) {
+        throw new Error('No target servers to bootstrap')
+      }
+
+      const deadline = Date.now() + 15 * 60 * 1000
+      const pending = new Map(servers.map((s) => [s.id, s]))
+      const ready: Record<string, string> = {}
+
+      while (pending.size > 0 && Date.now() < deadline) {
+        for (const [id, server] of [...pending]) {
+          const result = await runMailServerPreflight(
+            server.hostname,
+            server.ipAddress,
+          ).catch(() => null)
+
+          // Port 25 answering is the signal that cloud-init got as far as
+          // starting Postfix. Full correctness is preflight's job, not this
+          // step's.
+          const listening = result?.checks.find(
+            (c) => c.id === 'smtp_25',
+          )?.passed
+          if (listening) {
+            ready[id] = server.hostname
+            pending.delete(id)
+          }
+        }
+
+        if (pending.size > 0) {
+          await new Promise((resolve) => setTimeout(resolve, 20_000))
+        }
+      }
+
+      if (pending.size > 0) {
+        throw new Error(
+          `Mail stack did not come up within 15 minutes on: ${[...pending.values()].map((s) => s.hostname).join(', ')}`,
+        )
+      }
+
+      return { ready }
+    }
+
+    /**
+     * The gate. Everything below this step moves live traffic, so every
+     * property that can be checked from outside is checked here, while the old
+     * server is still serving and abandoning the plan is free.
+     */
+    case 'preflight': {
       const servers = await db
         .selectFrom('server')
         .select(['id', 'hostname', 'ipAddress'])
@@ -427,8 +564,6 @@ const executeStep = async (
       return { results }
     }
 
-    case 'provision':
-    case 'bootstrap':
     case 'split':
     case 'mailboxes':
     case 'dns':
@@ -438,7 +573,7 @@ const executeStep = async (
     case 'warm':
     case 'retire':
       throw new Error(
-        `Step "${step}" is not implemented yet. Only "preflight" runs today; the rest are scaffolded so a plan can be created, inspected and resumed.`,
+        `Step "${step}" is not implemented yet. provision, bootstrap and preflight run today; everything past them moves live traffic and is deliberately still scaffolded.`,
       )
   }
 }

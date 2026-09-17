@@ -4,6 +4,7 @@ import * as domainBurnService from '@/services/domain-burn.service'
 import * as deliverabilityAuditService from '@/services/deliverability-audit.service'
 import * as infrastructureAlertService from '@/services/infrastructure-alert.service'
 import * as bounceAttributionService from '@/services/bounce-attribution.service'
+import * as rotationService from '@/services/rotation.service'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
@@ -108,6 +109,67 @@ export const getInfrastructureAlerts: AuthRequestHandler<
  * producing the rejections, the real messages, and whether the fault is the
  * IP or a specific domain.
  */
+/** Should we rotate, and what would it take? Read-only. */
+export const getRotationProposal: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const proposal = await rotationService.proposeRotation(organizationId)
+  return res.json({ data: proposal })
+}
+
+/** Create a plan from the current proposal. Creates nothing in the world. */
+export const createRotationPlan: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const proposal = await rotationService.proposeRotation(organizationId)
+
+  if (!proposal.shouldRotate) {
+    return res.status(400).json({ error: proposal.reason })
+  }
+
+  const planId = await rotationService.createRotationPlan(
+    organizationId,
+    proposal,
+  )
+  const plan = await rotationService.getRotationPlan(planId)
+  return res.status(201).json({ data: plan })
+}
+
+export const getRotationPlan: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const plan = await rotationService.getRotationPlan(
+    (req.params as { planId: string }).planId,
+  )
+  if (!plan) return res.status(404).json({ error: 'Rotation plan not found' })
+  return res.json({ data: plan })
+}
+
+/**
+ * Advance a plan.
+ *
+ * `maxStep` defaults to `preflight` — the furthest point that leaves the old
+ * server serving DNS and mail. Going past it has to be asked for explicitly,
+ * because that is where a rotation stops being abandonable.
+ */
+export const runRotationPlan: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { planId } = req.params as { planId: string }
+  const body = (req.body ?? {}) as {
+    maxStep?: rotationService.RotationStepName
+    approveGated?: boolean
+  }
+
+  const plan = await rotationService.runRotationPlan(planId, {
+    maxStep: body.maxStep ?? 'preflight',
+    approveGated: body.approveGated ?? false,
+  })
+  return res.json({ data: plan })
+}
+
 export const getBounceAttribution: AuthRequestHandler<
   ListDomainHealthRequest
 > = async (req, res) => {

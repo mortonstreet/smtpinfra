@@ -191,6 +191,40 @@ router.get(
   authenticatedRoute(reputationController.getInfrastructureAlerts),
 )
 
+// IP rotation. Proposing and planning create nothing; running is capped at
+// preflight unless a caller explicitly asks to go further.
+router.get(
+  '/:organizationId/rotation/proposal',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getRotationProposal),
+)
+
+router.post(
+  '/:organizationId/rotation/plans',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.createRotationPlan),
+)
+
+router.get(
+  '/:organizationId/rotation/plans/:planId',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getRotationPlan),
+)
+
+router.post(
+  '/:organizationId/rotation/plans/:planId/run',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.runRotationPlan),
+)
+
 // Which IPs, domains and mailboxes are producing the rejections, plus the
 // actual messages and a verdict on whether the fault is the IP or a domain.
 router.get(

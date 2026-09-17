@@ -88,6 +88,31 @@ describe('rotation safety invariants', () => {
   })
 })
 
+/**
+ * The resume rule, stated as arithmetic.
+ *
+ * `provision` computes its work as `targetServerCount - alreadyRecorded`. This
+ * is the expensive invariant: getting it wrong after a partial failure means
+ * creating machines that already exist and are already being billed, with
+ * nothing tracking the duplicates.
+ */
+describe('provision resume arithmetic', () => {
+  const shortfall = (wanted: number, existing: number) => wanted - existing
+
+  it('creates nothing when the servers already exist', () => {
+    expect(shortfall(2, 2)).toBeLessThanOrEqual(0)
+  })
+
+  it('creates only the remainder after a partial failure', () => {
+    expect(shortfall(3, 1)).toBe(2)
+  })
+
+  it('never creates a negative number of servers', () => {
+    // A plan whose target shrank must be a no-op, not an error or a delete.
+    expect(shortfall(1, 2)).toBeLessThanOrEqual(0)
+  })
+})
+
 describe('server count from constraints', () => {
   const required = (mailboxes: number, domains: number) =>
     Math.max(

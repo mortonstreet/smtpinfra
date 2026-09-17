@@ -44,6 +44,34 @@ pool.on('error', (error) => {
   )
 })
 
+/**
+ * The same protection for clients that are checked out.
+ *
+ * `pool.on('error')` only fires for clients sitting idle *in* the pool. A
+ * client handed to a caller emits on itself, and pg attaches no listener of
+ * its own — so a reset mid-work still reaches Node as an unhandled 'error'
+ * event and kills the process, with a stack reading "Emitted 'error' event on
+ * Client instance" rather than naming the pool.
+ *
+ * That is the form that survived the first fix: the pool handler was in place
+ * and the process died anyway, because the connection died while in use rather
+ * than while idle. Attaching on 'connect' covers every client for its whole
+ * life.
+ *
+ * The in-flight query still rejects and its caller still sees the failure.
+ * What this prevents is that failure escalating from "one query failed" to
+ * "the process exited" — which, in a step that creates 360 mailboxes one at a
+ * time, throws away every one still to come.
+ */
+pool.on('connect', (client) => {
+  client.on('error', (error) => {
+    logger.error(
+      { err: error },
+      'Postgres client errored while checked out; the in-flight query will fail',
+    )
+  })
+})
+
 const dialect = new PostgresDialect({ pool })
 
 export const db = new Kysely<DB>({

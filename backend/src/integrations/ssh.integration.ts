@@ -48,9 +48,7 @@ export async function execSsh(
     let stderr = ''
     let settled = false
 
-    const finish = (
-      outcome: () => void,
-    ) => {
+    const finish = (outcome: () => void) => {
       if (settled) return
       settled = true
       clearTimeout(timer)

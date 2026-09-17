@@ -70,12 +70,16 @@ const main = async () => {
     .execute()
 
   const pending = all.filter((d) => {
-    const status = d.dnsStatus as { delegation?: { delegatedAt?: string } } | null
+    const status = d.dnsStatus as {
+      delegation?: { delegatedAt?: string }
+    } | null
     return !status?.delegation?.delegatedAt
   })
 
   console.log(`nameservers : ${advertisedNameservers.join(', ')}`)
-  console.log(`domains     : ${all.length} total, ${pending.length} not yet delegated`)
+  console.log(
+    `domains     : ${all.length} total, ${pending.length} not yet delegated`,
+  )
   console.log(`batch       : ${batchSize}`)
   console.log(`mode        : ${apply ? 'APPLY' : 'dry run'}\n`)
 
@@ -101,10 +105,14 @@ const main = async () => {
 
   for (const record of report.records) {
     const mark =
-      record.status === 'delegated' ? 'ok  '
-      : record.status === 'skipped' ? 'skip'
-      : 'FAIL'
-    console.log(`  ${mark} ${record.domain}${record.error ? ` — ${record.error}` : ''}`)
+      record.status === 'delegated'
+        ? 'ok  '
+        : record.status === 'skipped'
+          ? 'skip'
+          : 'FAIL'
+    console.log(
+      `  ${mark} ${record.domain}${record.error ? ` — ${record.error}` : ''}`,
+    )
   }
 
   if (report.delegated > 0 && apply) {

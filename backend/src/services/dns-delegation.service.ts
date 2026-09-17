@@ -1,7 +1,10 @@
 import { db } from '@/lib/db'
 import logger from '@/lib/logger'
 import * as porkbun from '@/integrations/porkbun.integration'
-import { diffZone, resolveLiveNameserverIp } from '@/services/dns-mirror.service'
+import {
+  diffZone,
+  resolveLiveNameserverIp,
+} from '@/services/dns-mirror.service'
 import type { MirrorTarget } from '@/services/dns-mirror.service'
 
 /**

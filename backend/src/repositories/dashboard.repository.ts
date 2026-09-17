@@ -86,6 +86,15 @@ export const getEmailStats = async (
   }
 }
 
+/**
+ * Daily sending and rejection volume.
+ *
+ * Reads the same sources as getEmailStats and for the same reason:
+ * `email_send_log` is empty on this deployment because sending runs through
+ * Smartlead, so this chart rendered blank while ~2,000 messages a day were
+ * going out. Sends come from the mirrored copy of what actually left the
+ * server, bounces from `bounce_log`.
+ */
 export const getTimeSeriesData = async (
   organizationId: string,
   dateRange: DateRange,
@@ -94,43 +103,59 @@ export const getTimeSeriesData = async (
   const truncFn =
     granularity === 'hour' ? 'hour' : granularity === 'week' ? 'week' : 'day'
 
-  const result = await db
-    .selectFrom('email_send_log')
-    .where('organizationId', '=', organizationId)
-    .where('sentAt', '>=', dateRange.start)
-    .where('sentAt', '<=', dateRange.end)
-    .select([
-      sql<Date>`date_trunc(${sql.lit(truncFn)}, "sentAt")`.as('date'),
-      sql<number>`count(*)::int`.as('sent'),
-      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
-        'delivered',
-      ),
-      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
-        'opened',
-      ),
-      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
-        'clicked',
-      ),
-      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
-        'replied',
-      ),
-      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
-        'bounced',
-      ),
-    ])
-    .groupBy(sql`date_trunc(${sql.lit(truncFn)}, "sentAt")`)
-    .orderBy('date', 'asc')
-    .execute()
+  const result = await sql<{
+    date: Date
+    sent: number
+    bounced: number
+  }>`
+    with buckets as (
+      select
+        date_trunc(${sql.lit(truncFn)}, "receivedAt") as "date",
+        count(*)::int as "sent"
+      from "inbound_email"
+      where "organizationId" = ${organizationId}
+        and "direction" = 'outbound'
+        and "receivedAt" >= ${dateRange.start}
+        and "receivedAt" <= ${dateRange.end}
+      group by 1
+    ),
+    rejections as (
+      select
+        date_trunc(${sql.lit(truncFn)}, "createdAt") as "date",
+        count(*)::int as "bounced"
+      from "bounce_log"
+      where "organizationId" = ${organizationId}
+        and "createdAt" >= ${dateRange.start}
+        and "createdAt" <= ${dateRange.end}
+      group by 1
+    )
+    select
+      coalesce(b."date", r."date")   as "date",
+      coalesce(b."sent", 0)          as "sent",
+      coalesce(r."bounced", 0)       as "bounced"
+    from buckets b
+    full outer join rejections r on r."date" = b."date"
+    order by 1 asc
+  `.execute(db)
 
-  return result.map((row) => ({
-    date: row.date,
-    sent: row.sent ?? 0,
-    delivered: row.delivered ?? 0,
-    opened: row.opened ?? 0,
-    clicked: row.clicked ?? 0,
-    replied: row.replied ?? 0,
-    bounced: row.bounced ?? 0,
-  }))
+  return result.rows.map((row) => {
+    const sent = Number(row.sent)
+    const bounced = Number(row.bounced)
+
+    return {
+      date: row.date,
+      sent,
+      // Anything not rejected reached the receiving server.
+      delivered: Math.max(0, sent - bounced),
+      // Opens, clicks and replies are tracked by the sending platform, not
+      // here. Reporting zero is honest; inventing them from data we do not
+      // hold would not be.
+      opened: 0,
+      clicked: 0,
+      replied: 0,
+      bounced,
+    }
+  })
 }
 
 export const getCampaignStats = async (

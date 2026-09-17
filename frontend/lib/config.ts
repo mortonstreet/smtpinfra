@@ -120,6 +120,8 @@ export const ENDPOINTS = {
       `/reputation/${orgId}/deliverability-audit`,
     DELIVERABILITY_TIMESERIES: (orgId: string, days = 45) =>
       `/reputation/${orgId}/deliverability-timeseries?days=${days}`,
+    BOUNCE_ATTRIBUTION: (orgId: string, receiver?: string, hours = 168) =>
+      `/reputation/${orgId}/bounce-attribution?hours=${hours}${receiver ? `&receiver=${encodeURIComponent(receiver)}` : ''}`,
     IPS: {
       LIST: (orgId: string) => `/reputation/${orgId}/ips`,
       GET: (orgId: string, ipId: string) => `/reputation/${orgId}/ips/${ipId}`,
@@ -498,6 +500,8 @@ export const QUERY_KEYS = {
     ['reputation', 'deliverability-audit', orgId] as const,
   deliverabilityTimeseries: (orgId?: string, days?: number) =>
     ['reputation', 'deliverability-timeseries', orgId, days] as const,
+  bounceAttribution: (orgId?: string, receiver?: string | null, hours?: number) =>
+    ['reputation', 'bounce-attribution', orgId, receiver, hours] as const,
   userAccount: () => ['user', 'account'] as const,
   organizationMembers: (orgId?: string) =>
     ['organization', 'members', orgId] as const,

@@ -1,9 +1,10 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Minus } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { ProviderBounceRateChart } from '@/components/dashboard/charts/ProviderBounceRateChart'
+import { ProviderDrilldown } from '@/components/dashboard/ProviderDrilldown'
 import {
   useDeliverabilityTimeseries,
   type DeliverabilityPoint,
@@ -62,7 +63,13 @@ const mean = (values: number[]) =>
     ? 0
     : Math.round((values.reduce((a, b) => a + b, 0) / values.length) * 10) / 10
 
-function StatTile({ stat }: { stat: ProviderStat }) {
+function StatTile({
+  stat,
+  onOpen,
+}: {
+  stat: ProviderStat
+  onOpen: () => void
+}) {
   const Trend =
     stat.deltaPct > 0.2
       ? ArrowUpRight
@@ -80,7 +87,18 @@ function StatTile({ stat }: { stat: ProviderStat }) {
 
   return (
     <Card className="min-w-0">
-      <CardContent className="p-4">
+      <CardContent
+        role="button"
+        tabIndex={0}
+        onClick={onOpen}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            onOpen()
+          }
+        }}
+        aria-label={`${stat.label}: ${stat.latestPct}% rejected. Open breakdown.`}
+        className="cursor-pointer p-4 transition hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <div className="flex items-center gap-1.5">
           <span
             aria-hidden
@@ -121,7 +139,8 @@ function StatTile({ stat }: { stat: ProviderStat }) {
         </p>
 
         <p className="mt-0.5 text-[11px] text-muted-foreground">
-          {stat.count.toLocaleString()} rejected
+          {stat.count.toLocaleString()} rejected &middot;{' '}
+          <span className="underline underline-offset-2">see why</span>
         </p>
       </CardContent>
     </Card>
@@ -134,6 +153,7 @@ export function ProviderSpikePanel({
   organizationId: string
 }) {
   const { data } = useDeliverabilityTimeseries(organizationId, 45)
+  const [openProvider, setOpenProvider] = useState<string | null>(null)
 
   const stats = useMemo<ProviderStat[]>(() => {
     // Days still collecting DSNs undercount and would read as a sudden
@@ -193,12 +213,24 @@ export function ProviderSpikePanel({
       {stats.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-3">
           {stats.map((stat) => (
-            <StatTile key={stat.key} stat={stat} />
+            <StatTile
+              key={stat.key}
+              stat={stat}
+              onOpen={() => setOpenProvider(stat.label)}
+            />
           ))}
         </div>
       )}
 
       <ProviderBounceRateChart organizationId={organizationId} />
+
+      {openProvider && (
+        <ProviderDrilldown
+          organizationId={organizationId}
+          receiver={openProvider}
+          onClose={() => setOpenProvider(null)}
+        />
+      )}
     </section>
   )
 }

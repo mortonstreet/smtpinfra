@@ -36,51 +36,21 @@ const argOf = (name: string) =>
 
 const main = async () => {
   const { db } = await import('@/lib/db')
-  const powerdns = await import('@/integrations/powerdns.integration')
   const infra = await import('@/services/infrastructure.service')
   const mirror = await import('@/services/dns-mirror.service')
 
   const command = process.argv[2] ?? 'verify'
 
-  const dnsHosts = await db
-    .selectFrom('server')
-    .select(['id', 'name', 'hostname', 'ipAddress'])
-    .where('role', '=', 'dns')
-    .orderBy('hostname')
-    .execute()
-
-  if (dnsHosts.length === 0) {
-    throw new Error(
-      'No servers with role=dns. Provision the pair first: pnpm cli:provision-dns-pair --apply',
-    )
-  }
+  const { targets, advertisedNameservers: advertised } =
+    await mirror.resolveMirrorTargets()
 
   const org = (
     await db
       .selectFrom('server')
       .select('organizationId')
-      .where('id', '=', dnsHosts[0].id)
+      .where('role', '=', 'dns')
       .executeTakeFirstOrThrow()
   ).organizationId
-
-  const sshUser = process.env.SSH_PROVISION_USER ?? 'root'
-
-  // The PowerDNS API key is generated on each host at first boot and never
-  // leaves it, so it is read over SSH rather than configured here.
-  const targets = []
-  for (const host of dnsHosts) {
-    const target = { host: host.ipAddress, port: 22, username: sshUser }
-    const apiKey = await powerdns.getApiKey(target)
-    targets.push({
-      label: host.hostname,
-      target,
-      apiKey,
-      ip: host.ipAddress,
-      serverId: host.id,
-    })
-  }
-
-  const advertised = dnsHosts.map((h) => h.hostname)
 
   if (command === 'register') {
     for (const t of targets) {

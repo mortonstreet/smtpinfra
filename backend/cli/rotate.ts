@@ -59,19 +59,28 @@ const main = async () => {
 
   if (!org) throw new Error('No organization with an active Hetzner provider')
 
-  const printPlan = (plan: Awaited<ReturnType<typeof rotation.getRotationPlan>>) => {
+  const printPlan = (
+    plan: Awaited<ReturnType<typeof rotation.getRotationPlan>>,
+  ) => {
     if (!plan) return
     console.log(`\nplan ${plan.id}  status=${plan.status}`)
-    console.log(`source ${plan.sourceServerId ?? '-'} -> targets [${plan.targetServerIds.join(', ') || 'none yet'}]`)
+    console.log(
+      `source ${plan.sourceServerId ?? '-'} -> targets [${plan.targetServerIds.join(', ') || 'none yet'}]`,
+    )
     console.log('')
     for (const step of plan.steps) {
       const mark =
-        step.status === 'complete' ? 'x'
-        : step.status === 'failed' ? '!'
-        : step.status === 'running' ? '>'
-        : ' '
+        step.status === 'complete'
+          ? 'x'
+          : step.status === 'failed'
+            ? '!'
+            : step.status === 'running'
+              ? '>'
+              : ' '
       const flag = step.irreversible ? ' (irreversible)' : ''
-      console.log(`  [${mark}] ${step.step.padEnd(10)} ${step.status.padEnd(9)}${flag}`)
+      console.log(
+        `  [${mark}] ${step.step.padEnd(10)} ${step.status.padEnd(9)}${flag}`,
+      )
       if (step.error) console.log(`      ${step.error.slice(0, 160)}`)
     }
     if (plan.nextStep) {

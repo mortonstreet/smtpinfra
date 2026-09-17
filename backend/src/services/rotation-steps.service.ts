@@ -164,7 +164,9 @@ export const stepSplit = async (ctx: RotationContext): Promise<StepOutput> => {
 
   const assignment: Record<string, string> = {}
   const perServer: Record<string, { domains: string[]; mailboxes: number }> =
-    Object.fromEntries(servers.map((s) => [s.id, { domains: [], mailboxes: 0 }]))
+    Object.fromEntries(
+      servers.map((s) => [s.id, { domains: [], mailboxes: 0 }]),
+    )
 
   // Largest domains first. Packing the big ones while every server is still
   // empty is what keeps a single 40-mailbox domain from being stranded after
@@ -415,8 +417,9 @@ const publishDomainRecords = async (
     // Both IPs go into SPF for the whole transition. The old server is still
     // sending until cutover and still flushing its queue after it, so
     // authorizing only the new IP would bounce its own backlog.
-    const spfIps = [server.ipAddress, source?.ipAddress]
-      .filter((ip): ip is string => Boolean(ip))
+    const spfIps = [server.ipAddress, source?.ipAddress].filter(
+      (ip): ip is string => Boolean(ip),
+    )
 
     const result = await provisionDomain(
       ctx.organizationId,
@@ -479,9 +482,7 @@ export const stepRepoint = async (
   const servers = await targetServers(ctx)
   const byId = new Map(servers.map((s) => [s.id, s]))
 
-  const accounts = apiKey
-    ? await smartlead.listAllEmailAccounts(apiKey)
-    : []
+  const accounts = apiKey ? await smartlead.listAllEmailAccounts(apiKey) : []
   const accountByEmail = new Map(
     accounts.map((a) => [a.from_email?.toLowerCase(), a]),
   )
@@ -878,4 +879,5 @@ const mxStillPointsAt = async (
  */
 const resolveSmartleadKey = async (
   organizationId: string,
-): Promise<string | null> => settingsService.getSmartleadApiKeyForClient(organizationId)
+): Promise<string | null> =>
+  settingsService.getSmartleadApiKeyForClient(organizationId)

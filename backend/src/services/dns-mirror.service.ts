@@ -19,6 +19,48 @@ import type { SshTarget } from '@/integrations/ssh.integration'
  * "does a resolver get the same answer from both", which is what this asks.
  */
 
+/**
+ * Build connection details for every DNS-only host in the estate.
+ *
+ * The PowerDNS API key is generated on each host at first boot and bound to
+ * 127.0.0.1, so it is read over SSH rather than stored in config — there is no
+ * copy of it anywhere else, and that is deliberate.
+ */
+export const resolveMirrorTargets = async (
+  options: { sshUser?: string } = {},
+): Promise<{ targets: MirrorTarget[]; advertisedNameservers: string[] }> => {
+  const hosts = await db
+    .selectFrom('server')
+    .select(['id', 'hostname', 'ipAddress'])
+    .where('role', '=', 'dns')
+    .orderBy('hostname')
+    .execute()
+
+  if (hosts.length === 0) {
+    throw new Error(
+      'No servers with role=dns. Provision the pair first: pnpm cli:provision-dns-pair --apply',
+    )
+  }
+
+  const username = options.sshUser ?? process.env.SSH_PROVISION_USER ?? 'root'
+  const targets: MirrorTarget[] = []
+
+  for (const host of hosts) {
+    const target = { host: host.ipAddress, port: 22, username }
+    targets.push({
+      label: host.hostname,
+      target,
+      apiKey: await powerdns.getApiKey(target),
+      ip: host.ipAddress,
+    })
+  }
+
+  return {
+    targets,
+    advertisedNameservers: hosts.map((h) => h.hostname),
+  }
+}
+
 /** The record types that decide whether mail works. */
 const MIRRORED_TYPES = ['MX', 'TXT', 'A', 'AAAA', 'NS'] as const
 

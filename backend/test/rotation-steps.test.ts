@@ -33,7 +33,8 @@ const place = (
     const slot = bins
       .filter(
         (b) =>
-          b.domains < maxDomainsPerIp && b.mailboxes + size <= maxMailboxesPerIp,
+          b.domains < maxDomainsPerIp &&
+          b.mailboxes + size <= maxMailboxesPerIp,
       )
       .sort((a, b) => a.mailboxes - b.mailboxes)[0]
     if (!slot) return null
@@ -112,7 +113,8 @@ describe('stepRetire drain gate', () => {
 })
 
 /** Mirrors the ramp rule in stepWarm. */
-const nextLimit = (current: number) => Math.min(current === 0 ? 5 : current * 2, 30)
+const nextLimit = (current: number) =>
+  Math.min(current === 0 ? 5 : current * 2, 30)
 
 describe('stepWarm ramp', () => {
   it('starts low on a cold IP', () => {
@@ -131,7 +133,8 @@ describe('stepWarm ramp', () => {
 })
 
 /** Mirrors the gate-approval rule in runRotationPlan. */
-const gateApproved = (step: string, approved: string[]) => approved.includes(step)
+const gateApproved = (step: string, approved: string[]) =>
+  approved.includes(step)
 
 describe('gate approval is per step', () => {
   it('approving cutover does not approve retire', () => {

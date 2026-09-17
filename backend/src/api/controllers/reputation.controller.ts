@@ -3,6 +3,7 @@ import * as reputationService from '@/services/reputation.service'
 import * as domainBurnService from '@/services/domain-burn.service'
 import * as deliverabilityAuditService from '@/services/deliverability-audit.service'
 import * as infrastructureAlertService from '@/services/infrastructure-alert.service'
+import * as bounceAttributionService from '@/services/bounce-attribution.service'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
@@ -102,6 +103,26 @@ export const getInfrastructureAlerts: AuthRequestHandler<
 }
 
 /** Daily bounce rate by receiving provider, for the trend chart. */
+/**
+ * Drill-down behind a provider tile: which IPs, domains and mailboxes are
+ * producing the rejections, the real messages, and whether the fault is the
+ * IP or a specific domain.
+ */
+export const getBounceAttribution: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const query = req.query as { receiver?: string; hours?: string }
+  const result = await bounceAttributionService.getBounceAttribution(
+    organizationId,
+    {
+      receiver: query.receiver || null,
+      windowHours: Math.min(Math.max(Number(query.hours) || 168, 24), 24 * 90),
+    },
+  )
+  return res.json({ data: result })
+}
+
 export const getDeliverabilityTimeseries: AuthRequestHandler<
   ListDomainHealthRequest
 > = async (req, res) => {

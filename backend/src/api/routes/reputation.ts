@@ -191,6 +191,16 @@ router.get(
   authenticatedRoute(reputationController.getInfrastructureAlerts),
 )
 
+// Which IPs, domains and mailboxes are producing the rejections, plus the
+// actual messages and a verdict on whether the fault is the IP or a domain.
+router.get(
+  '/:organizationId/bounce-attribution',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getBounceAttribution),
+)
+
 // Daily bounce rate per receiving provider - the dataset the sequencer cannot
 // produce, because it never sees the delivery notices these are counted from.
 router.get(

@@ -58,6 +58,23 @@ if (!process.env.DB_CONNECTION_TIMEOUT_MS) {
   process.env.DB_CONNECTION_TIMEOUT_MS = '20000'
 }
 
+// Transaction mode, not session mode.
+//
+// Supabase's pooler on 5432 is session mode, which pins a server connection
+// for the whole client session. A CLI that runs for hours holds its
+// connections that entire time, and once the pooler's session slots are gone
+// every later checkout fails with
+// "(ECHECKOUTTIMEOUT) unable to check out connection from the pool ... in
+// Session mode" — which reads like our bug and is really us squatting.
+//
+// Port 6543 returns the connection after each transaction, which suits a batch
+// job doing brief queries with long gaps between them. Session mode is still
+// the right choice for DDL, so this is a default a caller can override rather
+// than a hardcoded port.
+if (!process.env.DB_PORT) {
+  process.env.DB_PORT = '6543'
+}
+
 const argOf = (name: string) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1]
 

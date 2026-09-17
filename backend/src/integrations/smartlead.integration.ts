@@ -511,6 +511,55 @@ export async function upsertEmailAccount(
  * Enable warmup for a Smartlead email account.
  * All four fields are required by the Smartlead API.
  */
+/**
+ * Move an existing Smartlead account to a different mail server.
+ *
+ * Deliberately a separate call from `upsertEmailAccount`, which is shaped for
+ * standing up a brand-new mailbox and sends a full payload including warmup
+ * settings and daily limits.
+ *
+ * During an IP rotation we must NOT delete and recreate accounts. Recreating
+ * resets every mailbox's warmup history to zero on the same day, drops the
+ * account id that campaign assignments reference, and breaks reply threading.
+ * That same-day cold start across a whole estate is exactly what burned
+ * 46.224.61.102 in five days. Repointing changes the host and nothing else.
+ */
+export async function repointEmailAccount(
+  apiKey: string,
+  opts: {
+    accountId: number
+    email: string
+    smtpHost: string
+    imapHost?: string
+    smtpPort?: number
+    imapPort?: number
+  },
+): Promise<number> {
+  const payload: Record<string, unknown> = {
+    id: opts.accountId,
+    from_email: opts.email,
+    smtp_host: opts.smtpHost,
+    smtp_port: opts.smtpPort ?? 587,
+    imap_host: opts.imapHost ?? opts.smtpHost,
+    imap_port: opts.imapPort ?? 993,
+  }
+
+  const result = await apiRequest<SmartleadSaveEmailAccountResponse>(
+    apiKey,
+    '/email-accounts/save',
+    { method: 'POST', body: JSON.stringify(payload) },
+  )
+
+  const id = result?.email_account?.id ?? result?.id ?? opts.accountId
+
+  logger.info(
+    { email: opts.email, accountId: id, smtpHost: opts.smtpHost },
+    'Smartlead: repointed email account to new mail server',
+  )
+
+  return id
+}
+
 export async function enableWarmup(
   apiKey: string,
   accountId: number,

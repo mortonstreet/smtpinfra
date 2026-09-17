@@ -534,6 +534,66 @@ export type ReputationAlert = {
   acknowledgedAt: Timestamp | null
   createdAt: Generated<Timestamp>
 }
+export type RotationPlan = {
+  id: string
+  organizationId: string
+  /**
+   * proposed | approved | running | awaiting_cutover | draining | complete | failed | rolled_back
+   */
+  status: Generated<string>
+  /**
+   * Why the rotation was proposed, captured at propose time so the decision
+   * can be reviewed later against what was true then.
+   */
+  trigger: Generated<unknown>
+  /**
+   * Servers being replaced, and the ones replacing them.
+   */
+  sourceServerId: string | null
+  targetServerIds: Generated<string[]>
+  /**
+   * Which domains land on which new server.
+   */
+  assignment: Generated<unknown>
+  /**
+   * Guardrails in force for this plan.
+   */
+  constraints: Generated<unknown>
+  approvedBy: string | null
+  approvedAt: Timestamp | null
+  startedAt: Timestamp | null
+  completedAt: Timestamp | null
+  failureReason: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type RotationStep = {
+  id: string
+  planId: string
+  /**
+   * Execution order within the plan.
+   */
+  sequence: number
+  /**
+   * provision | bootstrap | preflight | split | mailboxes | dns | cutover |
+   * repoint | drain | warm | retire
+   */
+  step: string
+  /**
+   * pending | running | complete | failed | skipped
+   */
+  status: Generated<string>
+  /**
+   * True when this step cannot be undone once it has run.
+   */
+  irreversible: Generated<boolean>
+  input: Generated<unknown>
+  output: Generated<unknown>
+  error: string | null
+  startedAt: Timestamp | null
+  endedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+}
 export type Sequence = {
   id: string
   campaignId: string
@@ -730,6 +790,8 @@ export type DB = {
   provisioning_job: ProvisioningJob
   reply_draft: ReplyDraft
   reputation_alert: ReputationAlert
+  rotation_plan: RotationPlan
+  rotation_step: RotationStep
   sequence: Sequence
   sequence_variant: SequenceVariant
   server: Server

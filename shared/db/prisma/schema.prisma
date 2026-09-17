@@ -143,6 +143,7 @@ model Organization {
 
   @@unique([slug])
   @@unique([clerkOrgId])
+  rotationPlans         RotationPlan[]
   @@map("organization")
 }
 
@@ -503,6 +504,76 @@ model Server {
   @@index([clientId])
   @@index([status])
   @@map("server")
+}
+
+/// A single IP rotation: replacing the servers an estate sends from.
+///
+/// Durable and resumable on purpose. A rotation spans hours because DNS has to
+/// propagate, so it cannot live in a request or a queue job's memory — if the
+/// process dies halfway through, the plan has to be able to say exactly which
+/// steps completed and pick up from there rather than repeating work that has
+/// already moved nameservers.
+model RotationPlan {
+  id             String    @id @default(cuid())
+  organizationId String
+  /// proposed | approved | running | awaiting_cutover | draining | complete | failed | rolled_back
+  status         String    @default("proposed")
+  /// Why the rotation was proposed, captured at propose time so the decision
+  /// can be reviewed later against what was true then.
+  trigger        Json      @default("{}")
+  /// Servers being replaced, and the ones replacing them.
+  sourceServerId String?
+  targetServerIds String[] @default([])
+  /// Which domains land on which new server.
+  assignment     Json      @default("{}")
+  /// Guardrails in force for this plan.
+  constraints    Json      @default("{}")
+  approvedBy     String?
+  approvedAt     DateTime?
+  startedAt      DateTime?
+  completedAt    DateTime?
+  failureReason  String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  steps        RotationStep[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@map("rotation_plan")
+}
+
+/// One step of a rotation, with its inputs, outputs and timing.
+///
+/// Steps are idempotent and ordered. A completed step is never re-run on
+/// resume, which is what makes it safe to retry a plan that failed after it
+/// had already provisioned servers or moved DNS.
+model RotationStep {
+  id        String    @id @default(cuid())
+  planId    String
+  /// Execution order within the plan.
+  sequence  Int
+  /// provision | bootstrap | preflight | split | mailboxes | dns | cutover |
+  /// repoint | drain | warm | retire
+  step      String
+  /// pending | running | complete | failed | skipped
+  status    String    @default("pending")
+  /// True when this step cannot be undone once it has run.
+  irreversible Boolean @default(false)
+  input     Json      @default("{}")
+  output    Json      @default("{}")
+  error     String?
+  startedAt DateTime?
+  endedAt   DateTime?
+  createdAt DateTime  @default(now())
+
+  plan RotationPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
+
+  @@unique([planId, sequence])
+  @@index([planId])
+  @@index([status])
+  @@map("rotation_step")
 }
 
 model ProvisioningJob {

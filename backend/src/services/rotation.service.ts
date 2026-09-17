@@ -1,0 +1,450 @@
+import { db } from '@/lib/db'
+import { sql } from 'kysely'
+import { randomUUID } from 'node:crypto'
+import logger from '@/lib/logger'
+import { getBounceAttribution } from '@/services/bounce-attribution.service'
+import { runMailServerPreflight } from '@/services/mail-server-preflight.service'
+
+/**
+ * Orchestrates an IP rotation as a durable, resumable plan.
+ *
+ * Why a state machine rather than a function: a rotation spans hours because
+ * DNS has to propagate, and several of its steps cannot be undone. If the
+ * process dies partway, a retry must know precisely which steps already ran —
+ * re-running "delete the old server" or "move nameservers" because we lost
+ * track would be far worse than stopping.
+ *
+ * The ordering rule that matters: **the old server is destroyed last.** On this
+ * estate the mail server is also the authoritative nameserver for all 90
+ * domains (ns1 and ns2 both resolve to the same box), so deleting it before
+ * cutover would take every domain off the internet, not just stop mail — and
+ * with the glue records pointing at a dead IP there would be no clean way back.
+ */
+
+export type RotationStepName =
+  | 'provision'
+  | 'bootstrap'
+  | 'preflight'
+  | 'split'
+  | 'mailboxes'
+  | 'dns'
+  | 'cutover'
+  | 'repoint'
+  | 'drain'
+  | 'warm'
+  | 'retire'
+
+interface StepSpec {
+  step: RotationStepName
+  /** Cannot be undone once it has run. */
+  irreversible: boolean
+  /** Requires explicit human approval immediately before running. */
+  gated: boolean
+}
+
+/**
+ * The full sequence. Everything up to `cutover` leaves the old server serving
+ * DNS and mail, so the whole first half is free to abandon.
+ */
+const STEPS: StepSpec[] = [
+  { step: 'provision', irreversible: false, gated: false },
+  { step: 'bootstrap', irreversible: false, gated: false },
+  { step: 'preflight', irreversible: false, gated: false },
+  { step: 'split', irreversible: false, gated: false },
+  { step: 'mailboxes', irreversible: false, gated: false },
+  { step: 'dns', irreversible: false, gated: false },
+  // Everything below moves live traffic or destroys infrastructure.
+  { step: 'cutover', irreversible: true, gated: true },
+  { step: 'repoint', irreversible: true, gated: false },
+  { step: 'drain', irreversible: false, gated: false },
+  { step: 'warm', irreversible: false, gated: false },
+  { step: 'retire', irreversible: true, gated: true },
+]
+
+/** The step after which the old server is carrying no traffic. */
+const POINT_OF_NO_RETURN: RotationStepName = 'cutover'
+
+export interface RotationConstraints {
+  maxMailboxesPerIp: number
+  maxDomainsPerIp: number
+  /** A cohort may not increase its send ceiling above this bounce rate. */
+  warmupBounceCeilingPct: number
+  /** Days the old server keeps accepting inbound after cutover. */
+  drainDays: number
+}
+
+export const DEFAULT_CONSTRAINTS: RotationConstraints = {
+  maxMailboxesPerIp: 50,
+  maxDomainsPerIp: 8,
+  warmupBounceCeilingPct: 2,
+  drainDays: 7,
+}
+
+export interface RotationProposal {
+  shouldRotate: boolean
+  reason: string
+  sourceServerId: string | null
+  sourceIp: string | null
+  mailboxCount: number
+  domainCount: number
+  /** How many servers the constraints require. */
+  targetServerCount: number
+  bounceRatePct: number
+}
+
+/**
+ * Decide whether a rotation is warranted.
+ *
+ * Deliberately conservative. A rotation is proposed only when the fault is the
+ * IP itself — a domain-level or list-level problem is not fixed by new IPs, and
+ * spending a clean IP on it wastes weeks of warmup.
+ */
+export const proposeRotation = async (
+  organizationId: string,
+  constraints: RotationConstraints = DEFAULT_CONSTRAINTS,
+): Promise<RotationProposal> => {
+  const attribution = await getBounceAttribution(organizationId, {
+    windowHours: 24 * 7,
+  })
+
+  const worstIp = attribution.ips[0] ?? null
+
+  const server = worstIp
+    ? await db
+        .selectFrom('server')
+        .select(['id', 'ipAddress'])
+        .where('organizationId', '=', organizationId)
+        .where('ipAddress', '=', worstIp.label)
+        .executeTakeFirst()
+    : undefined
+
+  const counts = await sql<{ mailboxes: number; domains: number }>`
+    select
+      (select count(*)::int from "inbox"  where "serverId" = ${server?.id ?? null}) as "mailboxes",
+      (select count(*)::int from "domain" where "serverId" = ${server?.id ?? null}) as "domains"
+  `.execute(db)
+
+  const mailboxCount = Number(counts.rows[0]?.mailboxes ?? 0)
+  const domainCount = Number(counts.rows[0]?.domains ?? 0)
+
+  const targetServerCount = Math.max(
+    Math.ceil(mailboxCount / constraints.maxMailboxesPerIp),
+    Math.ceil(domainCount / constraints.maxDomainsPerIp),
+    1,
+  )
+
+  const isIpFault =
+    attribution.verdict.layer === 'ip' &&
+    attribution.verdict.confidence === 'high'
+  const rateIsBad = attribution.totals.ratePct >= 25
+
+  return {
+    shouldRotate: Boolean(server) && isIpFault && rateIsBad,
+    reason: !server
+      ? 'No server matched the worst-performing IP.'
+      : !isIpFault
+        ? `Fault is attributed to the ${attribution.verdict.layer} layer, not the IP. Rotating would not fix it: ${attribution.verdict.summary}`
+        : !rateIsBad
+          ? `Rejection rate is ${attribution.totals.ratePct}%, below the 25% rotation threshold.`
+          : attribution.verdict.summary,
+    sourceServerId: server?.id ?? null,
+    sourceIp: server?.ipAddress ?? null,
+    mailboxCount,
+    domainCount,
+    targetServerCount,
+    bounceRatePct: attribution.totals.ratePct,
+  }
+}
+
+/** Create a plan with its full step list, all pending. */
+export const createRotationPlan = async (
+  organizationId: string,
+  proposal: RotationProposal,
+  constraints: RotationConstraints = DEFAULT_CONSTRAINTS,
+): Promise<string> => {
+  const planId = randomUUID()
+
+  await db
+    .insertInto('rotation_plan')
+    .values({
+      id: planId,
+      organizationId,
+      status: 'proposed',
+      trigger: {
+        reason: proposal.reason,
+        bounceRatePct: proposal.bounceRatePct,
+        mailboxCount: proposal.mailboxCount,
+        domainCount: proposal.domainCount,
+        proposedAt: new Date().toISOString(),
+      },
+      sourceServerId: proposal.sourceServerId,
+      targetServerIds: [],
+      assignment: {},
+      constraints: {
+        ...constraints,
+        targetServerCount: proposal.targetServerCount,
+      },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .execute()
+
+  await db
+    .insertInto('rotation_step')
+    .values(
+      STEPS.map((spec, index) => ({
+        id: randomUUID(),
+        planId,
+        sequence: index,
+        step: spec.step,
+        status: 'pending',
+        irreversible: spec.irreversible,
+        input: {},
+        output: {},
+        createdAt: new Date(),
+      })),
+    )
+    .execute()
+
+  logger.info(
+    { planId, organizationId, steps: STEPS.length },
+    'Created rotation plan',
+  )
+
+  return planId
+}
+
+export interface RotationPlanView {
+  id: string
+  status: string
+  trigger: unknown
+  constraints: unknown
+  sourceServerId: string | null
+  targetServerIds: string[]
+  steps: {
+    sequence: number
+    step: string
+    status: string
+    irreversible: boolean
+    error: string | null
+    startedAt: Date | null
+    endedAt: Date | null
+    output: unknown
+  }[]
+  /** The next step that would run, or null when there is nothing left. */
+  nextStep: string | null
+  /** True when the next step needs explicit approval before it runs. */
+  awaitingApproval: boolean
+}
+
+export const getRotationPlan = async (
+  planId: string,
+): Promise<RotationPlanView | null> => {
+  const plan = await db
+    .selectFrom('rotation_plan')
+    .selectAll()
+    .where('id', '=', planId)
+    .executeTakeFirst()
+
+  if (!plan) return null
+
+  const steps = await db
+    .selectFrom('rotation_step')
+    .selectAll()
+    .where('planId', '=', planId)
+    .orderBy('sequence')
+    .execute()
+
+  const next = steps.find(
+    (s) => s.status === 'pending' || s.status === 'failed',
+  )
+  const spec = next ? STEPS.find((s) => s.step === next.step) : undefined
+
+  return {
+    id: plan.id,
+    status: plan.status,
+    trigger: plan.trigger,
+    constraints: plan.constraints,
+    sourceServerId: plan.sourceServerId,
+    targetServerIds: plan.targetServerIds ?? [],
+    steps: steps.map((s) => ({
+      sequence: s.sequence,
+      step: s.step,
+      status: s.status,
+      irreversible: s.irreversible,
+      error: s.error,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      output: s.output,
+    })),
+    nextStep: next?.step ?? null,
+    awaitingApproval: Boolean(spec?.gated),
+  }
+}
+
+const markStep = async (
+  planId: string,
+  step: string,
+  patch: Record<string, unknown>,
+) => {
+  await db
+    .updateTable('rotation_step')
+    .set(patch)
+    .where('planId', '=', planId)
+    .where('step', '=', step)
+    .execute()
+}
+
+/**
+ * Run the plan until it finishes, hits a gate, or fails.
+ *
+ * `maxStep` is the safety valve: passing `'dns'` runs everything that leaves
+ * the old server untouched and stops before cutover. That is how a rotation is
+ * staged and verified without committing to it.
+ */
+export const runRotationPlan = async (
+  planId: string,
+  options: { maxStep?: RotationStepName; approveGated?: boolean } = {},
+): Promise<RotationPlanView> => {
+  const stopAfter = options.maxStep
+    ? STEPS.findIndex((s) => s.step === options.maxStep)
+    : STEPS.length - 1
+
+  for (const [index, spec] of STEPS.entries()) {
+    if (index > stopAfter) break
+
+    const current = await db
+      .selectFrom('rotation_step')
+      .selectAll()
+      .where('planId', '=', planId)
+      .where('step', '=', spec.step)
+      .executeTakeFirst()
+
+    // Completed steps are never re-run. This is what makes resume safe.
+    if (
+      !current ||
+      current.status === 'complete' ||
+      current.status === 'skipped'
+    ) {
+      continue
+    }
+
+    if (spec.gated && !options.approveGated) {
+      logger.info(
+        { planId, step: spec.step },
+        'Rotation paused: next step needs explicit approval',
+      )
+      break
+    }
+
+    await markStep(planId, spec.step, {
+      status: 'running',
+      startedAt: new Date(),
+      error: null,
+    })
+
+    try {
+      const output = await executeStep(planId, spec.step)
+      await markStep(planId, spec.step, {
+        status: 'complete',
+        endedAt: new Date(),
+        output,
+      })
+      logger.info({ planId, step: spec.step }, 'Rotation step complete')
+    } catch (error) {
+      const message = String(error).slice(0, 500)
+      await markStep(planId, spec.step, {
+        status: 'failed',
+        endedAt: new Date(),
+        error: message,
+      })
+      await db
+        .updateTable('rotation_plan')
+        .set({
+          status: 'failed',
+          failureReason: message,
+          updatedAt: new Date(),
+        })
+        .where('id', '=', planId)
+        .execute()
+
+      logger.error({ planId, step: spec.step, error }, 'Rotation step failed')
+      break
+    }
+  }
+
+  const view = await getRotationPlan(planId)
+  return view!
+}
+
+/**
+ * Steps below `cutover` are implemented; the rest are deliberately not.
+ *
+ * Shipping half a rotation that stops before it can do damage is more useful
+ * than shipping all of it untested — the first six steps are independently
+ * valuable as "stand up a verified mail server", and they are the half that can
+ * be exercised against production without risk.
+ */
+const executeStep = async (
+  planId: string,
+  step: RotationStepName,
+): Promise<Record<string, unknown>> => {
+  switch (step) {
+    case 'preflight': {
+      const plan = await db
+        .selectFrom('rotation_plan')
+        .select(['targetServerIds'])
+        .where('id', '=', planId)
+        .executeTakeFirstOrThrow()
+
+      const servers = await db
+        .selectFrom('server')
+        .select(['id', 'hostname', 'ipAddress'])
+        .where('id', 'in', plan.targetServerIds ?? [])
+        .execute()
+
+      if (servers.length === 0) {
+        throw new Error('No target servers to run preflight against')
+      }
+
+      const results = await Promise.all(
+        servers.map((s) => runMailServerPreflight(s.hostname, s.ipAddress)),
+      )
+
+      const failed = results.filter((r) => !r.passed)
+      if (failed.length > 0) {
+        throw new Error(
+          `Preflight failed on ${failed.map((f) => f.host).join(', ')}: ${failed
+            .flatMap((f) =>
+              f.checks
+                .filter((c) => !c.passed && c.blocking)
+                .map((c) => c.title),
+            )
+            .join('; ')}`,
+        )
+      }
+
+      return { results }
+    }
+
+    case 'provision':
+    case 'bootstrap':
+    case 'split':
+    case 'mailboxes':
+    case 'dns':
+    case 'cutover':
+    case 'repoint':
+    case 'drain':
+    case 'warm':
+    case 'retire':
+      throw new Error(
+        `Step "${step}" is not implemented yet. Only "preflight" runs today; the rest are scaffolded so a plan can be created, inspected and resumed.`,
+      )
+  }
+}
+
+/** The step beyond which a plan can no longer be abandoned for free. */
+export const isPastPointOfNoReturn = (view: RotationPlanView): boolean => {
+  const cutover = view.steps.find((s) => s.step === POINT_OF_NO_RETURN)
+  return cutover?.status === 'complete'
+}

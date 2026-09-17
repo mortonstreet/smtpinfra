@@ -189,14 +189,15 @@ The order is chosen so that nothing is destroyed until its replacement is
 serving, and so the riskiest step happens while the old estate still works.
 
 ```
-1  STAND UP DNS      3 NS pairs on 6 hosts, PowerDNS, no mail stack.
-                     Register the 3 neutral domains, set their glue.
-2  MIRROR ZONES      Load all 90 zones onto the new pools. They serve
+1  STAND UP DNS      One NS pair on 2 hosts, PowerDNS, no mail stack, two
+                     locations. Add A records for ns1/ns2.smtpinfra.com in
+                     Cloudflare. No glue needed.
+2  MIRROR ZONES      Load all 90 zones onto the new pair. They serve
                      identical answers to the current nameservers, so this is
                      verifiable before anything is delegated: query the new
                      hosts directly and diff against the live answers.
-3  DELEGATE          Porkbun updateNameservers, in batches of ~10, pool by
-                     pool. Rollback is the previous NS list. The old server is
+3  DELEGATE          Porkbun updateNameservers, in batches of ~10. Rollback is
+                     the previous NS list. The old server is
                      still authoritative and still serving throughout.
 4  VERIFY            Every domain resolves from the new pools. SPF, DKIM
                      (chunked correctly), DMARC and MX all intact — reuse

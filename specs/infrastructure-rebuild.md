@@ -7,7 +7,7 @@ same topology rebuilds the same problem.
 
 ---
 
-## The naming convention is a real problem, and it is worse than redundancy
+## What is actually wrong with the current naming
 
 **[verified 2026-09-17]** Every one of the 90 domains resolves like this:
 
@@ -39,70 +39,58 @@ the domains off the internet rather than just stopping mail.
 It also couples the two failure domains. A mail server under load, or
 firewalled, or being rebuilt, is a nameserver doing the same thing.
 
-### 3. The estate is trivially enumerable, and self-identifying
+### 3. The nameserver name is tied to a mail server
 
-This is the one that bears on deliverability.
+`ns1.revcenter31.smtpinfra.com` scopes the nameserver's identity to one
+sending host. Replace that host and the nameservers have to be renamed and all
+90 domains re-delegated — which is why rotation is currently a registrar
+migration rather than a DNS edit.
 
-One DNS lookup on *any* single domain reveals nameservers shared by all 90. The
-reverse mapping is not hard to do and is exactly what reputation vendors,
-passive-DNS services and large receivers do routinely. The result is that
-`mrtnstrt.co`, `m0rtonstreet.net`, `morton-os.xyz` and 87 others are one
-provable cluster — so a complaint against any one of them is evidence against
-all of them.
-
-And the nameserver hostname announces what the cluster is for. `smtpinfra` in
-the NS record is a label saying "bulk sending infrastructure" attached to every
-domain in the estate.
-
-**The practical consequence: rotating domains cannot work under this topology.**
-A fresh domain delegated to the same nameservers joins the same cluster on its
-first DNS lookup, before it has sent a single message.
-
-This is not the primary cause of the Gmail block — that remains 360 unwarmed
-mailboxes ramping instantly on a new IP. But it is why the damage generalised
-across all 90 domains instead of staying with the ones actually sending, and it
-is why the current estate cannot be salvaged by swapping domains.
+**An earlier draft of this document argued that 90 domains sharing nameservers
+was itself a domain-farm signal. That was overstated** — every mail provider
+works that way, and Google Workspace domains all delegate to Google's
+nameservers without anyone reading it as a farm. The shared-infrastructure
+signal that does matter is narrower: `A`, `MX` and `NS` all resolving to the
+single IP that sends the mail.
 
 ### An aside on the A records
 
 Every domain's `A` record points at the mail server. Nothing needs that — cold
-outbound does not require the domain to resolve to anything — and it adds a
-fourth shared-infrastructure signal plus an HTTP surface on the mail box. A
-domain with no website at all is a weaker signal than 90 domains whose website
-is provably the same machine that sends their mail.
+outbound does not require the domain to resolve to anything — and it puts an
+HTTP surface on the mail box while tying one more record to the sending IP.
 
 ---
 
 ## Target topology
 
-Three principles: **DNS is not mail**, **no shared identifier spans the whole
-estate**, and **nothing in a hostname says what the machine is for**.
+Two principles: **DNS is not mail**, and **nothing is named after a machine
+that can be replaced**.
 
 ```
-                 registrar (Porkbun)
-                         │
-          ┌──────────────┼──────────────┐
-      pool A NS      pool B NS      pool C NS       ← 3 independent NS pairs
-    (2 hosts, 2 IPs, different providers/regions)
-          │              │              │
-      30 domains     30 domains     30 domains      ← no pool spans the estate
-          │              │              │
-          └──────────────┼──────────────┘
-                   MX per domain
-                         │
-              ┌──────────┴──────────┐
-          mail-1 (≤50 mbx)     mail-2 (≤50 mbx)     ← separate from DNS entirely
+                 smtpinfra.com  (Cloudflare)
+                   │                    │
+            A ns1.smtpinfra.com   A ns2.smtpinfra.com
+                   │                    │
+              DNS host A           DNS host B         ← PowerDNS only, 2 IPs,
+             (location 1)         (location 2)          2 locations, no mail
+
+                   all 90 domains delegate here
+                             │
+                       MX per domain
+                             │
+                  ┌──────────┴──────────┐
+              mail-1 (≤50 mbx)     mail-2 (≤50 mbx)   ← separate from DNS
 ```
 
 ### DNS layer
 
-- **Three nameserver pairs**, each a pair of small DNS-only VPS. These are
-  cheap — they serve a few thousand queries a day and need no mail stack.
-- **Each pair on two different IPs**, ideally different providers and regions.
-  Real redundancy, and it satisfies registry diversity checks.
-- **Domains split across the three pools**, so no single NS pair identifies the
-  whole estate. Thirty domains sharing nameservers is ordinary hosting; ninety
-  is a farm.
+- **One nameserver pair to start**, on two small DNS-only VPS. These are cheap
+  — they serve a few thousand queries a day and need no mail stack. More pairs
+  can be added later if query volume or blast radius justifies it, but the
+  fingerprint argument for splitting was overstated and is not a reason on its
+  own.
+- **The pair on two different IPs**, in different locations. Real redundancy,
+  and several TLD registries check address diversity.
 - **DNS servers never send mail.** Rotating a burned mail IP then becomes
   changing one `MX` and one `A` record — no nameserver moves, no glue changes,
   no registrar involvement, and no outage window. This single change removes
@@ -110,56 +98,62 @@ estate**, and **nothing in a hostname says what the machine is for**.
 
 ### Nameserver naming
 
-The current scheme fails on two counts: it names the vendor, and it describes
-the function.
+Nameservers belong on `smtpinfra.com` — the platform's own domain. It is
+business-critical, so it will never lapse, and it is on Cloudflare, which is a
+far more reliable resolution path than a self-hosted pair. Parking nameservers
+on an unused side domain would trade that stability for nothing.
 
-**Do not use:** `ns1.revcenter31.smtpinfra.com` — vendor-identifying, and
-`smtpinfra` states the purpose.
+**Correcting an earlier claim in this document:** "90 domains share
+nameservers" is not by itself a domain-farm signal. Every mail provider works
+that way — Google Workspace domains all delegate to Google's nameservers, and
+nobody reads that as a farm. That part was overstated.
 
-**Use instead:** a neutral registrable domain per pool, unrelated to the
-platform, the client, or mail. Nameservers are boring infrastructure and should
-look like it:
+The three real faults are narrower, and all are in the *current* naming rather
+than the domain it sits under:
+
+1. `ns1` and `ns2` resolve to the **same IP** — no redundancy.
+2. That IP is the **mail server**, so DNS shares a failure domain and a
+   reputation with sending.
+3. The hostname is scoped to a **specific mail server**:
+   `ns1.revcenter31.smtpinfra.com`. The nameserver's identity is tied to a box
+   that can burn, so replacing that box means renaming the nameservers and
+   re-delegating all 90 domains.
+
+**Use instead** platform-level names, not server-scoped ones:
 
 ```
-pool A   ns1.<neutral-a>.net    ns2.<neutral-a>.net
-pool B   ns1.<neutral-b>.net    ns2.<neutral-b>.net
-pool C   ns1.<neutral-c>.net    ns2.<neutral-c>.net
+ns1.smtpinfra.com  →  DNS host A   (location 1)
+ns2.smtpinfra.com  →  DNS host B   (location 2)
 ```
 
-Three ordinary domains, registered separately, each serving one pool. Avoid
-`mail`, `smtp`, `mta`, `send`, `outbound`, `infra` and the client's brand in
-those names.
-
-The alternative — vanity nameservers on each client's own domain
-(`ns1.usemortonstreet.com`) — looks the most legitimate but is operationally
-much heavier: it needs glue at the registrar for **every** domain, and a glue
-update on every IP change. Worth it for a small number of flagship domains, not
-for 90.
+Both hostnames are currently unused. Because they are scoped to the platform
+rather than to `revcenter31`, replacing a mail server never touches them again.
 
 ### Glue records
 
 Glue is only required when a nameserver's hostname sits **inside a zone it is
-itself authoritative for**. That is the whole reason to put nameservers on their
-own neutral domains: glue is then needed for **three domains**, not ninety, and
-never changes again unless a pool's IP changes.
+itself authoritative for**. `ns1.smtpinfra.com` does not: `smtpinfra.com` is
+served by Cloudflare, which is not one of these hosts.
 
-Concretely:
+So **no glue records are needed at all**:
 
-- `<neutral-a>.net` at the registrar: glue for `ns1`/`ns2` → pool A's two IPs.
-  Set once.
-- The 90 sending domains: plain `NS` records pointing at
-  `ns1.<neutral-a>.net`. No glue, because the nameserver resolves through its
-  own domain.
+- `ns1`/`ns2.smtpinfra.com` get ordinary `A` records in Cloudflare pointing at
+  the two DNS hosts.
+- The 90 sending domains get plain `NS` records pointing at those hostnames.
+  A resolver finds them through Cloudflare, which is a more reliable path than
+  glue pointing at self-hosted machines.
 
-`ensureGlueRecord`, `createGlueRecord` and `updateGlueRecord` already exist in
-the Porkbun integration and cover this.
+This is simpler than the earlier draft of this document, which called for glue
+on separate neutral domains. `ensureGlueRecord` and friends remain in the
+Porkbun integration but are not needed for this topology.
 
 ### Mail layer
 
 - Two mail servers, **≤50 mailboxes and ≤8 domains each**, matching the
   rotation constraints already enforced in `rotation.service`.
-- `MX` per domain points at the mail host serving it — `mx.<neutral-a>.net`
-  style, not a hostname naming the platform.
+- `MX` per domain points at the mail host serving it, named at the platform
+  level (`mx1.smtpinfra.com`) rather than after a specific box, so replacing
+  that box is an `A`-record change rather than an MX change across 90 domains.
 - **No `A` record on sending domains** unless the domain has a real landing
   page. If it does, that page should not be on the mail server.
 - PTR per mail IP, forward-confirmed. `changeDnsPtr` already exists.
@@ -221,13 +215,11 @@ comparison against production answers, while production is still live.
 
 ## Open decisions
 
-- **How many NS pools.** Three is a reasonable default for 90 domains. Fewer
-  concentrates the fingerprint; more costs hosts for little gain.
-- **Neutral domain names.** Needs three registrable domains that read as
-  generic infrastructure and carry no brand or function signal.
-- **Provider spread for DNS.** Same provider for all six hosts is simpler and
-  still fixes the fingerprint and the coupling; two providers additionally
-  survives a provider-level outage.
+- **Provider spread for DNS.** Both hosts on Hetzner is simpler and already
+  fixes the coupling and the redundancy. A second provider additionally
+  survives a provider-level outage, at the cost of another integration path.
+- **Whether to add a second NS pair later.** Only worth it if query volume or
+  blast radius justifies it — not for fingerprint reasons.
 - **Whether to keep 90 domains at all.** Unresolved from the earlier audit:
   245 active mailboxes send 9.3 messages a day each against a 30–50 ceiling.
   The estate is roughly four times larger than the volume needs, and a smaller

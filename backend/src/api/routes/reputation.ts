@@ -191,6 +191,16 @@ router.get(
   authenticatedRoute(reputationController.getInfrastructureAlerts),
 )
 
+// Daily bounce rate per receiving provider - the dataset the sequencer cannot
+// produce, because it never sees the delivery notices these are counted from.
+router.get(
+  '/:organizationId/deliverability-timeseries',
+  withClerkAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDeliverabilityTimeseries),
+)
+
 // Standing audit of everything that decides inbox placement: PTR, SPF, DKIM
 // key validity, DMARC, Postmaster Tools, IP density, warmup, unsubscribe and
 // tracking domains - checked against live DNS and live sending data.

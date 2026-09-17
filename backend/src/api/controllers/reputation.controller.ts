@@ -101,6 +101,19 @@ export const getInfrastructureAlerts: AuthRequestHandler<
   return res.json({ data: result })
 }
 
+/** Daily bounce rate by receiving provider, for the trend chart. */
+export const getDeliverabilityTimeseries: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const days = Number((req.query as { days?: string })?.days) || 45
+  const result = await infrastructureAlertService.getDeliverabilityTimeseries(
+    organizationId,
+    Math.min(Math.max(days, 7), 180),
+  )
+  return res.json({ data: result })
+}
+
 export const getDeliverabilityAudit: AuthRequestHandler<
   ListDomainHealthRequest
 > = async (req, res) => {

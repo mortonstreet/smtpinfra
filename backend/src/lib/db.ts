@@ -38,7 +38,10 @@ const pool = new Pool({
  * caller, rather than taking everything else with it.
  */
 pool.on('error', (error) => {
-  logger.error({ err: error }, 'Idle Postgres client errored; pool will replace it')
+  logger.error(
+    { err: error },
+    'Idle Postgres client errored; pool will replace it',
+  )
 })
 
 const dialect = new PostgresDialect({ pool })

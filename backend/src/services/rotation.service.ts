@@ -6,6 +6,11 @@ import { getBounceAttribution } from '@/services/bounce-attribution.service'
 import { runMailServerPreflight } from '@/services/mail-server-preflight.service'
 import * as infrastructureService from '@/services/infrastructure.service'
 import * as serverRepository from '@/repositories/server.repository'
+import * as steps from '@/services/rotation-steps.service'
+import type {
+  RotationAssignment,
+  RotationContext,
+} from '@/services/rotation-steps.service'
 
 /**
  * Orchestrates an IP rotation as a durable, resumable plan.
@@ -306,7 +311,20 @@ const markStep = async (
  */
 export const runRotationPlan = async (
   planId: string,
-  options: { maxStep?: RotationStepName; approveGated?: boolean } = {},
+  options: {
+    maxStep?: RotationStepName
+    /**
+     * Which gated steps are approved, by name.
+     *
+     * Named rather than a single boolean because the two gates mean very
+     * different things: `cutover` moves all mail to the new servers, `retire`
+     * destroys the old one. A caller approving the first has not thereby
+     * approved the second, and one flag that did both would make the most
+     * destructive step in the system reachable by the same request that
+     * performs the most routine gated one.
+     */
+    approveSteps?: RotationStepName[]
+  } = {},
 ): Promise<RotationPlanView> => {
   // Fail loudly on an unknown plan. Without this the loop finds no steps,
   // falls through, and the non-null assertion below hands the caller a null
@@ -344,10 +362,10 @@ export const runRotationPlan = async (
       continue
     }
 
-    if (spec.gated && !options.approveGated) {
+    if (spec.gated && !(options.approveSteps ?? []).includes(spec.step)) {
       logger.info(
         { planId, step: spec.step },
-        'Rotation paused: next step needs explicit approval',
+        'Rotation paused: next step needs explicit approval by name',
       )
       break
     }
@@ -398,12 +416,12 @@ export const runRotationPlan = async (
 }
 
 /**
- * Steps below `cutover` are implemented; the rest are deliberately not.
+ * Dispatch a single step.
  *
- * Shipping half a rotation that stops before it can do damage is more useful
- * than shipping all of it untested — the first six steps are independently
- * valuable as "stand up a verified mail server", and they are the half that can
- * be exercised against production without risk.
+ * The first three steps stand up and prove a server and are implemented here;
+ * everything from `split` onward moves live mail and lives in
+ * `rotation-steps.service`, so that this file stays about ordering and
+ * reversibility rather than about mail mechanics.
  */
 const executeStep = async (
   planId: string,
@@ -583,18 +601,50 @@ const executeStep = async (
     }
 
     case 'split':
+      return steps.stepSplit(await buildContext(plan))
     case 'mailboxes':
+      return steps.stepMailboxes(await buildContext(plan))
     case 'dns':
+      return steps.stepDns(await buildContext(plan))
     case 'cutover':
+      return steps.stepCutover(await buildContext(plan))
     case 'repoint':
+      return steps.stepRepoint(await buildContext(plan))
     case 'drain':
+      return steps.stepDrain(await buildContext(plan))
     case 'warm':
+      return steps.stepWarm(await buildContext(plan))
     case 'retire':
-      throw new Error(
-        `Step "${step}" is not implemented yet. provision, bootstrap and preflight run today; everything past them moves live traffic and is deliberately still scaffolded.`,
-      )
+      return steps.stepRetire(await buildContext(plan))
   }
 }
+
+/**
+ * Assemble what the live steps need from the stored plan.
+ *
+ * Constraints are re-merged over the defaults rather than trusted as stored, so
+ * a plan written before a constraint existed cannot hand a step `undefined`
+ * where it expects a limit — which for `maxMailboxesPerIp` would mean no cap at
+ * all, and a repeat of the concentration that burned the last IP.
+ */
+const buildContext = async (plan: {
+  id: string
+  organizationId: string
+  sourceServerId: string | null
+  targetServerIds: string[] | null
+  assignment: unknown
+  constraints: unknown
+}): Promise<RotationContext> => ({
+  planId: plan.id,
+  organizationId: plan.organizationId,
+  sourceServerId: plan.sourceServerId,
+  targetServerIds: plan.targetServerIds ?? [],
+  constraints: {
+    ...DEFAULT_CONSTRAINTS,
+    ...((plan.constraints ?? {}) as Partial<RotationConstraints>),
+  },
+  assignment: (plan.assignment ?? {}) as RotationAssignment,
+})
 
 /** The step beyond which a plan can no longer be abandoned for free. */
 export const isPastPointOfNoReturn = (view: RotationPlanView): boolean => {

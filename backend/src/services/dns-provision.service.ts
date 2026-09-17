@@ -729,6 +729,23 @@ async function verifyPublishedDkim(
  *
  * Each step is independent and logged. Failures in one step don't block others.
  */
+export interface ProvisionDomainOptions {
+  /**
+   * Whether to publish the records that actually move mail — A, AAAA and MX.
+   *
+   * During a rotation these must lag the rest. Authentication records are
+   * additive and safe to publish early: a domain can carry the new server's
+   * DKIM key and an SPF covering both IPs while its MX still points at the old
+   * server, and nothing about live delivery changes. Publishing MX is the
+   * moment traffic moves, so it is a separate, gated decision rather than a
+   * side effect of preparing the zone.
+   *
+   * Defaults to true, so every existing caller keeps publishing a complete
+   * zone exactly as before.
+   */
+  publishTraffic?: boolean
+}
+
 export async function provisionDomain(
   organizationId: string,
   serverId: string,
@@ -736,7 +753,9 @@ export async function provisionDomain(
   allServerIps?: string[],
   clientId?: string | null,
   primaryDomain?: string | null,
+  options: ProvisionDomainOptions = {},
 ): Promise<ProvisionResult> {
+  const publishTraffic = options.publishTraffic !== false
   const selector = 'default'
   const steps: StepResult[] = []
   let dkimPublicKey: string | null = null
@@ -869,9 +888,18 @@ export async function provisionDomain(
       zoneSerial,
     ),
   )
-  const filteredRrsets = dkimPublicKey
+  const withoutDkim = dkimPublicKey
     ? rrsets
     : rrsets.filter((rs) => !rs.name.includes('_domainkey'))
+
+  // Hold back the records that carry mail when staging. SPF still lists every
+  // IP in `allServerIps`, so the old server stays authorized to send for this
+  // domain right through the transition and the drain that follows.
+  const filteredRrsets = publishTraffic
+    ? withoutDkim
+    : withoutDkim.filter(
+        (rs) => !['A', 'AAAA', 'MX'].includes(String(rs.type).toUpperCase()),
+      )
   const powerDnsSteps = await publishZoneToPowerDnsTargets(
     domainName,
     filteredRrsets,

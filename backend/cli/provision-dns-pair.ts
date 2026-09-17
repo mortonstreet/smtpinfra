@@ -32,7 +32,9 @@ const isValidUrl = (value: string | undefined) => {
 // time if it is malformed. Nothing here touches Redis, so a placeholder keeps
 // an unrelated env problem from blocking provisioning.
 if (!isValidUrl(process.env.REDIS_URL)) {
-  console.warn('REDIS_URL is not a valid URL; substituting a placeholder (unused here).')
+  console.warn(
+    'REDIS_URL is not a valid URL; substituting a placeholder (unused here).',
+  )
   process.env.REDIS_URL = 'redis://localhost:6379'
 }
 
@@ -44,7 +46,9 @@ const main = async () => {
   const { db } = await import('@/lib/db')
   const infra = await import('@/services/infrastructure.service')
   const { decryptSecret } = await import('@/lib/secrets')
-  const { provisionDnsPair } = await import('@/services/dns-provision.orchestrator')
+  const { provisionDnsPair } = await import(
+    '@/services/dns-provision.orchestrator'
+  )
 
   const apply = process.argv.includes('--apply')
   const nsDomain = argOf('domain') ?? 'smtpinfra.com'
@@ -102,7 +106,9 @@ const main = async () => {
   console.log(`org        : ${org}`)
   console.log(`ns domain  : ${nsDomain}`)
   console.log(`ssh keys   : ${sshKeysToUse.map((k) => k.name).join(', ')}`)
-  console.log(`mode       : ${apply ? 'APPLY (creates billable servers)' : 'dry run'}\n`)
+  console.log(
+    `mode       : ${apply ? 'APPLY (creates billable servers)' : 'dry run'}\n`,
+  )
 
   const hosts = await provisionDnsPair(org, nsDomain, {
     sshKeyIds: sshKeysToUse.map((k) => k.id),
@@ -117,11 +123,17 @@ const main = async () => {
   }
 
   if (apply) {
-    console.log('\nNext: add these A records in Cloudflare on smtpinfra.com (DNS only, not proxied):')
+    console.log(
+      '\nNext: add these A records in Cloudflare on smtpinfra.com (DNS only, not proxied):',
+    )
     for (const h of hosts) {
-      console.log(`  A  ${h.fqdn.replace(`.${nsDomain}`, '').padEnd(4)} ${h.ipv4}`)
+      console.log(
+        `  A  ${h.fqdn.replace(`.${nsDomain}`, '').padEnd(4)} ${h.ipv4}`,
+      )
     }
-    console.log('\nNothing is delegated to these hosts yet, and nothing should be until')
+    console.log(
+      '\nNothing is delegated to these hosts yet, and nothing should be until',
+    )
     console.log('their answers have been diffed against the live nameservers.')
   }
 

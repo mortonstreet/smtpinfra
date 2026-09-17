@@ -160,12 +160,12 @@ export const runRotationPlan: AuthRequestHandler<
   const { planId } = req.params as { planId: string }
   const body = (req.body ?? {}) as {
     maxStep?: rotationService.RotationStepName
-    approveGated?: boolean
+    approveSteps?: rotationService.RotationStepName[]
   }
 
   const plan = await rotationService.runRotationPlan(planId, {
     maxStep: body.maxStep ?? 'preflight',
-    approveGated: body.approveGated ?? false,
+    approveSteps: body.approveSteps ?? [],
   })
   return res.json({ data: plan })
 }

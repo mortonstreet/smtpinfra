@@ -1,0 +1,139 @@
+import dotenv from 'dotenv'
+
+dotenv.config()
+dotenv.config({ path: '../frontend/.env.local', override: false })
+
+/**
+ * Drive an IP rotation from the command line.
+ *
+ * A rotation spans days — DNS propagation, a warmup ramp, a drain window — so
+ * it is run as a series of short invocations against a durable plan rather
+ * than one long process. Every command is safe to re-run: completed steps are
+ * never repeated.
+ *
+ *   pnpm cli:rotate propose
+ *   pnpm cli:rotate create
+ *   pnpm cli:rotate status  --plan=<id>
+ *   pnpm cli:rotate run     --plan=<id> [--max=dns]
+ *   pnpm cli:rotate run     --plan=<id> --approve=cutover
+ *   pnpm cli:rotate run     --plan=<id> --approve=retire
+ *
+ * `run` stops of its own accord at the first gated step. Gates are approved by
+ * name, one at a time: approving `cutover` does not approve `retire`.
+ */
+
+const isValidUrl = (value: string | undefined) => {
+  if (!value?.trim()) return false
+  try {
+    new URL(value)
+    return true
+  } catch {
+    return false
+  }
+}
+
+if (!isValidUrl(process.env.REDIS_URL)) {
+  process.env.REDIS_URL = 'redis://localhost:6379'
+}
+
+const argOf = (name: string) =>
+  process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1]
+
+const main = async () => {
+  const rotation = await import('@/services/rotation.service')
+  const { db } = await import('@/lib/db')
+
+  const command = process.argv[2] ?? 'status'
+  const planId = argOf('plan')
+
+  const org =
+    argOf('org') ??
+    (
+      await db
+        .selectFrom('infrastructure_provider')
+        .select('organizationId')
+        .where('provider', '=', 'hetzner')
+        .where('isActive', '=', true)
+        .executeTakeFirst()
+    )?.organizationId
+
+  if (!org) throw new Error('No organization with an active Hetzner provider')
+
+  const printPlan = (plan: Awaited<ReturnType<typeof rotation.getRotationPlan>>) => {
+    if (!plan) return
+    console.log(`\nplan ${plan.id}  status=${plan.status}`)
+    console.log(`source ${plan.sourceServerId ?? '-'} -> targets [${plan.targetServerIds.join(', ') || 'none yet'}]`)
+    console.log('')
+    for (const step of plan.steps) {
+      const mark =
+        step.status === 'complete' ? 'x'
+        : step.status === 'failed' ? '!'
+        : step.status === 'running' ? '>'
+        : ' '
+      const flag = step.irreversible ? ' (irreversible)' : ''
+      console.log(`  [${mark}] ${step.step.padEnd(10)} ${step.status.padEnd(9)}${flag}`)
+      if (step.error) console.log(`      ${step.error.slice(0, 160)}`)
+    }
+    if (plan.nextStep) {
+      console.log(
+        `\nnext: ${plan.nextStep}${plan.awaitingApproval ? `  — GATED, needs --approve=${plan.nextStep}` : ''}`,
+      )
+    } else {
+      console.log('\nplan complete')
+    }
+  }
+
+  switch (command) {
+    case 'propose': {
+      const proposal = await rotation.proposeRotation(org)
+      console.log(JSON.stringify(proposal, null, 2))
+      break
+    }
+
+    case 'create': {
+      const proposal = await rotation.proposeRotation(org)
+      if (!proposal.shouldRotate && !process.argv.includes('--force')) {
+        console.log(`Not proposing a rotation: ${proposal.reason}`)
+        console.log('Pass --force to create a plan anyway.')
+        break
+      }
+      const id = await rotation.createRotationPlan(org, proposal)
+      console.log(`created plan ${id}`)
+      printPlan(await rotation.getRotationPlan(id))
+      break
+    }
+
+    case 'status': {
+      if (!planId) throw new Error('--plan=<id> is required')
+      const plan = await rotation.getRotationPlan(planId)
+      if (!plan) throw new Error(`No plan ${planId}`)
+      printPlan(plan)
+      break
+    }
+
+    case 'run': {
+      if (!planId) throw new Error('--plan=<id> is required')
+      const approve = argOf('approve')
+      const max = argOf('max')
+
+      const plan = await rotation.runRotationPlan(planId, {
+        ...(max ? { maxStep: max as never } : {}),
+        approveSteps: approve ? [approve as never] : [],
+      })
+      printPlan(plan)
+      break
+    }
+
+    default:
+      throw new Error(
+        `Unknown command "${command}". Use: propose | create | status | run`,
+      )
+  }
+
+  process.exit(0)
+}
+
+main().catch((error) => {
+  console.error('FAILED:', error instanceof Error ? error.message : error)
+  process.exit(1)
+})

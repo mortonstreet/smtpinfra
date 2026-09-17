@@ -70,23 +70,29 @@ const resolveServerTypeForLocations = async (
   const headers = { Authorization: `Bearer ${apiKey}` }
 
   const [types, datacenters] = await Promise.all([
-    fetch('https://api.hetzner.cloud/v1/server_types?per_page=100', { headers })
-      .then((r) => r.json() as Promise<{
-        server_types: {
-          id: number
-          name: string
-          architecture: string
-          deprecated?: unknown
-          prices: { location: string; price_monthly: { gross: string } }[]
-        }[]
-      }>),
-    fetch('https://api.hetzner.cloud/v1/datacenters', { headers })
-      .then((r) => r.json() as Promise<{
-        datacenters: {
-          location: { name: string }
-          server_types: { available: number[] }
-        }[]
-      }>),
+    fetch('https://api.hetzner.cloud/v1/server_types?per_page=100', {
+      headers,
+    }).then(
+      (r) =>
+        r.json() as Promise<{
+          server_types: {
+            id: number
+            name: string
+            architecture: string
+            deprecated?: unknown
+            prices: { location: string; price_monthly: { gross: string } }[]
+          }[]
+        }>,
+    ),
+    fetch('https://api.hetzner.cloud/v1/datacenters', { headers }).then(
+      (r) =>
+        r.json() as Promise<{
+          datacenters: {
+            location: { name: string }
+            server_types: { available: number[] }
+          }[]
+        }>,
+    ),
   ])
 
   const availableIn = (location: string) =>

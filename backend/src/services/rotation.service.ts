@@ -308,6 +308,19 @@ export const runRotationPlan = async (
   planId: string,
   options: { maxStep?: RotationStepName; approveGated?: boolean } = {},
 ): Promise<RotationPlanView> => {
+  // Fail loudly on an unknown plan. Without this the loop finds no steps,
+  // falls through, and the non-null assertion below hands the caller a null
+  // typed as a plan.
+  const exists = await db
+    .selectFrom('rotation_plan')
+    .select(['id'])
+    .where('id', '=', planId)
+    .executeTakeFirst()
+
+  if (!exists) {
+    throw new Error(`Rotation plan ${planId} not found`)
+  }
+
   const stopAfter = options.maxStep
     ? STEPS.findIndex((s) => s.step === options.maxStep)
     : STEPS.length - 1
@@ -376,7 +389,12 @@ export const runRotationPlan = async (
   }
 
   const view = await getRotationPlan(planId)
-  return view!
+  if (!view) {
+    // Only reachable if the plan was deleted while it was running.
+    throw new Error(`Rotation plan ${planId} disappeared mid-run`)
+  }
+
+  return view
 }
 
 /**

@@ -27,8 +27,14 @@ const isValidUrl = (value: string | undefined) => {
   }
 }
 
+// config parses REDIS_URL with a zod url format and throws at import time if
+// it is malformed, and backend/.env's value is. None of these CLIs use Redis,
+// but they import services that construct BullMQ queues at module scope, which
+// connect eagerly. Pointing at the docker-compose port means that succeeds
+// quietly when `docker compose up -d` has been run; without it, expect ioredis
+// connection noise on stderr, which is harmless here.
 if (!isValidUrl(process.env.REDIS_URL)) {
-  process.env.REDIS_URL = 'redis://localhost:6379'
+  process.env.REDIS_URL = 'redis://localhost:6380'
 }
 
 const argOf = (name: string) =>
@@ -75,7 +81,9 @@ const main = async () => {
         .where('hostname', '=', t.label)
         .execute()
 
-      console.log(`registered ${t.label} (${t.ip}) as a DNS target, marked active`)
+      console.log(
+        `registered ${t.label} (${t.ip}) as a DNS target, marked active`,
+      )
     }
     console.log(
       '\nDomain provisioning will now publish to these hosts. Nothing is delegated yet.',

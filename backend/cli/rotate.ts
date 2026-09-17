@@ -98,10 +98,58 @@ const main = async () => {
     }
   }
 
+  /**
+   * What the rebuild will cost, and what is forcing it.
+   *
+   * Server count is driven by the domain cap, not the mailbox cap: 90 domains
+   * at 8 per IP needs 12 servers, while 360 mailboxes at 50 per IP needs only
+   * 8. So the estate's *domain* count is what sets the bill, and shrinking it
+   * is the single biggest lever — which is worth knowing here, before any
+   * server is created, rather than after.
+   */
+  const printCost = async (
+    organizationId: string,
+    serverCount: number,
+    domainCount: number,
+  ) => {
+    try {
+      const infra = await import('@/services/infrastructure.service')
+      const capacity = await import('@/services/hetzner-capacity.service')
+      const { decryptSecret } = await import('@/lib/secrets')
+
+      const provider = await infra.resolveActiveProvider(
+        organizationId,
+        'hetzner',
+      )
+      if (!provider) return
+
+      const [cheapest] = await capacity.listBuildableServerTypes(
+        decryptSecret(provider.encryptedApiKey),
+        ['fsn1'],
+        capacity.MAIL_SERVER_MINIMUM,
+      )
+      if (!cheapest) return
+
+      const monthly = cheapest.monthlyEur * serverCount
+
+      console.log(`\ncost of this plan`)
+      console.log(`  ${serverCount} x ${cheapest.name} @ EUR${cheapest.monthlyEur.toFixed(2)} = EUR${monthly.toFixed(2)}/mo`)
+      console.log(
+        `  driven by ${domainCount} domains at 8 per IP, not by mailbox count`,
+      )
+      console.log(
+        `  every 8 domains removed from the estate saves EUR${cheapest.monthlyEur.toFixed(2)}/mo`,
+      )
+    } catch {
+      // Pricing is informational; never let it block a proposal.
+    }
+  }
+
   switch (command) {
     case 'propose': {
       const proposal = await rotation.proposeRotation(org)
       console.log(JSON.stringify(proposal, null, 2))
+      await printCost(org, proposal.targetServerCount, proposal.domainCount)
       break
     }
 
@@ -112,8 +160,9 @@ const main = async () => {
         console.log('Pass --force to create a plan anyway.')
         break
       }
+      await printCost(org, proposal.targetServerCount, proposal.domainCount)
       const id = await rotation.createRotationPlan(org, proposal)
-      console.log(`created plan ${id}`)
+      console.log(`\ncreated plan ${id}`)
       printPlan(await rotation.getRotationPlan(id))
       break
     }

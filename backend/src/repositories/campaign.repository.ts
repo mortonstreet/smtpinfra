@@ -714,6 +714,32 @@ export const updateEmail = async (
     .executeTakeFirst()
 }
 
+/**
+ * Resolve the campaign send that a bounce refers to.
+ *
+ * Bounces almost never echo the original Message-ID (measured: 2 of 300 on
+ * this infrastructure), so match on the recipient the DSN reported plus the
+ * mailbox that received the bounce, taking the most recent send at or before
+ * the bounce arrived.
+ */
+export const findSentEmailForBounce = async (
+  organizationId: string,
+  recipientEmail: string,
+  inboxId: string,
+  bouncedAt: Date,
+): Promise<DBEmail | undefined> => {
+  return db
+    .selectFrom('email')
+    .where('organizationId', '=', organizationId)
+    .where('inboxId', '=', inboxId)
+    .where(sql<boolean>`lower("toAddress") = ${recipientEmail.toLowerCase()}`)
+    .where('sentAt', 'is not', null)
+    .where('sentAt', '<=', bouncedAt)
+    .orderBy('sentAt', 'desc')
+    .selectAll()
+    .executeTakeFirst()
+}
+
 // =====================
 // Statistics
 // =====================

@@ -114,6 +114,12 @@ export const ENDPOINTS = {
   },
   REPUTATION: {
     OVERVIEW: (orgId: string) => `/reputation/${orgId}/overview`,
+    INFRASTRUCTURE_ALERTS: (orgId: string) =>
+      `/reputation/${orgId}/infrastructure-alerts`,
+    DELIVERABILITY_AUDIT: (orgId: string) =>
+      `/reputation/${orgId}/deliverability-audit`,
+    DELIVERABILITY_TIMESERIES: (orgId: string, days = 45) =>
+      `/reputation/${orgId}/deliverability-timeseries?days=${days}`,
     IPS: {
       LIST: (orgId: string) => `/reputation/${orgId}/ips`,
       GET: (orgId: string, ipId: string) => `/reputation/${orgId}/ips/${ipId}`,
@@ -486,6 +492,12 @@ export const ENDPOINTS = {
 
 export const QUERY_KEYS = {
   organizations: () => ['organizations'] as const,
+  infrastructureAlerts: (orgId?: string) =>
+    ['reputation', 'infrastructure-alerts', orgId] as const,
+  deliverabilityAudit: (orgId?: string) =>
+    ['reputation', 'deliverability-audit', orgId] as const,
+  deliverabilityTimeseries: (orgId?: string, days?: number) =>
+    ['reputation', 'deliverability-timeseries', orgId, days] as const,
   userAccount: () => ['user', 'account'] as const,
   organizationMembers: (orgId?: string) =>
     ['organization', 'members', orgId] as const,

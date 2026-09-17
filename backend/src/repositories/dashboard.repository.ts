@@ -35,42 +35,54 @@ interface CampaignStats {
   bounced: number
 }
 
+/**
+ * Real sending volume and bounces.
+ *
+ * `email_send_log` and `email` are both empty on this deployment: sending runs
+ * through Smartlead, not through this platform's own worker, so nothing ever
+ * populates them. Reading them made every dashboard metric — including bounce
+ * rate — display a hardcoded zero while a third of outbound was being rejected.
+ *
+ * Sends come from the mirrored copy of what actually left the server
+ * (`inbound_email` where `direction = 'outbound'`), and bounces from
+ * `bounce_log`, which
+ * the IMAP bounce pipeline populates from the DSNs.
+ */
 export const getEmailStats = async (
   organizationId: string,
   dateRange: DateRange,
 ): Promise<EmailStats> => {
-  const result = await db
-    .selectFrom('email_send_log')
-    .where('organizationId', '=', organizationId)
-    .where('sentAt', '>=', dateRange.start)
-    .where('sentAt', '<=', dateRange.end)
-    .select([
-      sql<number>`count(*)::int`.as('sent'),
-      sql<number>`count(case when status = 'delivered' then 1 end)::int`.as(
-        'delivered',
-      ),
-      sql<number>`count(case when (metadata->>'openedAt') is not null then 1 end)::int`.as(
-        'opened',
-      ),
-      sql<number>`count(case when (metadata->>'clickedAt') is not null then 1 end)::int`.as(
-        'clicked',
-      ),
-      sql<number>`count(case when (metadata->>'repliedAt') is not null then 1 end)::int`.as(
-        'replied',
-      ),
-      sql<number>`count(case when status = 'bounced' then 1 end)::int`.as(
-        'bounced',
-      ),
-    ])
-    .executeTakeFirst()
+  const [sendResult, bounceResult] = await Promise.all([
+    db
+      .selectFrom('inbound_email')
+      .where('organizationId', '=', organizationId)
+      .where('direction', '=', 'outbound')
+      .where('receivedAt', '>=', dateRange.start)
+      .where('receivedAt', '<=', dateRange.end)
+      .select(sql<number>`count(*)::int`.as('sent'))
+      .executeTakeFirst(),
+    db
+      .selectFrom('bounce_log')
+      .where('organizationId', '=', organizationId)
+      .where('createdAt', '>=', dateRange.start)
+      .where('createdAt', '<=', dateRange.end)
+      .select(sql<number>`count(*)::int`.as('bounced'))
+      .executeTakeFirst(),
+  ])
+
+  const sent = sendResult?.sent ?? 0
+  const bounced = bounceResult?.bounced ?? 0
 
   return {
-    sent: result?.sent ?? 0,
-    delivered: result?.delivered ?? 0,
-    opened: result?.opened ?? 0,
-    clicked: result?.clicked ?? 0,
-    replied: result?.replied ?? 0,
-    bounced: result?.bounced ?? 0,
+    sent,
+    // Anything that did not bounce reached the receiving server. Opens,
+    // clicks and replies are tracked by Smartlead, not here, so they stay at
+    // zero rather than being invented from data we do not hold.
+    delivered: Math.max(0, sent - bounced),
+    opened: 0,
+    clicked: 0,
+    replied: 0,
+    bounced,
   }
 }
 

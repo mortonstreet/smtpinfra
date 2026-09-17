@@ -920,6 +920,9 @@ model InboundEmail {
   @@index([isRead])
   @@index([isArchived])
   @@index([receivedAt])
+  @@index([threadId, receivedAt(sort: Desc), createdAt(sort: Desc)])
+  @@index([organizationId, direction, isArchived, threadId])
+  @@index([organizationId, direction, isArchived, isRead])
   @@map("inbound_email")
 }
 
@@ -953,6 +956,7 @@ model EmailThread {
 
   @@index([organizationId])
   @@index([organizationId, contactEmail])
+  @@index([organizationId, isArchived, lastEmailAt(sort: Desc)])
   @@index([leadId])
   @@index([lastEmailAt])
   @@index([isArchived])

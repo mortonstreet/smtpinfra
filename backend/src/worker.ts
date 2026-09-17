@@ -1,6 +1,9 @@
 import {
   reputationQueue,
   scheduleRecurringScoreCalculation,
+  scheduleRecurringBlacklistCheck,
+  scheduleRecurringDomainDnsCheck,
+  scheduleDailyDeliverabilitySnapshot,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,
   scheduleRecurringSmartleadMailboxSync,
@@ -63,6 +66,21 @@ export const startWorker = async () => {
       // Schedule recurring Smartlead mailbox source-of-truth sync (hourly)
       await scheduleRecurringSmartleadMailboxSync()
       logger.info('Scheduled recurring Smartlead mailbox sync (hourly)')
+
+      // Schedule recurring blacklist check for every IP (every 6 hours).
+      // This was defined but never registered, so the only RBL coverage was
+      // the daily digest and ip_address.reputationScore went stale for weeks.
+      await scheduleRecurringBlacklistCheck()
+      logger.info('Scheduled recurring blacklist check (every 6 hours)')
+
+      // Re-verify SPF/DKIM/DMARC on every domain. Without this, broken
+      // authentication records stay broken and keep reporting healthy.
+      await scheduleRecurringDomainDnsCheck()
+      logger.info('Scheduled recurring domain DNS check (every 6 hours)')
+
+      // Daily deliverability rollup, so remediation has a trend to measure.
+      await scheduleDailyDeliverabilitySnapshot()
+      logger.info('Scheduled daily deliverability snapshot')
 
       // Schedule daily full RBL monitor scan and Slack digest
       await scheduleDailyRblReputationDigest()

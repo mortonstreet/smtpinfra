@@ -148,7 +148,11 @@ export const DeleteDraftRequestSchema = z.object({
 // Get stats request
 export const GetUniboxStatsRequestSchema = z.object({
   organizationId: z.string(),
-});
+  includeInboxStats: z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((v) => v === 'true'),
+})
 
 // Search emails request
 export const SearchEmailsRequestSchema = PaginationRequestSchema.extend({
@@ -421,11 +425,16 @@ export interface InboxEmailStats {
 
 // Overall unibox stats
 export interface UniboxStats {
-  totalUnread: number;
-  totalReplies: number;
-  totalSent: number;
-  totalStarred: number;
-  inboxStats: InboxEmailStats[];
+  totalUnread: number
+  totalReplies: number
+  totalSent: number
+  totalStarred: number
+  /**
+   * Per-mailbox breakdown. Only present when explicitly requested - computing
+   * it groups the org's entire mail history by inbox and took 14s on prod,
+   * while the unibox sidebar only ever reads the four totals above.
+   */
+  inboxStats?: InboxEmailStats[]
 }
 
 // Stats response

@@ -1,11 +1,15 @@
 import { AuthRequestHandler } from '@/types/handlers'
 import * as reputationService from '@/services/reputation.service'
+import * as domainBurnService from '@/services/domain-burn.service'
+import * as deliverabilityAuditService from '@/services/deliverability-audit.service'
+import * as infrastructureAlertService from '@/services/infrastructure-alert.service'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
   GetIpReputationHistoryRequest,
   TriggerBlacklistCheckRequest,
   ListDomainHealthRequest,
+  GetDomainBurnRequest,
   GetDomainHealthRequest,
   GetDomainHealthHistoryRequest,
   TriggerDnsCheckRequest,
@@ -81,6 +85,53 @@ export const listDomainHealths: AuthRequestHandler<
 > = async (req, res) => {
   const { organizationId } = req.validated
   const result = await reputationService.getDomainHealths(organizationId)
+  return res.json({ data: result })
+}
+
+/**
+ * Alerts shown on login. Kept cheap and window-scoped so it can run on every
+ * dashboard load without adding meaningful latency.
+ */
+export const getInfrastructureAlerts: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const result =
+    await infrastructureAlertService.getInfrastructureAlerts(organizationId)
+  return res.json({ data: result })
+}
+
+/** Daily bounce rate by receiving provider, for the trend chart. */
+export const getDeliverabilityTimeseries: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const days = Number((req.query as { days?: string })?.days) || 45
+  const result = await infrastructureAlertService.getDeliverabilityTimeseries(
+    organizationId,
+    Math.min(Math.max(days, 7), 180),
+  )
+  return res.json({ data: result })
+}
+
+export const getDeliverabilityAudit: AuthRequestHandler<
+  ListDomainHealthRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const result =
+    await deliverabilityAuditService.runDeliverabilityAudit(organizationId)
+  return res.json({ data: result })
+}
+
+export const getDomainBurn: AuthRequestHandler<GetDomainBurnRequest> = async (
+  req,
+  res,
+) => {
+  const { organizationId, lookbackDays } = req.validated
+  const result = await domainBurnService.getDomainBurnReport(
+    organizationId,
+    lookbackDays,
+  )
   return res.json({ data: result })
 }
 

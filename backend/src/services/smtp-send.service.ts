@@ -3,6 +3,7 @@ import { DBInbox, DBReplyDraft, DBServer } from '@shared/db/src/types'
 import { config } from '@/config'
 import logger from '@/lib/logger'
 import { execSsh } from '@/integrations/ssh.integration'
+import { buildUnsubscribeHeaders } from '@/services/unsubscribe-link.service'
 import { decryptInboxCredentials } from '@/lib/inbox-credentials'
 import {
   isDirectSmtpEgressBlocked,
@@ -29,6 +30,8 @@ interface SendEmailOptions {
   inReplyTo?: string
   references?: string
   messageId?: string
+  /** Scopes the one-click unsubscribe token to a campaign when there is one. */
+  campaignId?: string
 }
 
 interface SendResult {
@@ -148,6 +151,22 @@ const buildMailOptions = (
 
   if (options.messageId) {
     mailOptions.messageId = options.messageId
+  }
+
+  // One-click unsubscribe. Without it the only way a recipient can stop the
+  // mail is Report Spam, which is the signal that drives Gmail's IP
+  // reputation verdict.
+  const sendingDomain = inbox.email.split('@')[1]
+  if (sendingDomain && options.to) {
+    mailOptions.headers = {
+      ...(mailOptions.headers as Record<string, string> | undefined),
+      ...buildUnsubscribeHeaders({
+        organizationId: inbox.organizationId,
+        recipientEmail: options.to,
+        sendingDomain,
+        campaignId: options.campaignId,
+      }),
+    }
   }
 
   return mailOptions

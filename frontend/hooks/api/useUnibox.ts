@@ -297,8 +297,13 @@ export function useUniboxStats(organizationId: string) {
     queryKey: QUERY_KEYS.uniboxStats(organizationId),
     queryFn: () => get<UniboxStats>(ENDPOINTS.UNIBOX.STATS(organizationId)),
     enabled: !!organizationId,
-    refetchInterval: 30000, // Refresh every 30 seconds
-  });
+    // Stats aggregate across the org's entire mail history, so this is the
+    // most expensive call on the page. It used to poll every 30s per open
+    // tab. Pusher invalidates it on real activity, so background polling
+    // only ever re-ran the same scans.
+    staleTime: 5 * 60 * 1000,
+    refetchOnWindowFocus: false,
+  })
 }
 
 // ============================================

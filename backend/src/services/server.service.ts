@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createPublicKey } from 'node:crypto'
 import * as serverRepository from '@/repositories/server.repository'
 import * as domainRepository from '@/repositories/domain.repository'
 import * as inboxRepository from '@/repositories/inbox.repository'
@@ -2915,6 +2915,43 @@ postconf -e "milter_default_action = accept"
 postconf -e "milter_protocol = 6"
 postconf -e "smtpd_milters = inet:127.0.0.1:8891"
 postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"
+
+# --- Outbound pacing -------------------------------------------------------
+# Postfix defaults to 20 parallel connections per destination with no delay
+# between messages. On a cold IP that is a burst pattern receivers read as
+# bot traffic. A non-zero rate delay also pins per-destination concurrency to
+# 1, which is what we want while reputation is being established.
+postconf -e "smtp_destination_rate_delay = 2s"
+postconf -e "smtp_destination_concurrency_limit = 2"
+postconf -e "smtp_destination_recipient_limit = 2"
+postconf -e "default_destination_rate_delay = 2s"
+# Give deferred mail time to drain instead of hard-failing during a ramp.
+postconf -e "maximal_queue_lifetime = 3d"
+postconf -e "bounce_queue_lifetime = 1d"
+
+# --- Hygiene ---------------------------------------------------------------
+# VRFY lets anyone enumerate valid addresses on the server and is treated as
+# an abuse signal by several reputation systems.
+postconf -e "disable_vrfy_command = yes"
+postconf -e "smtpd_helo_required = yes"
+# Default banner advertises "Postfix (Ubuntu)" and the OS build.
+postconf -e "smtpd_banner = \$myhostname ESMTP"
+# Surface TLS negotiation results so outbound TLS failures are visible.
+postconf -e "smtp_tls_loglevel = 1"
+postconf -e "smtp_tls_note_starttls_offer = yes"
+
+# --- DKIM ------------------------------------------------------------------
+# OpenDKIM defaults to simple/simple canonicalization, under which any
+# whitespace or header change in transit invalidates the signature. relaxed
+# tolerates the normalisation that real mail paths apply.
+grep -q '^Canonicalization' /etc/opendkim.conf \
+  && sed -i 's#^Canonicalization.*#Canonicalization relaxed/relaxed#' /etc/opendkim.conf \
+  || printf '\\nCanonicalization relaxed/relaxed\\n' >> /etc/opendkim.conf
+grep -q '^OversignHeaders' /etc/opendkim.conf \
+  || printf '\\nOversignHeaders From\\n' >> /etc/opendkim.conf
+grep -q '^SubDomains' /etc/opendkim.conf \
+  || printf '\\nSubDomains yes\\n' >> /etc/opendkim.conf
+systemctl restart opendkim || true
 postconf -M submission/inet="submission inet n - y - - smtpd"
 postconf -P "submission/inet/syslog_name=postfix/submission"
 postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
@@ -4728,6 +4765,42 @@ function setDnsRecordError(
   if (code) status.code = code
 }
 
+/**
+ * A DKIM record whose `p=` value does not parse as a public key is worse than
+ * no record at all: the sender still signs, every receiver fails the
+ * signature, and the mail looks spoofed.
+ *
+ * This is not hypothetical - a PowerDNS TXT-chunking bug published 23 of 25
+ * live domains with keys truncated at the 255-byte character-string limit,
+ * and the old check (presence of `v=DKIM1`) reported every one of them as
+ * verified.
+ */
+const validateDkimPublicKey = (
+  record: string,
+): { valid: boolean; error?: string } => {
+  const p = record.match(/[;\s]p=([A-Za-z0-9+/=]*)/)?.[1]
+
+  if (p === undefined)
+    return { valid: false, error: 'DKIM record has no p= tag' }
+  if (p === '')
+    return { valid: false, error: 'DKIM key is revoked (p= is empty)' }
+
+  try {
+    createPublicKey({
+      key: `-----BEGIN PUBLIC KEY-----\n${p.replace(/(.{64})/g, '$1\n')}\n-----END PUBLIC KEY-----\n`,
+      format: 'pem',
+      type: 'spki',
+    })
+  } catch {
+    return {
+      valid: false,
+      error: `DKIM public key is malformed or truncated (${p.length} base64 chars; a 2048-bit key is ~392 and ends in IDAQAB). Republish the record - TXT strings are capped at 255 bytes and long keys must be split into multiple quoted chunks.`,
+    }
+  }
+
+  return { valid: true }
+}
+
 export const verifyDomainDns = async (
   organizationId: string,
   domainId: string,
@@ -4825,12 +4898,14 @@ export const verifyDomainDns = async (
       /^v=DKIM1\b/i.test(record),
     )
     if (dkimRecord) {
+      const keyCheck = validateDkimPublicKey(dkimRecord)
       dnsStatus.dkim = {
-        verified: true,
+        verified: keyCheck.valid,
         record: dkimRecord,
         selector,
         query: dkimDomain,
         checkedAt,
+        ...(keyCheck.error ? { error: keyCheck.error } : {}),
       }
       break
     }

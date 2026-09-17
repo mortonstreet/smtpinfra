@@ -5,6 +5,7 @@ import { setRequestContext } from '@/lib/context'
 import logger from '@/lib/logger'
 import Sentry from '@/lib/sentry'
 import { db } from '@/lib/db'
+import { recordDeliverabilitySnapshot } from '@/services/infrastructure-alert.service'
 import * as blacklistService from '@/services/blacklist.service'
 import * as reputationScoreService from '@/services/reputation-score.service'
 import * as reputationRepository from '@/repositories/reputation.repository'
@@ -263,6 +264,90 @@ async function processDomainDnsCheck(organizationId: string, domainId: string) {
 }
 
 /**
+ * Re-verify DNS for every domain and shout about anything broken.
+ *
+ * Authentication records were only ever checked on demand, at provisioning or
+ * when someone clicked a button. That is how 90 domains published unusable
+ * DKIM keys for five weeks: nothing looked again, and the check that did run
+ * only tested for a `v=DKIM1` prefix rather than a key that parses.
+ */
+async function processAllDomainDnsChecks(organizationId?: string) {
+  const domains = await db
+    .selectFrom('domain')
+    .$if(!!organizationId, (qb) =>
+      qb.where('organizationId', '=', organizationId!),
+    )
+    .select(['id', 'name', 'organizationId'])
+    .execute()
+
+  logger.info({ count: domains.length }, 'Starting domain DNS sweep')
+
+  const broken: { domain: string; issues: string[] }[] = []
+
+  for (const domain of domains) {
+    try {
+      const result = await reputationService.triggerDnsCheck(
+        domain.organizationId,
+        domain.id,
+      )
+      if (!result) continue
+
+      const auth = result.authStatus
+      const issues = (['spf', 'dkim', 'dmarc'] as const)
+        .filter((k) => !auth?.[k]?.valid)
+        .map(
+          (k) =>
+            `${k.toUpperCase()}: ${auth?.[k]?.issues?.join('; ') || 'not verified'}`,
+        )
+
+      if (issues.length > 0) broken.push({ domain: domain.name, issues })
+    } catch (error) {
+      logger.error({ error, domain: domain.name }, 'Domain DNS check failed')
+    }
+  }
+
+  if (broken.length > 0) {
+    logger.error(
+      {
+        brokenCount: broken.length,
+        total: domains.length,
+        broken: broken.slice(0, 20),
+      },
+      'Domains are publishing broken authentication records - mail from these domains will fail verification at the receiver',
+    )
+  } else {
+    logger.info(
+      { total: domains.length },
+      'All domains pass DNS authentication',
+    )
+  }
+
+  return { checked: domains.length, broken: broken.length }
+}
+
+/** Write one day's deliverability rollup per organization. */
+async function processDeliverabilitySnapshot(organizationId?: string) {
+  const orgs = organizationId
+    ? [{ id: organizationId }]
+    : await db.selectFrom('organization').select(['id']).execute()
+
+  for (const org of orgs) {
+    try {
+      const { metrics } = await recordDeliverabilitySnapshot(org.id)
+      logger.info(
+        { organizationId: org.id, metrics },
+        'Recorded deliverability snapshot',
+      )
+    } catch (error) {
+      logger.error(
+        { error, organizationId: org.id },
+        'Deliverability snapshot failed',
+      )
+    }
+  }
+}
+
+/**
  * Calculate reputation scores for all IPs
  */
 async function processScoreCalculation(organizationId?: string) {
@@ -305,6 +390,14 @@ export class ReputationWorker {
                   job.data.organizationId,
                   job.data.ipAddressId,
                 )
+                break
+
+              case ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT:
+                await processDeliverabilitySnapshot(job.data.organizationId)
+                break
+
+              case ReputationEventType.CHECK_ALL_DOMAIN_DNS:
+                await processAllDomainDnsChecks(job.data.organizationId)
                 break
 
               case ReputationEventType.CHECK_DOMAIN_DNS:

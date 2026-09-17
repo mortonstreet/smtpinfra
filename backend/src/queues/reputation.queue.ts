@@ -223,6 +223,40 @@ export const scheduleRecurringBlacklistCheck = async () => {
 }
 
 /**
+ * Re-verify DNS authentication on every domain, every 6 hours.
+ *
+ * SPF/DKIM/DMARC were only ever checked on demand, so a domain could publish
+ * an unusable key indefinitely and the dashboard would keep reporting it
+ * healthy. This is the sweep that catches drift.
+ */
+export const scheduleRecurringDomainDnsCheck = async () => {
+  await reputationQueue.add(
+    ReputationEventType.CHECK_ALL_DOMAIN_DNS,
+    { type: ReputationEventType.CHECK_ALL_DOMAIN_DNS },
+    {
+      repeat: { pattern: '30 */6 * * *' },
+      jobId: 'recurring-domain-dns-check',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/** Daily deliverability rollup, 05:10 UTC - after the overnight send window. */
+export const scheduleDailyDeliverabilitySnapshot = async () => {
+  await reputationQueue.add(
+    ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT,
+    { type: ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT },
+    {
+      repeat: { pattern: '10 5 * * *' },
+      jobId: 'recurring-deliverability-snapshot',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/**
  * Schedule recurring reputation score calculation
  * Runs every hour
  */

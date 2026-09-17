@@ -38,6 +38,8 @@ export enum ReputationEventType {
   CHECK_ALL_BLACKLISTS = 'checkAllBlacklists',
   CHECK_IP_BLACKLIST = 'checkIpBlacklist',
   CHECK_DOMAIN_DNS = 'checkDomainDns',
+  CHECK_ALL_DOMAIN_DNS = 'checkAllDomainDns',
+  RECORD_DELIVERABILITY_SNAPSHOT = 'recordDeliverabilitySnapshot',
   SYNC_WARMUP_STATS = 'syncWarmupStats',
   SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
   SYNC_SMARTLEAD_MAILBOXES = 'syncSmartleadMailboxes',
@@ -56,6 +58,22 @@ export interface CheckIpBlacklistEvent {
   type: ReputationEventType.CHECK_IP_BLACKLIST
   ipAddressId: string
   organizationId: string
+}
+
+/**
+ * Sweep every domain's DNS. Authentication records drift - a registrar edit,
+ * a zone rebuild, an expired key - and nothing re-checked them, so a domain
+ * could publish an unusable DKIM key indefinitely without anyone noticing.
+ */
+export interface CheckAllDomainDnsEvent {
+  type: ReputationEventType.CHECK_ALL_DOMAIN_DNS
+  organizationId?: string
+}
+
+/** Daily rollup so deliverability has a trend line, not just a live reading. */
+export interface RecordDeliverabilitySnapshotEvent {
+  type: ReputationEventType.RECORD_DELIVERABILITY_SNAPSHOT
+  organizationId?: string
 }
 
 export interface CheckDomainDnsEvent {
@@ -114,6 +132,8 @@ export type ReputationEvent =
   | CheckAllBlacklistsEvent
   | CheckIpBlacklistEvent
   | CheckDomainDnsEvent
+  | CheckAllDomainDnsEvent
+  | RecordDeliverabilitySnapshotEvent
   | SyncWarmupStatsEvent
   | SyncAllWarmupStatsEvent
   | SyncSmartleadMailboxesEvent

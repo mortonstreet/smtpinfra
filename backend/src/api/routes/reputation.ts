@@ -11,6 +11,7 @@ import {
   GetIpReputationHistoryRequestSchema,
   TriggerBlacklistCheckRequestSchema,
   ListDomainHealthRequestSchema,
+  GetDomainBurnRequestSchema,
   GetDomainHealthRequestSchema,
   GetDomainHealthHistoryRequestSchema,
   TriggerDnsCheckRequestSchema,
@@ -178,6 +179,47 @@ router.get(
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.listDomainHealths),
+)
+
+// Infrastructure alerts for the login modal: provider rejection spikes,
+// bounce rate, broken domain auth, blacklisted IPs.
+router.get(
+  '/:organizationId/infrastructure-alerts',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getInfrastructureAlerts),
+)
+
+// Daily bounce rate per receiving provider - the dataset the sequencer cannot
+// produce, because it never sees the delivery notices these are counted from.
+router.get(
+  '/:organizationId/deliverability-timeseries',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDeliverabilityTimeseries),
+)
+
+// Standing audit of everything that decides inbox placement: PTR, SPF, DKIM
+// key validity, DMARC, Postmaster Tools, IP density, warmup, unsubscribe and
+// tracking domains - checked against live DNS and live sending data.
+router.get(
+  '/:organizationId/deliverability-audit',
+  withBetterAuth,
+  validateAndMerge(ListDomainHealthRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDeliverabilityAudit),
+)
+
+// Which domains are burned, and whether the cause is the domain or the IP
+// it shares with every other domain on the server.
+router.get(
+  '/:organizationId/domains/burn',
+  withBetterAuth,
+  validateAndMerge(GetDomainBurnRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.getDomainBurn),
 )
 
 router.get(

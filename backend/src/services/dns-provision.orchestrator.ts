@@ -27,6 +27,9 @@ export interface DnsHostPlan {
   fqdn: string
   /** Hetzner location; the pair should not share one. */
   location: string
+  serverType?: string
+  /** Without a key the host is unreachable and PowerDNS cannot be managed. */
+  sshKeyIds?: Array<string | number>
 }
 
 export interface ProvisionedDnsHost {
@@ -38,8 +41,109 @@ export interface ProvisionedDnsHost {
   hetznerServerId: number
 }
 
-/** Smallest Hetzner type that comfortably runs PowerDNS. */
-const DNS_SERVER_TYPE = 'cx22'
+/**
+ * Hetzner rejects every CAX (ARM) type on this account with
+ * `422 unsupported location for server type`, in all three EU locations, with
+ * either the ARM or the generic image, started or not — while x86 types create
+ * fine in the same location seconds later. It is an account entitlement, not
+ * availability, and nothing in the API advertises it, so ARM is excluded here
+ * rather than discovered at create time.
+ */
+const USABLE_ARCHITECTURE = 'x86'
+
+/**
+ * Pick the cheapest type that can actually be built in every given location.
+ *
+ * Both of the obvious sources have now been wrong once. `/server_types` lists
+ * prices for combinations that cannot be provisioned — cpx11 is priced in fsn1
+ * and nbg1 and available in neither. And a datacenter's `available` array is
+ * not account-scoped: it lists every CAX type, all of which this account is
+ * refused. So availability is treated as necessary but not sufficient, ARM is
+ * excluded outright, and the remainder is ordered by real price rather than by
+ * a hardcoded guess that goes stale.
+ */
+const resolveServerTypeForLocations = async (
+  apiKey: string,
+  locations: string[],
+  preferred?: string,
+): Promise<string> => {
+  const headers = { Authorization: `Bearer ${apiKey}` }
+
+  const [types, datacenters] = await Promise.all([
+    fetch('https://api.hetzner.cloud/v1/server_types?per_page=100', { headers })
+      .then((r) => r.json() as Promise<{
+        server_types: {
+          id: number
+          name: string
+          architecture: string
+          deprecated?: unknown
+          prices: { location: string; price_monthly: { gross: string } }[]
+        }[]
+      }>),
+    fetch('https://api.hetzner.cloud/v1/datacenters', { headers })
+      .then((r) => r.json() as Promise<{
+        datacenters: {
+          location: { name: string }
+          server_types: { available: number[] }
+        }[]
+      }>),
+  ])
+
+  const availableIn = (location: string) =>
+    new Set(
+      datacenters.datacenters
+        .filter((dc) => dc.location.name === location)
+        .flatMap((dc) => dc.server_types.available),
+    )
+
+  const perLocation = locations.map(availableIn)
+  const availableEverywhere = (id: number) =>
+    perLocation.every((set) => set.has(id))
+
+  const monthlyAt = (
+    type: { prices: { location: string; price_monthly: { gross: string } }[] },
+    location: string,
+  ) => {
+    const price = type.prices.find((p) => p.location === location)
+    return price ? Number(price.price_monthly.gross) : Number.POSITIVE_INFINITY
+  }
+
+  const candidates = types.server_types
+    .filter((t) => availableEverywhere(t.id))
+    .filter((t) => t.architecture === USABLE_ARCHITECTURE)
+    .filter((t) => !t.deprecated)
+    .sort((a, b) => monthlyAt(a, locations[0]) - monthlyAt(b, locations[0]))
+
+  if (preferred) {
+    const match = candidates.find((t) => t.name === preferred)
+    if (!match) {
+      throw new Error(
+        `Server type ${preferred} cannot be built in all of ${locations.join(', ')} on this account. Buildable there, cheapest first: ${candidates.map((t) => t.name).join(', ') || 'none'}`,
+      )
+    }
+    return preferred
+  }
+
+  const choice = candidates[0]
+  if (!choice) {
+    throw new Error(
+      `No ${USABLE_ARCHITECTURE} server type is available in all of ${locations.join(', ')}. Pick different locations or pass an explicit serverType.`,
+    )
+  }
+
+  return choice.name
+}
+
+/**
+ * EU by default, and not for cost alone.
+ *
+ * An authoritative nameserver is only queried when a resolver's cache expires
+ * — once an hour per resolver at a 3600 TTL — so the extra ~80ms on a
+ * transatlantic cache miss is invisible to mail delivery. Hetzner charges
+ * EUR 20.49/mo for cpx11 in ash/hil against EUR 5.99 in fsn1/nbg1/hel1, which
+ * is 3.4x for a machine whose location does not measurably matter.
+ */
+const DEFAULT_DNS_LOCATIONS: [string, string] = ['fsn1', 'nbg1']
 
 /**
  * Provision one nameserver.
@@ -104,11 +208,21 @@ export const provisionDnsHost = async (
     }
   }
 
+  // A DNS host with no SSH key is unreachable: PowerDNS is managed over SSH
+  // and its API is bound to localhost, so there would be no way in at all.
+  const sshKeyIds = plan.sshKeyIds ?? []
+  if (sshKeyIds.length === 0) {
+    throw new Error(
+      `No SSH key for ${plan.fqdn}. A nameserver without one cannot be managed — PowerDNS is reached over SSH and its API listens on 127.0.0.1 only.`,
+    )
+  }
+
   const created = await hetzner.createServer(apiKey, {
     name: plan.fqdn.replace(/\./g, '-'),
-    server_type: DNS_SERVER_TYPE,
+    server_type: plan.serverType ?? 'cpx12',
     image: 'ubuntu-24.04',
     location: plan.location,
+    ssh_keys: sshKeyIds,
     user_data: cloudInit,
     start_after_create: true,
   })
@@ -133,21 +247,16 @@ export const provisionDnsHost = async (
       await hetzner.changeDnsPtr(apiKey, hetznerServerId, ipv6, plan.fqdn)
     }
 
-    // 53 and SSH only. No mail ports on a machine that does not send.
-    // createMailFirewall attaches to the server; the rules are then narrowed
-    // from the mail set to the DNS set.
-    const firewall = await hetzner.createMailFirewall(
-      apiKey,
-      `dns-${plan.fqdn.replace(/\./g, '-')}`,
-      hetznerServerId,
-    )
-    if (firewall.id) {
-      await hetzner.setMailFirewallRules(
-        apiKey,
-        firewall.id,
-        DNS_SERVER_FIREWALL_RULES,
-      )
-    }
+    // 53 and SSH only, set at creation. Going through createMailFirewall would
+    // open 25/587/993 on a nameserver first and rely on a second call to close
+    // them again — and when that second call failed here, the host was left
+    // with no cloud firewall at all.
+    await hetzner.createFirewall(apiKey, {
+      name: `dns-${plan.fqdn.replace(/\./g, '-')}`,
+      rules: DNS_SERVER_FIREWALL_RULES,
+      serverIds: [hetznerServerId],
+      purpose: 'dns-server',
+    })
 
     const serverId = randomUUID()
     await db
@@ -204,13 +313,48 @@ export const provisionDnsHost = async (
 export const provisionDnsPair = async (
   organizationId: string,
   nsDomain: string,
-  options: { locations?: [string, string]; dryRun?: boolean } = {},
+  options: {
+    locations?: [string, string]
+    serverType?: string
+    sshKeyIds?: Array<string | number>
+    dryRun?: boolean
+  } = {},
 ): Promise<ProvisionedDnsHost[]> => {
-  const [locationA, locationB] = options.locations ?? ['ash', 'hil']
+  const [locationA, locationB] = options.locations ?? DEFAULT_DNS_LOCATIONS
+
+  if (locationA === locationB) {
+    throw new Error(
+      'Both nameservers would land in the same location. The current pair already shares one IP; repeating that gives the appearance of redundancy with none of the substance.',
+    )
+  }
+
+  const provider = await infrastructureService.resolveActiveProvider(
+    organizationId,
+    'hetzner',
+  )
+  if (!provider) {
+    throw new Error('Active Hetzner provider not found')
+  }
+
+  const serverType = await resolveServerTypeForLocations(
+    decryptSecret(provider.encryptedApiKey),
+    [locationA, locationB],
+    options.serverType,
+  )
+
+  logger.info(
+    { serverType, locations: [locationA, locationB] },
+    'Resolved the cheapest buildable server type for both locations',
+  )
+
+  const shared = {
+    serverType,
+    sshKeyIds: options.sshKeyIds ?? [],
+  }
 
   const hosts: DnsHostPlan[] = [
-    { fqdn: `ns1.${nsDomain}`, location: locationA },
-    { fqdn: `ns2.${nsDomain}`, location: locationB },
+    { fqdn: `ns1.${nsDomain}`, location: locationA, ...shared },
+    { fqdn: `ns2.${nsDomain}`, location: locationB, ...shared },
   ]
 
   const provisioned: ProvisionedDnsHost[] = []

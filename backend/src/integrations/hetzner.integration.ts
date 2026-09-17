@@ -513,6 +513,44 @@ export async function findServerByIpv4(
   return null
 }
 
+/**
+ * Create a firewall with exactly the rules given and attach it to servers.
+ *
+ * Unlike `createMailFirewall` this opens nothing by default. A DNS host built
+ * through the mail helper would briefly carry the mail ruleset — 25, 587, 993
+ * open on a machine that does not send — and depend on a follow-up call to
+ * narrow it. Passing the final rules up front removes that window.
+ */
+export async function createFirewall(
+  apiKey: string,
+  options: {
+    name: string
+    rules: HetznerFirewallRule[]
+    serverIds: number[]
+    purpose: string
+  },
+): Promise<{ id?: number; rules: HetznerFirewallRule[] }> {
+  const response = await apiRequest<{
+    firewall?: { id?: number; rules?: HetznerFirewallRule[] }
+  }>(apiKey, '/firewalls', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: options.name,
+      labels: { managed_by: 'smtpinfra', purpose: options.purpose },
+      rules: options.rules,
+      apply_to: options.serverIds.map((id) => ({
+        type: 'server',
+        server: { id },
+      })),
+    }),
+  })
+
+  return {
+    id: response.firewall?.id,
+    rules: response.firewall?.rules ?? options.rules,
+  }
+}
+
 export async function createMailFirewall(
   apiKey: string,
   name: string,

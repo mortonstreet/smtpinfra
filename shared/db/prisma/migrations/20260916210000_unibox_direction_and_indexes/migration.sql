@@ -1,46 +1,35 @@
--- Unibox read-path performance.
+-- Unibox read-path indexes.
 --
--- Message direction was derived at read time with
+-- Message direction used to be derived at read time with
 --   lower("fromAddress") IN (SELECT lower("email") FROM "inbox" WHERE ...)
--- which is not indexable, so the Inbox view, the thread list's direction
--- column, and all four stats counters each sequentially scanned every row the
--- org had ever received. Store the direction at write time instead, and add
--- the composite indexes the read path actually needs.
+-- which no index can serve, so the Inbox view, the thread list's direction
+-- column, and every stats counter sequentially scanned the org's whole mail
+-- history. The Inbox count query measured 2,351ms on production and ran twice
+-- per page load.
 --
--- Safe to run against a live table: the column has a default, the backfill is
--- batched by the caller, and the indexes are built CONCURRENTLY.
+-- `inbound_email.direction` already exists and is set from the IMAP folder the
+-- message was read from, so this only needs the composite indexes that let the
+-- read path use it, plus one for the per-thread "latest message" lateral.
+--
+-- Every statement is idempotent and non-blocking: these indexes were applied to
+-- production on 2026-09-16 ahead of this migration, and CONCURRENTLY does not
+-- take a write lock. CREATE INDEX CONCURRENTLY cannot run inside a transaction
+-- block, so if the applying tool wraps migrations in one, run this file outside
+-- it.
 
--- 1. Direction column. Default false so existing rows are valid immediately
---    and inserts from older code keep working.
-ALTER TABLE "inbound_email"
-  ADD COLUMN IF NOT EXISTS "isOutbound" BOOLEAN NOT NULL DEFAULT false;
-
--- 2. Backfill. Run this in batches on a large table - see
---    scripts/backfill-is-outbound.sql for the chunked version.
-UPDATE "inbound_email" e
-SET "isOutbound" = true
-WHERE e."isOutbound" = false
-  AND EXISTS (
-    SELECT 1 FROM "inbox" i
-    WHERE i."organizationId" = e."organizationId"
-      AND lower(i."email") = lower(e."fromAddress")
-  );
-
--- 3. Indexes for the unibox read path.
---    CONCURRENTLY cannot run inside a transaction block; if this migration is
---    applied by a tool that wraps it in one, run this section separately.
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "inbound_email_thread_recent_idx"
   ON "inbound_email" ("threadId", "receivedAt" DESC, "createdAt" DESC);
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "inbound_email_org_direction_thread_idx"
-  ON "inbound_email" ("organizationId", "isOutbound", "isArchived", "threadId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "inbound_email_org_dir_thread_idx"
+  ON "inbound_email" ("organizationId", "direction", "isArchived", "threadId");
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS "inbound_email_org_direction_read_idx"
-  ON "inbound_email" ("organizationId", "isOutbound", "isArchived", "isRead");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "inbound_email_org_dir_read_idx"
+  ON "inbound_email" ("organizationId", "direction", "isArchived", "isRead");
 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "email_thread_org_archived_recent_idx"
   ON "email_thread" ("organizationId", "isArchived", "lastEmailAt" DESC);
 
--- 4. Refresh planner statistics so the new indexes are used immediately.
+-- Let the planner see the new indexes immediately rather than waiting for
+-- autovacuum; without this the first queries still choose a sequential scan.
 ANALYZE "inbound_email";
 ANALYZE "email_thread";

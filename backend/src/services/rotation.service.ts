@@ -272,9 +272,7 @@ export const getRotationPlan = async (
   // finished. runRotationPlan already re-runs these; this makes the view agree.
   const next = steps.find(
     (s) =>
-      s.status === 'pending' ||
-      s.status === 'failed' ||
-      s.status === 'running',
+      s.status === 'pending' || s.status === 'failed' || s.status === 'running',
   )
   const spec = next ? STEPS.find((s) => s.step === next.step) : undefined
 
@@ -647,18 +645,48 @@ const executeStep = async (
         throw new Error('No target servers to run preflight against')
       }
 
-      const results = await Promise.all(
+      // Retried, because bootstrap only proves port 25 answers. A host that
+      // accepts a connection may still be finishing cloud-init — submission,
+      // certificates and relay rules land later — and mx12 failed here once
+      // for exactly that reason, then passed every check moments afterwards.
+      // Failing a 12-server plan on a few seconds of timing is not a useful
+      // gate; failing it on a real misconfiguration is.
+      let results = await Promise.all(
         servers.map((s) => runMailServerPreflight(s.hostname, s.ipAddress)),
       )
 
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        if (results.every((r) => r.passed)) break
+
+        logger.info(
+          {
+            planId,
+            attempt,
+            failing: results.filter((r) => !r.passed).map((r) => r.host),
+          },
+          'Preflight failed on some hosts; retrying in case they are still settling',
+        )
+
+        await new Promise((resolve) => setTimeout(resolve, 30_000))
+
+        results = await Promise.all(
+          servers.map((s) => runMailServerPreflight(s.hostname, s.ipAddress)),
+        )
+      }
+
       const failed = results.filter((r) => !r.passed)
       if (failed.length > 0) {
+        // Titles alone are ambiguous, and dangerously so. The relay check is
+        // titled "Relay denied for unauthenticated senders", so a failure
+        // printed as a title reads like a pass — and gives no way to tell an
+        // open relay from a dialog that timed out on a still-booting host.
+        // This is the gate before all mail moves; it has to say which.
         throw new Error(
           `Preflight failed on ${failed.map((f) => f.host).join(', ')}: ${failed
             .flatMap((f) =>
               f.checks
                 .filter((c) => !c.passed && c.blocking)
-                .map((c) => c.title),
+                .map((c) => `${c.id} (${c.observed})`),
             )
             .join('; ')}`,
         )

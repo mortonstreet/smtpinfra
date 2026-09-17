@@ -383,7 +383,9 @@ export const stepCutover = async (
         .map((f) => f.host)
         .join(', ')}. ${failed
         .flatMap((f) =>
-          f.checks.filter((c) => !c.passed && c.blocking).map((c) => c.title),
+          f.checks
+            .filter((c) => !c.passed && c.blocking)
+            .map((c) => `${c.id} (${c.observed})`),
         )
         .join('; ')}`,
     )

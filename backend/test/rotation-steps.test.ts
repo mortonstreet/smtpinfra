@@ -149,3 +149,40 @@ describe('gate approval is per step', () => {
     expect(gateApproved('cutover', ['cutover'])).toBe(true)
   })
 })
+
+/** Mirrors the repeat signal that keeps the warmup ramp going. */
+const REPEAT = '__repeatStep'
+const shouldRepeat = (output: Record<string, unknown>) => Boolean(output[REPEAT])
+
+describe('warm repeats until it reaches the ceiling', () => {
+  const ceiling = 30
+  const step = (current: number) => {
+    const next = Math.min(current === 0 ? 5 : current * 2, ceiling)
+    return { ...(next >= ceiling ? {} : { [REPEAT]: true }), dailyLimit: next }
+  }
+
+  it('asks to run again on every rung below the ceiling', () => {
+    for (const current of [0, 5, 10]) {
+      expect(shouldRepeat(step(current))).toBe(true)
+    }
+  })
+
+  it('stops asking once the ceiling is reached', () => {
+    expect(shouldRepeat(step(20))).toBe(false)
+    expect(step(20).dailyLimit).toBe(ceiling)
+  })
+
+  it('climbs the whole ramp rather than stopping at the first rung', () => {
+    // Without the repeat signal the state machine marks warm complete after
+    // one run and the estate sits at 5/day forever, looking like success.
+    let limit = 0
+    const path: number[] = []
+    for (let day = 0; day < 6; day++) {
+      const result = step(limit)
+      limit = result.dailyLimit
+      path.push(limit)
+      if (!shouldRepeat(result)) break
+    }
+    expect(path).toEqual([5, 10, 20, 30])
+  })
+})

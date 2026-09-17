@@ -378,6 +378,24 @@ export const runRotationPlan = async (
 
     try {
       const output = await executeStep(planId, spec.step)
+
+      // A step can do useful work and still not be finished — `warm` ramps one
+      // rung a day over several days. Marking it complete would end the ramp at
+      // the first rung while the plan reported success, so it stays pending and
+      // the run stops here for the next invocation to pick up.
+      if (steps.shouldRepeatStep(output)) {
+        await markStep(planId, spec.step, {
+          status: 'pending',
+          endedAt: new Date(),
+          output,
+        })
+        logger.info(
+          { planId, step: spec.step, output },
+          'Rotation step made progress but is not finished; run again later',
+        )
+        break
+      }
+
       await markStep(planId, spec.step, {
         status: 'complete',
         endedAt: new Date(),

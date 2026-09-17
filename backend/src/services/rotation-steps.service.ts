@@ -72,6 +72,23 @@ export interface RotationAssignment {
 
 type StepOutput = Record<string, unknown>
 
+/**
+ * Marker a step returns when it did useful work but is not finished.
+ *
+ * `warm` is the case this exists for. It ramps the send ceiling once per day
+ * over several days, but the state machine marks a completed step complete and
+ * never runs it again — so without this the ramp would stop at the first rung
+ * and the estate would sit at 5 messages a day per mailbox indefinitely,
+ * looking like a successful rotation.
+ *
+ * A step returning this stays `pending` and the run stops, so the next
+ * invocation picks it up again.
+ */
+export const REPEAT_STEP = '__repeatStep' as const
+
+export const shouldRepeatStep = (output: unknown): boolean =>
+  Boolean((output as Record<string, unknown> | null)?.[REPEAT_STEP])
+
 const saveAssignment = async (
   planId: string,
   assignment: RotationAssignment,
@@ -695,6 +712,8 @@ export const stepDrain = async (ctx: RotationContext): Promise<StepOutput> => {
  * schedule itself — it is the bounce check before each ramp. A cohort that is
  * already bouncing does not get a higher ceiling just because a day elapsed.
  */
+const WARMUP_CEILING = 30
+
 export const stepWarm = async (ctx: RotationContext): Promise<StepOutput> => {
   const provisioned = ctx.assignment.mailboxes ?? {}
   const inboxIds = Object.keys(provisioned)
@@ -722,17 +741,18 @@ export const stepWarm = async (ctx: RotationContext): Promise<StepOutput> => {
 
   if (rampedToday > 0) {
     return {
+      [REPEAT_STEP]: true,
       skipped: true,
-      reason: 'already ramped within the last 20 hours',
+      reason: 'already ramped within the last 20 hours; come back tomorrow',
       mailboxes: inboxIds.length,
     }
   }
 
   const current = Object.values(previous)[0]?.dailyLimit ?? 0
-  // Doubling from a floor of 5, capped at 30/day/mailbox. The cap matters more
-  // than the curve: 245 mailboxes at 30/day is far more capacity than this
-  // estate's actual volume needs, so there is no reason to push past it.
-  const nextLimit = Math.min(current === 0 ? 5 : current * 2, 30)
+  // Doubling from a floor of 5. The cap matters more than the curve: 245
+  // mailboxes at 30/day is far more capacity than this estate's actual volume
+  // needs (9.3/day each), so there is no reason to push past it.
+  const nextLimit = Math.min(current === 0 ? 5 : current * 2, WARMUP_CEILING)
 
   const apiKey = await resolveSmartleadKey(ctx.organizationId)
   const accounts = apiKey ? await smartlead.listAllEmailAccounts(apiKey) : []
@@ -771,9 +791,16 @@ export const stepWarm = async (ctx: RotationContext): Promise<StepOutput> => {
     'Rotation: ramped sending limit',
   )
 
+  // Finished only once the ceiling is reached. Until then the step stays
+  // pending so tomorrow's run climbs another rung.
+  const atCeiling = nextLimit >= WARMUP_CEILING
+
   return {
+    ...(atCeiling ? {} : { [REPEAT_STEP]: true }),
     dailyLimit: nextLimit,
     previousLimit: current,
+    ceiling: WARMUP_CEILING,
+    atCeiling,
     mailboxes: inboxIds.length,
     warmupEnabled: enabled,
     bounceRatePct: attribution.totals.ratePct,

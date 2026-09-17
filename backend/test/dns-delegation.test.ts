@@ -26,9 +26,9 @@ describe('already-delegated detection', () => {
   })
 
   it('ignores order', () => {
-    expect(sameSet(['ns2.x.com', 'ns1.x.com'], ['ns1.x.com', 'ns2.x.com'])).toBe(
-      true,
-    )
+    expect(
+      sameSet(['ns2.x.com', 'ns1.x.com'], ['ns1.x.com', 'ns2.x.com']),
+    ).toBe(true)
   })
 
   it('still detects a real difference', () => {

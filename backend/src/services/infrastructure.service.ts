@@ -2765,9 +2765,8 @@ export const provisionHetznerMailServer = async (
       // Nothing configured is buildable. Rather than fail with a misleading
       // capacity message, fall back to whatever this account can actually
       // build in the allowed locations.
-      const allowedLocations = getAllowedHetznerLocationsForServerType(
-        serverType,
-      )
+      const allowedLocations =
+        getAllowedHetznerLocationsForServerType(serverType)
       const fallbackType = await resolveBuildableServerType(
         apiKey,
         [allowedLocations[0]],
@@ -2776,7 +2775,11 @@ export const provisionHetznerMailServer = async (
       )
 
       logger.warn(
-        { requested: serverType, fallbackType, organizationId: data.organizationId },
+        {
+          requested: serverType,
+          fallbackType,
+          organizationId: data.organizationId,
+        },
         'No configured mail server type is buildable; falling back to the cheapest that is',
       )
 

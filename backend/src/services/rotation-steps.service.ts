@@ -482,6 +482,12 @@ export const stepRepoint = async (
   const servers = await targetServers(ctx)
   const byId = new Map(servers.map((s) => [s.id, s]))
 
+  const source = await db
+    .selectFrom('server')
+    .select(['hostname', 'ipAddress'])
+    .where('id', '=', requireSource(ctx))
+    .executeTakeFirst()
+
   const accounts = apiKey ? await smartlead.listAllEmailAccounts(apiKey) : []
   const accountByEmail = new Map(
     accounts.map((a) => [a.from_email?.toLowerCase(), a]),
@@ -551,11 +557,74 @@ export const stepRepoint = async (
     )
   }
 
+  // The other direction, which is easy to miss and expensive to get wrong.
+  //
+  // Everything above walks mailboxes we know about. Smartlead also holds
+  // accounts this platform has no inbox row for — 127 of them at the last
+  // audit — and nothing in this loop touches those. They would keep connecting
+  // to a host that `retire` is about to delete, and the failure would surface
+  // days later as accounts that silently stopped sending.
+  const orphans = await findOrphanedSmartleadAccounts(
+    apiKey,
+    accounts,
+    provisioned,
+    source?.hostname,
+    source?.ipAddress,
+  )
+
+  if (orphans.length > 0) {
+    logger.warn(
+      {
+        planId: ctx.planId,
+        count: orphans.length,
+        sample: orphans.slice(0, 5),
+      },
+      'Smartlead accounts still point at the old server but have no inbox here — they will break when it is retired',
+    )
+  }
+
   return {
     repointed,
     localOnly,
     domainsMoved: Object.keys(domainAssignment).length,
+    orphanedSmartleadAccounts: orphans.length,
+    orphanSample: orphans.slice(0, 20),
   }
+}
+
+/**
+ * Smartlead accounts aimed at the old server that this platform does not know
+ * about.
+ *
+ * Matched on the host the account actually connects to rather than on our own
+ * records, because the whole point is to find the ones our records miss.
+ */
+const findOrphanedSmartleadAccounts = async (
+  apiKey: string | null,
+  accounts: smartlead.SmartleadEmailAccount[],
+  provisioned: NonNullable<RotationAssignment['mailboxes']>,
+  oldHostname?: string,
+  oldIp?: string,
+): Promise<string[]> => {
+  if (!apiKey) return []
+
+  const known = new Set(
+    Object.values(provisioned).map((m) => m.email.toLowerCase()),
+  )
+  const oldHosts = [oldHostname, oldIp]
+    .filter((h): h is string => Boolean(h))
+    .map((h) => h.toLowerCase())
+
+  return accounts
+    .filter((account) => {
+      const email = account.from_email?.toLowerCase()
+      if (!email || known.has(email)) return false
+
+      const host = String(account.smtp_host ?? '').toLowerCase()
+      return oldHosts.some((old) => host === old)
+    })
+    .map((account) => account.from_email)
+    .filter((email): email is string => Boolean(email))
 }
 
 /**
@@ -772,6 +841,29 @@ export const stepRetire = async (ctx: RotationContext): Promise<StepOutput> => {
 
   if (!source) {
     return { alreadyGone: true }
+  }
+
+  // Smartlead is checked separately from our own tables because it is the
+  // system that actually connects. An account there with no inbox row here is
+  // invisible to every check above, and deleting the host it points at breaks
+  // it silently — the account simply stops sending.
+  const apiKey = await resolveSmartleadKey(ctx.organizationId)
+  if (apiKey) {
+    const accounts = await smartlead.listAllEmailAccounts(apiKey)
+    const oldHosts = [source.hostname, source.ipAddress]
+      .filter(Boolean)
+      .map((h) => h.toLowerCase())
+
+    const stillAimed = accounts
+      .filter((a) => oldHosts.includes(String(a.smtp_host ?? '').toLowerCase()))
+      .map((a) => a.from_email)
+      .filter((e): e is string => Boolean(e))
+
+    if (stillAimed.length > 0) {
+      throw new Error(
+        `${stillAimed.length} Smartlead accounts still connect to the old server (e.g. ${stillAimed.slice(0, 3).join(', ')}). Retiring it would stop them sending with no error anywhere in this platform, because they have no inbox record here. Repoint or remove them first.`,
+      )
+    }
   }
 
   // Confirm over the wire that nothing still routes here, rather than trusting

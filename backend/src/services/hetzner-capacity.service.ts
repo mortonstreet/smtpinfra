@@ -121,9 +121,7 @@ export const listBuildableServerTypes = async (
     location: string,
   ) => {
     const price = type.prices.find((p) => p.location === location)
-    return price
-      ? Number(price.price_monthly.gross)
-      : Number.POSITIVE_INFINITY
+    return price ? Number(price.price_monthly.gross) : Number.POSITIVE_INFINITY
   }
 
   return types.server_types
@@ -202,7 +200,10 @@ export const filterBuildablePlacements = async <
 >(
   apiKey: string,
   attempts: T[],
-): Promise<{ viable: T[]; rejected: { serverType: string; reason: string }[] }> => {
+): Promise<{
+  viable: T[]
+  rejected: { serverType: string; reason: string }[]
+}> => {
   const { types, datacenters } = await fetchCapacity(apiKey)
   const byName = new Map(types.server_types.map((t) => [t.name, t]))
 

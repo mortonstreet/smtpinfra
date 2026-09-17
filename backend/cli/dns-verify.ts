@@ -89,10 +89,14 @@ const main = async () => {
   }
 
   for (const problem of report.problems.slice(0, 20)) {
-    console.log(`  ${problem.domain}${problem.delegatedToNewPair ? '' : '  (not yet delegated)'}`)
+    console.log(
+      `  ${problem.domain}${problem.delegatedToNewPair ? '' : '  (not yet delegated)'}`,
+    )
     for (const [name, check] of Object.entries(problem.checks)) {
       if (check.result !== 'pass') {
-        console.log(`    ${name.padEnd(6)} ${check.result.padEnd(7)} ${check.detail}`)
+        console.log(
+          `    ${name.padEnd(6)} ${check.result.padEnd(7)} ${check.detail}`,
+        )
       }
     }
   }

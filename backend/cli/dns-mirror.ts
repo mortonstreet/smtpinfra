@@ -65,7 +65,17 @@ const main = async () => {
         isActive: true,
         isDefault: false,
       })
-      console.log(`registered ${t.label} (${t.ip}) as a DNS target`)
+      // Reaching this point means the host answered SSH and handed over a
+      // working PowerDNS API key, which is the whole definition of a working
+      // nameserver here. Nothing else advances the row off 'provisioning', so
+      // it would otherwise sit there permanently while serving fine.
+      await db
+        .updateTable('server')
+        .set({ status: 'active', updatedAt: new Date() })
+        .where('hostname', '=', t.label)
+        .execute()
+
+      console.log(`registered ${t.label} (${t.ip}) as a DNS target, marked active`)
     }
     console.log(
       '\nDomain provisioning will now publish to these hosts. Nothing is delegated yet.',

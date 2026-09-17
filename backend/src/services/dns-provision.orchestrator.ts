@@ -185,7 +185,11 @@ export const provisionDnsHost = async (
         provider: 'hetzner',
         role: 'dns',
         status: 'provisioning',
-        smtpConfig: {},
+        // The provider's own id, recorded at creation. Without it, retiring a
+        // host can only mark the row and leave the machine running and
+        // billing — which is how the burned mail server ended up with no id
+        // stored anywhere.
+        smtpConfig: { hetznerServerId },
         createdAt: new Date(),
         updatedAt: new Date(),
       })

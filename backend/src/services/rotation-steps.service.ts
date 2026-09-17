@@ -933,18 +933,43 @@ export const stepRetire = async (ctx: RotationContext): Promise<StepOutput> => {
     )
   }
 
-  const hetznerServerId = (source.smtpConfig as { hetznerServerId?: number })
-    ?.hetznerServerId
+  const provider = await infrastructureService.resolveActiveProvider(
+    ctx.organizationId,
+    'hetzner',
+  )
 
-  if (hetznerServerId) {
-    const provider = await infrastructureService.resolveActiveProvider(
-      ctx.organizationId,
-      'hetzner',
-    )
-    if (provider) {
-      await hetzner.deleteServer(
-        decryptSecret(provider.encryptedApiKey),
-        hetznerServerId,
+  let deletedAtProvider = false
+  let hetznerServerId =
+    (source.smtpConfig as { hetznerServerId?: number })?.hetznerServerId ?? null
+
+  if (provider) {
+    const apiKey = decryptSecret(provider.encryptedApiKey)
+
+    // Fall back to finding it by IP. Server records here predate anything that
+    // stored the provider's id — the burned mail server has none — and without
+    // this the step would mark the row retired and leave the machine running
+    // and billing, which is the opposite of what retiring means.
+    if (!hetznerServerId) {
+      // Paginates the provider's server list and matches on primary IPv4.
+      const found = await hetzner.findServerByIpv4(apiKey, source.ipAddress)
+      hetznerServerId = found?.id ?? null
+      if (found) {
+        logger.info(
+          { ip: source.ipAddress, hetznerServerId, name: found.name },
+          'Resolved the old server at the provider by IP',
+        )
+      }
+    }
+
+    if (hetznerServerId) {
+      await hetzner.deleteServer(apiKey, hetznerServerId)
+      deletedAtProvider = true
+    } else {
+      // Loud, because the alternative is a machine nobody is watching that
+      // still has mailboxes and a reputation attached to its IP.
+      logger.error(
+        { ip: source.ipAddress, serverId: sourceServerId },
+        'Could not find the old server at the provider; it must be deleted by hand or it keeps running and billing',
       )
     }
   }
@@ -972,8 +997,11 @@ export const stepRetire = async (ctx: RotationContext): Promise<StepOutput> => {
   return {
     retired: true,
     ip: source.ipAddress,
-    hetznerServerId: hetznerServerId ?? null,
-    deletedAtProvider: Boolean(hetznerServerId),
+    hetznerServerId,
+    deletedAtProvider,
+    // Surfaced rather than buried: a retire that could not delete the machine
+    // has not finished, even though the plan step succeeded.
+    needsManualDeletion: !deletedAtProvider,
   }
 }
 

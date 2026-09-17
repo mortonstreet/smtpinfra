@@ -158,7 +158,12 @@ const buildSpfValue = (ips: string[]) => {
     .map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`)
     .join(' ')
 
-  return `v=spf1 ${mechanisms} ~all`
+  // Must match what powerdns.spfRecord actually publishes, which is -all.
+  // This value is only what gets reported back to the caller, so a mismatch
+  // does not break mail — it does something subtler and worse: every audit and
+  // dashboard shows a softfail policy while DNS serves a hardfail, so the one
+  // place anybody looks to check SPF is the one place it is wrong.
+  return `v=spf1 ${mechanisms} -all`
 }
 
 async function resolveAdvertisedNameservers(

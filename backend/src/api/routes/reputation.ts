@@ -185,7 +185,7 @@ router.get(
 // bounce rate, broken domain auth, blacklisted IPs.
 router.get(
   '/:organizationId/infrastructure-alerts',
-  withClerkAuth,
+  withBetterAuth,
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getInfrastructureAlerts),
@@ -195,7 +195,7 @@ router.get(
 // produce, because it never sees the delivery notices these are counted from.
 router.get(
   '/:organizationId/deliverability-timeseries',
-  withClerkAuth,
+  withBetterAuth,
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDeliverabilityTimeseries),
@@ -206,7 +206,7 @@ router.get(
 // tracking domains - checked against live DNS and live sending data.
 router.get(
   '/:organizationId/deliverability-audit',
-  withClerkAuth,
+  withBetterAuth,
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDeliverabilityAudit),
@@ -216,7 +216,7 @@ router.get(
 // it shares with every other domain on the server.
 router.get(
   '/:organizationId/domains/burn',
-  withClerkAuth,
+  withBetterAuth,
   validateAndMerge(GetDomainBurnRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDomainBurn),

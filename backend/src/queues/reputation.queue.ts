@@ -13,18 +13,12 @@ import {
   DailyRblReputationDigestEvent,
 } from '@/types/queues'
 import { config } from '@/config'
+import { buildQueueConnection } from '@/queues/connection'
 
 export const reputationQueue = new Queue<ReputationEvent>(
   QueueName.REPUTATION,
   {
-    connection: {
-      url: config.redis.url,
-      ...(config.redis.useTLS && {
-        tls: {
-          rejectUnauthorized: false,
-        },
-      }),
-    },
+    connection: buildQueueConnection(),
   },
 )
 

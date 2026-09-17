@@ -38,6 +38,12 @@ if (!isValidUrl(process.env.REDIS_URL)) {
   process.env.REDIS_URL = 'redis://localhost:6380'
 }
 
+// Tells the queue modules to use a bounded Redis retry. They construct BullMQ
+// queues at module scope, and without this an unreachable Redis retries
+// forever, allocating an error object per attempt — which is what the OS
+// eventually kills a long-running CLI for.
+process.env.SMTPINFRA_CLI = '1'
+
 const argOf = (name: string) =>
   process.argv.find((a) => a.startsWith(`--${name}=`))?.split('=')[1]
 

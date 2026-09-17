@@ -34,6 +34,12 @@ if (!isValidUrl(process.env.REDIS_URL)) {
   process.env.REDIS_URL = 'redis://localhost:6380'
 }
 
+// Tells the queue modules to use a bounded Redis retry. They construct BullMQ
+// queues at module scope, and without this an unreachable Redis retries
+// forever, allocating an error object per attempt — which is what the OS
+// eventually kills a long-running CLI for.
+process.env.SMTPINFRA_CLI = '1'
+
 const main = async () => {
   const { db } = await import('@/lib/db')
   const hetzner = await import('@/integrations/hetzner.integration')
@@ -44,7 +50,16 @@ const main = async () => {
 
   const servers = await db
     .selectFrom('server')
-    .select(['id', 'name', 'hostname', 'ipAddress', 'organizationId', 'sshConfig', 'smtpConfig', 'status'])
+    .select([
+      'id',
+      'name',
+      'hostname',
+      'ipAddress',
+      'organizationId',
+      'sshConfig',
+      'smtpConfig',
+      'status',
+    ])
     .where('role', '=', 'mail')
     .where('status', '!=', 'retired')
     .orderBy('name')
@@ -58,7 +73,9 @@ const main = async () => {
     // 'local' means this box really is a nameserver and needs 53. Only the
     // ones explicitly delegated to the shared pair are narrowed.
     if (ssh.dnsAuthority !== 'shared') {
-      console.log(`  skip  ${server.hostname} — dnsAuthority=${ssh.dnsAuthority ?? 'unset'}, may serve DNS`)
+      console.log(
+        `  skip  ${server.hostname} — dnsAuthority=${ssh.dnsAuthority ?? 'unset'}, may serve DNS`,
+      )
       continue
     }
 
@@ -88,7 +105,9 @@ const main = async () => {
 
     for (const attached of firewalls) {
       if (!apply) {
-        console.log(`  would narrow ${server.hostname} firewall ${attached.id} to drop 53`)
+        console.log(
+          `  would narrow ${server.hostname} firewall ${attached.id} to drop 53`,
+        )
         continue
       }
 
@@ -97,7 +116,9 @@ const main = async () => {
         attached.id,
         hetzner.MAIL_ONLY_FIREWALL_RULES,
       )
-      console.log(`  narrowed ${server.hostname} firewall ${attached.id}: 53/tcp and 53/udp closed`)
+      console.log(
+        `  narrowed ${server.hostname} firewall ${attached.id}: 53/tcp and 53/udp closed`,
+      )
     }
   }
 

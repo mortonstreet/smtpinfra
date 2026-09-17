@@ -465,7 +465,19 @@ const executeStep = async (
      * and already being billed.
      */
     case 'provision': {
-      const existing = plan.targetServerIds ?? []
+      // Adopt anything this plan created but never recorded.
+      //
+      // The server row is written inside provisionHetznerMailServer, and the
+      // plan is updated only after it returns. A crash or a kill in that
+      // window leaves a real machine, running and billing, that no plan
+      // claims — and a retry would provision its replacement rather than
+      // finding it. Adopting first makes the step resumable across a hard
+      // kill, not just a clean failure.
+      const existing = await adoptUnclaimedServers(
+        planId,
+        plan.organizationId,
+        plan.targetServerIds ?? [],
+      )
       const wanted = Math.max(constraints.targetServerCount ?? 2, 1)
       const shortfall = wanted - existing.length
 
@@ -487,10 +499,17 @@ const executeStep = async (
           organizationId: plan.organizationId,
           clientId: source?.clientId ?? '',
           name: `mail-${i + 1}`,
-          // A neutral label. The old estate used nameserver hostnames
-          // containing "smtpinfra", which told every receiver what the
-          // machine was for and let one lookup enumerate all 90 domains.
-          nameserverLabel: `ns-${i + 1}`,
+          // This label becomes the host's FQDN, which becomes the MX target
+          // for every domain it serves and the PTR on its IP — so it ends up
+          // in the logs of every receiver the estate ever talks to.
+          //
+          // `mx`, not `ns`. An earlier version used an `ns-` prefix and
+          // produced mail servers called ns-11.smtpinfra.com, alongside the
+          // actual nameservers at ns1/ns2.smtpinfra.com. Nothing breaks, but
+          // the one thing an operator must not confuse during a rotation is
+          // which box is DNS and which is mail: deleting the wrong one takes
+          // 90 domains off the internet instead of stopping mail.
+          nameserverLabel: `mx-${i + 1}`,
           image: 'ubuntu-24.04',
           sshKeyIds: [],
           createFirewall: true,
@@ -642,6 +661,71 @@ const executeStep = async (
     case 'retire':
       return steps.stepRetire(await buildContext(plan))
   }
+}
+
+/**
+ * Claim mail servers this plan almost certainly created but never recorded.
+ *
+ * Matched narrowly on purpose: only servers delegated to the shared nameserver
+ * pair (so, built by a rotation rather than the old topology), only ones no
+ * plan already claims, and only ones created after this plan was. Anything
+ * looser risks a plan adopting a server belonging to a different rotation and
+ * then retiring or repointing it.
+ */
+const adoptUnclaimedServers = async (
+  planId: string,
+  organizationId: string,
+  recorded: string[],
+): Promise<string[]> => {
+  const plan = await db
+    .selectFrom('rotation_plan')
+    .select(['createdAt'])
+    .where('id', '=', planId)
+    .executeTakeFirst()
+
+  if (!plan) return recorded
+
+  const plans = await db
+    .selectFrom('rotation_plan')
+    .select(['targetServerIds'])
+    .where('organizationId', '=', organizationId)
+    .execute()
+
+  const claimed = new Set(plans.flatMap((p) => p.targetServerIds ?? []))
+
+  const candidates = await db
+    .selectFrom('server')
+    .select(['id', 'name', 'hostname', 'sshConfig', 'createdAt'])
+    .where('organizationId', '=', organizationId)
+    .where('role', '=', 'mail')
+    .where('createdAt', '>=', plan.createdAt)
+    .orderBy('createdAt')
+    .execute()
+
+  const adopted = [...recorded]
+
+  for (const candidate of candidates) {
+    if (claimed.has(candidate.id)) continue
+
+    const ssh = (candidate.sshConfig ?? {}) as { dnsAuthority?: string }
+    if (ssh.dnsAuthority !== 'shared') continue
+
+    adopted.push(candidate.id)
+    logger.warn(
+      { planId, serverId: candidate.id, hostname: candidate.hostname },
+      'Adopted a mail server this plan created but never recorded',
+    )
+  }
+
+  if (adopted.length !== recorded.length) {
+    await db
+      .updateTable('rotation_plan')
+      .set({ targetServerIds: adopted, updatedAt: new Date() })
+      .where('id', '=', planId)
+      .execute()
+  }
+
+  return adopted
 }
 
 /**

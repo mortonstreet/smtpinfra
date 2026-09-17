@@ -1,7 +1,8 @@
 # Infrastructure rebuild — DNS topology, nameserver naming, glue
 
 **Written:** 2026-09-17
-**Status:** design
+**Status:** implemented — see [migration-runbook.md](migration-runbook.md) for
+the commands. This document is the *why*; the runbook is the *how*.
 **Premise:** the IP is burned and the estate is being rebuilt. Rebuilding the
 same topology rebuilds the same problem.
 
@@ -192,6 +193,9 @@ serving, and so the riskiest step happens while the old estate still works.
 1  STAND UP DNS      One NS pair on 2 hosts, PowerDNS, no mail stack, two
                      locations. Add A records for ns1/ns2.smtpinfra.com in
                      Cloudflare. No glue needed.
+                     DONE: ns1 168.119.56.69 (fsn1), ns2 167.233.156.150
+                     (nbg1). Both verified: port 25 closed, recursion
+                     REFUSED, PTR forward-confirmed.
 2  MIRROR ZONES      Load all 90 zones onto the new pair. They serve
                      identical answers to the current nameservers, so this is
                      verifiable before anything is delegated: query the new
@@ -225,3 +229,10 @@ comparison against production answers, while production is still live.
   245 active mailboxes send 9.3 messages a day each against a 30–50 ceiling.
   The estate is roughly four times larger than the volume needs, and a smaller
   estate is both cheaper to rebuild and a weaker cluster signal.
+
+  Now quantified. The **domain** cap is what sets the server count, not the
+  mailbox cap: 90 domains at 8 per IP needs 12 servers, while 360 mailboxes at
+  50 per IP needs only 8. At EUR 13.49 for the cheapest type this account can
+  build, that is **EUR 161.88/mo**, and every 8 domains removed saves EUR 13.49.
+  `pnpm cli:rotate propose` prints this. Decide before step 5 — it is the last
+  moment the choice is free.

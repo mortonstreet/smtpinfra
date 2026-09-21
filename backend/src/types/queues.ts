@@ -41,6 +41,7 @@ export enum ReputationEventType {
   CHECK_ALL_DOMAIN_DNS = 'checkAllDomainDns',
   SYNC_DOMAIN_REGISTRATIONS = 'syncDomainRegistrations',
   INGEST_RBL_RESULTS = 'ingestRblResults',
+  INGEST_DMARC_REPORTS = 'ingestDmarcReports',
   RECORD_DELIVERABILITY_SNAPSHOT = 'recordDeliverabilitySnapshot',
   SYNC_WARMUP_STATS = 'syncWarmupStats',
   SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
@@ -152,7 +153,21 @@ export interface IngestRblResultsEvent {
   organizationId?: string
 }
 
+/**
+ * Poll the `dmarc_rua` role mailboxes and ingest the aggregate and TLS reports
+ * receivers have been sending into them.
+ *
+ * Every authenticated domain published `rua=mailto:dmarc@<domain>` months
+ * before anything existed to read it, so the reports were arriving and being
+ * discarded. They are the only external evidence of who sends as our domains.
+ */
+export interface IngestDmarcReportsEvent {
+  type: ReputationEventType.INGEST_DMARC_REPORTS
+  organizationId?: string
+}
+
 export type ReputationEvent =
+  | IngestDmarcReportsEvent
   | CheckAllBlacklistsEvent
   | CheckIpBlacklistEvent
   | CheckDomainDnsEvent

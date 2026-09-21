@@ -563,6 +563,10 @@ export const createAlert = async (data: {
       withId({
         ...data,
         details: JSON.stringify(data.details),
+        // `reputation_alert` gained `updatedAt` along with `resolvedAt`, so
+        // that an alert refreshed by a reconciler shows when it was last seen
+        // rather than only when it was first raised.
+        updatedAt: new Date(),
       }),
     )
     .returningAll()

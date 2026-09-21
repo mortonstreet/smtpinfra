@@ -63,11 +63,24 @@ const hasFlag = (name: string) => process.argv.includes(`--${name}`)
 
 /** Directives the SSH bootstrap sets and cloud-init does not. */
 const EXPECTED = [
-  { probe: "postconf -h smtp_destination_rate_delay", want: '2s', label: 'rate delay' },
-  { probe: "postconf -h disable_vrfy_command", want: 'yes', label: 'VRFY disabled' },
-  { probe: "postconf -h smtpd_helo_required", want: 'yes', label: 'HELO required' },
   {
-    probe: "grep -h '^Canonicalization' /etc/opendkim.conf 2>/dev/null | head -1 | awk '{print $2}'",
+    probe: 'postconf -h smtp_destination_rate_delay',
+    want: '2s',
+    label: 'rate delay',
+  },
+  {
+    probe: 'postconf -h disable_vrfy_command',
+    want: 'yes',
+    label: 'VRFY disabled',
+  },
+  {
+    probe: 'postconf -h smtpd_helo_required',
+    want: 'yes',
+    label: 'HELO required',
+  },
+  {
+    probe:
+      "grep -h '^Canonicalization' /etc/opendkim.conf 2>/dev/null | head -1 | awk '{print $2}'",
     want: 'relaxed/relaxed',
     label: 'DKIM canonicalization',
   },
@@ -120,7 +133,9 @@ const main = async () => {
       }
     }
 
-    const status = missing.length ? `MISSING: ${missing.join(', ')}` : 'complete'
+    const status = missing.length
+      ? `MISSING: ${missing.join(', ')}`
+      : 'complete'
     console.log(`  ${s.name.padEnd(9)} ${s.ipAddress.padEnd(16)} ${status}`)
     if (missing.length) needs.push(s)
   }
@@ -188,9 +203,15 @@ const main = async () => {
         console.log(`  ${s.name.padEnd(9)} NO-OP — mail_bootstrap never ran`)
       } else {
         const why = blocking
-          .map((b: { step: string; error?: string }) => `${b.step}: ${b.error ?? 'failed'}`)
+          .map(
+            (b: { step: string; error?: string }) =>
+              `${b.step}: ${b.error ?? 'failed'}`,
+          )
           .join('; ')
-        failed.push({ name: s.name, error: why || 'bootstrap reported failure' })
+        failed.push({
+          name: s.name,
+          error: why || 'bootstrap reported failure',
+        })
         console.log(`  ${s.name.padEnd(9)} FAILED — ${why.slice(0, 90)}`)
       }
     } catch (error) {

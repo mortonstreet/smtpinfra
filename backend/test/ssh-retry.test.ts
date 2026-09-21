@@ -21,9 +21,9 @@ describe('isRetryableSshError', () => {
 
   it('retries the other connection-level failures', () => {
     for (const code of ['ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'EPIPE']) {
-      expect(isRetryableSshError(Object.assign(new Error(code), { code }))).toBe(
-        true,
-      )
+      expect(
+        isRetryableSshError(Object.assign(new Error(code), { code })),
+      ).toBe(true)
     }
   })
 
@@ -66,7 +66,9 @@ describe('isRetryableSshError', () => {
   })
 
   it('does not retry an unrecognised error', () => {
-    expect(isRetryableSshError(new Error('something else entirely'))).toBe(false)
+    expect(isRetryableSshError(new Error('something else entirely'))).toBe(
+      false,
+    )
     expect(isRetryableSshError(null)).toBe(false)
     expect(isRetryableSshError(undefined)).toBe(false)
   })

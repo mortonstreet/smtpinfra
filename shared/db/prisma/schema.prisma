@@ -440,6 +440,7 @@ model EmailSendLog {
   @@index([status])
   @@index([provider])
   @@index([sentAt])
+  @@index([organizationId, toEmail, sentAt])
   @@map("email_send_log")
 }
 
@@ -1806,4 +1807,26 @@ model TlsRptFailure {
   @@index([organizationId])
   @@index([resultType])
   @@map("tlsrpt_failure")
+}
+
+/// Which provider runs a recipient domain's mail.
+///
+/// Classifying a send by provider needs an MX lookup: most recipients are
+/// corporate domains on Workspace or Microsoft 365 and look like any other
+/// domain by suffix. A batch of 3,000 sends on this estate names 2,630
+/// distinct domains, so the lookups track the send count rather than being
+/// amortised across it — without this cache the backfill spends over two hours
+/// in DNS and the daily job repeats much of it forever.
+model RecipientDomain {
+  domain String @id
+
+  /// Google | Microsoft | Yahoo/AOL | other | unknown
+  receiver String
+  /// Kept beside the verdict so a change to the MX signature table can be
+  /// re-applied without re-querying DNS.
+  mxHosts  String[]
+
+  resolvedAt DateTime @default(now())
+
+  @@map("recipient_domain")
 }

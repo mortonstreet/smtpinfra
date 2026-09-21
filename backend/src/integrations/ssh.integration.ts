@@ -87,15 +87,25 @@ const DEFAULT_CONNECT_RETRIES = 2
  */
 export function isRetryableSshError(error: unknown): boolean {
   const code = (error as { code?: string } | null)?.code
-  const message =
-    error instanceof Error ? error.message : String(error ?? '')
+  const message = error instanceof Error ? error.message : String(error ?? '')
 
-  if (/authentication|All configured authentication methods failed/i.test(message)) {
+  if (
+    /authentication|All configured authentication methods failed/i.test(message)
+  ) {
     return false
   }
   if (/timed out after/i.test(message)) return false
 
-  if (code && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'EPIPE'].includes(code)) {
+  if (
+    code &&
+    [
+      'ECONNRESET',
+      'ETIMEDOUT',
+      'ECONNREFUSED',
+      'EHOSTUNREACH',
+      'EPIPE',
+    ].includes(code)
+  ) {
     return true
   }
   return /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|EPIPE|Timed out while waiting for handshake/i.test(

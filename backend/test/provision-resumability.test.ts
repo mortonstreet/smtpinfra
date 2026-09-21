@@ -17,18 +17,18 @@ describe('firewall name collision', () => {
     // Hetzner returns this when a firewall of that name already exists. The
     // name derives from the server name, which a rotation generates
     // deterministically, so a leftover from a failed run blocks every retry.
-    expect(
-      isNameConflict('Hetzner API error 409: name is already used'),
-    ).toBe(true)
+    expect(isNameConflict('Hetzner API error 409: name is already used')).toBe(
+      true,
+    )
     expect(isNameConflict('uniqueness_error')).toBe(true)
   })
 
   it('does not mistake unrelated failures for a collision', () => {
     // Adopting an existing firewall on a real error would attach the wrong
     // rules to a server and call it success.
-    expect(
-      isNameConflict('Hetzner API error 422: unsupported location'),
-    ).toBe(false)
+    expect(isNameConflict('Hetzner API error 422: unsupported location')).toBe(
+      false,
+    )
     expect(isNameConflict('Hetzner API error 401: invalid token')).toBe(false)
   })
 })

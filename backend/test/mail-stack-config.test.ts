@@ -118,14 +118,18 @@ describe('directive rendering', () => {
   })
 
   it('double-quotes an ordinary value', () => {
-    expect(postconfCommand({ key: 'a', value: 'b' })).toBe('postconf -e "a = b"')
+    expect(postconfCommand({ key: 'a', value: 'b' })).toBe(
+      'postconf -e "a = b"',
+    )
   })
 
   it('never emits a double-quoted value containing a dollar sign', () => {
     // The `set -u` abort, as a rule rather than a single case.
     for (const command of mailStackCommands(FQDN)) {
       if (command.startsWith('postconf -e "')) {
-        expect(command, `${command} would be expanded by bash`).not.toMatch(/\$/)
+        expect(command, `${command} would be expanded by bash`).not.toMatch(
+          /\$/,
+        )
       }
     }
   })
@@ -153,7 +157,9 @@ describe('hardening added while collapsing the builders', () => {
     // Mandatory TLS to every destination means silently not delivering to the
     // ones that cannot do it — trading a reputation problem for a delivery
     // problem.
-    const level = TLS_DIRECTIVES.find((d) => d.key === 'smtp_tls_security_level')
+    const level = TLS_DIRECTIVES.find(
+      (d) => d.key === 'smtp_tls_security_level',
+    )
     expect(level?.value).toBe('may')
   })
 

@@ -12,8 +12,7 @@ import {
 } from '@/services/reputation-model.service'
 
 const NOW = new Date('2026-09-21T12:00:00Z')
-const daysAgo = (n: number) =>
-  new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000)
+const daysAgo = (n: number) => new Date(NOW.getTime() - n * 24 * 60 * 60 * 1000)
 
 describe('scoreReputation — the live bug', () => {
   it('scores an all-null input set as insufficient, not as 100', () => {
@@ -35,10 +34,7 @@ describe('scoreReputation — the live bug', () => {
 
   it('treats unmeasured and zero as different facts', () => {
     const neverMeasured = scoreReputation({ bounceRate: unmeasured() }, NOW)
-    const measuredZero = scoreReputation(
-      { bounceRate: measured(0, NOW) },
-      NOW,
-    )
+    const measuredZero = scoreReputation({ bounceRate: measured(0, NOW) }, NOW)
 
     expect(neverMeasured.coverage).toBe(0)
     expect(neverMeasured.confidence).toBe('insufficient')
@@ -53,7 +49,9 @@ describe('invariant 1 — an absent term takes no weight', () => {
     // ones, nor should it be inflated by them.
     const result = scoreReputation({ bounceRate: measured(0, NOW) }, NOW)
     expect(result.score).toBe(100)
-    expect(result.terms.filter((t) => t.excluded === 'unmeasured').length).toBe(6)
+    expect(result.terms.filter((t) => t.excluded === 'unmeasured').length).toBe(
+      6,
+    )
   })
 
   it('reports coverage as the measured share of total weight', () => {
@@ -102,7 +100,9 @@ describe('invariant 3 — stale becomes absent, not its last value', () => {
       { bounceRate: measured(0.01, daysAgo(3)) },
       NOW,
     )
-    expect(result.terms.find((t) => t.name === 'bounceRate')?.excluded).toBeUndefined()
+    expect(
+      result.terms.find((t) => t.name === 'bounceRate')?.excluded,
+    ).toBeUndefined()
     expect(result.coverage).toBeGreaterThan(0)
   })
 
@@ -125,7 +125,9 @@ describe('invariant 3 — stale becomes absent, not its last value', () => {
       { bounceRate: { value: 0.01, observedAt: null } },
       NOW,
     )
-    expect(result.terms.find((t) => t.name === 'bounceRate')?.excluded).toBe('stale')
+    expect(result.terms.find((t) => t.name === 'bounceRate')?.excluded).toBe(
+      'stale',
+    )
   })
 })
 
@@ -183,7 +185,11 @@ describe('invariant 4 — hard caps beat the weighted mean', () => {
 
   it('does not fire a cap on a measured zero', () => {
     const result = scoreReputation(
-      { ...healthyNumbers, tierOneListings: measured(0, NOW), authBroken: measured(0, NOW) },
+      {
+        ...healthyNumbers,
+        tierOneListings: measured(0, NOW),
+        authBroken: measured(0, NOW),
+      },
       NOW,
     )
     expect(result.caps).toEqual([])
@@ -217,7 +223,9 @@ describe('term shapes', () => {
   })
 
   it('does not reward a delivery rate below 70% at all', () => {
-    expect(scoreReputation({ deliveryRate: measured(0.5, NOW) }, NOW).score).toBe(0)
+    expect(
+      scoreReputation({ deliveryRate: measured(0.5, NOW) }, NOW).score,
+    ).toBe(0)
   })
 
   it('punishes a complaint rate above Gmail’s 0.1% line', () => {
@@ -252,7 +260,9 @@ describe('applyMailboxCeiling', () => {
     // outvote it; a ceiling cannot be outvoted.
     const result = applyMailboxCeiling({ raw: perfect, ip: burned })
     expect(perfect.score).toBe(100)
-    expect(result.score).toBeLessThanOrEqual(burned.score + MAILBOX_INHERITANCE_HEADROOM)
+    expect(result.score).toBeLessThanOrEqual(
+      burned.score + MAILBOX_INHERITANCE_HEADROOM,
+    )
   })
 
   it('allows a little headroom above its IP, so good practice still shows', () => {
@@ -270,7 +280,9 @@ describe('applyMailboxCeiling', () => {
       domain: middling,
       ip: burned,
     })
-    expect(result.score).toBeLessThanOrEqual(burned.score + MAILBOX_INHERITANCE_HEADROOM)
+    expect(result.score).toBeLessThanOrEqual(
+      burned.score + MAILBOX_INHERITANCE_HEADROOM,
+    )
   })
 
   it('leaves a mailbox alone when it is already below its ceilings', () => {

@@ -45,7 +45,9 @@
     "cli:provision-role-mailboxes": "node_modules/.bin/tsx cli/provision-role-mailboxes.ts",
     "cli:ingest-rbl": "node_modules/.bin/tsx cli/ingest-rbl-results.ts",
     "cli:bootstrap-rotation-targets": "node_modules/.bin/tsx cli/bootstrap-rotation-targets.ts",
-    "cli:ingest-dmarc": "tsx cli/ingest-dmarc.ts"
+    "cli:ingest-dmarc": "tsx cli/ingest-dmarc.ts",
+    "cli:send-telemetry": "tsx cli/send-telemetry.ts",
+    "cli:score-mail-config": "tsx cli/score-mail-config.ts"
   },
   "keywords": [],
   "author": "",

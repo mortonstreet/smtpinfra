@@ -8,6 +8,8 @@ import { db } from '@/lib/db'
 import { recordDeliverabilitySnapshot } from '@/services/infrastructure-alert.service'
 import * as blacklistService from '@/services/blacklist.service'
 import * as reputationScoreService from '@/services/reputation-score.service'
+import * as reputationModel from '@/services/reputation-model.service'
+import { BLACKLIST_PROVIDERS } from '@shared/types/src'
 import * as reputationRepository from '@/repositories/reputation.repository'
 import * as reputationService from '@/services/reputation.service'
 import * as inboxRepository from '@/repositories/inbox.repository'
@@ -149,13 +151,69 @@ async function processIpBlacklistCheck(
   // Check all blacklists
   const blacklistStatus = await blacklistService.checkAllBlacklists(ip.address)
 
-  // Get current metrics (default if none)
-  const metrics = reputationScoreService.getDefaultIpMetrics()
+  // Score from what was actually observed, and nothing else.
+  //
+  // This used to call `getDefaultIpMetrics()` — `deliveryRate: 100,
+  // bounceRate: 0, complaintRate: 0` — and feed those fabricated numbers to
+  // the scorer. Since this is the only caller that *writes* a score, every IP
+  // reputation in production was computed from metrics nobody had measured,
+  // and an IP burned at Gmail scored the same as a healthy one as long as it
+  // was on no list.
+  //
+  // `reputation-model.service` takes observations that may be absent and
+  // reports coverage alongside the score, so "we have not measured this" comes
+  // out as a low score with `insufficient` confidence rather than as a 100.
+  // The bounce and delivery terms stay unmeasured here until the send
+  // telemetry that feeds them is populated; that is the honest state, and the
+  // model says so instead of inventing it.
+  const tierOneListed = blacklistStatus.filter(
+    (status) =>
+      status.listed === true &&
+      BLACKLIST_PROVIDERS.find((p) => p.code === status.provider)
+        ?.importance === 'critical',
+  ).length
+  const tierTwoListed = blacklistStatus.filter(
+    (status) =>
+      status.listed === true &&
+      BLACKLIST_PROVIDERS.find((p) => p.code === status.provider)
+        ?.importance === 'high',
+  ).length
 
-  // Calculate score
-  const score = reputationScoreService.calculateIpReputationScore(
-    blacklistStatus,
-    metrics,
+  // Only count the zones that actually answered. A lookup that errored is not
+  // evidence of cleanliness, so if none answered the term stays unmeasured.
+  const anyZoneAnswered = blacklistStatus.some((s) => s.listed !== null)
+  const observedAt = new Date()
+
+  const modelled = reputationModel.scoreReputation(
+    {
+      tierOneListings: anyZoneAnswered
+        ? reputationModel.measured(tierOneListed, observedAt)
+        : reputationModel.unmeasured(),
+      tierTwoListings: anyZoneAnswered
+        ? reputationModel.measured(tierTwoListed, observedAt)
+        : reputationModel.unmeasured(),
+    },
+    observedAt,
+  )
+
+  const score = modelled.score
+  const metrics = {
+    totalSent: 0,
+    deliveryRate: 0,
+    bounceRate: 0,
+    complaintRate: 0,
+    avgResponseTime: 0,
+  }
+
+  logger.info(
+    {
+      ipAddressId,
+      score,
+      coverage: modelled.coverage,
+      confidence: modelled.confidence,
+      caps: modelled.caps.map((c) => c.name),
+    },
+    'Scored IP reputation',
   )
 
   // Store result
@@ -503,7 +561,37 @@ async function processDeliverabilitySnapshot(organizationId?: string) {
     ? [{ id: organizationId }]
     : await db.selectFrom('organization').select(['id']).execute()
 
+  const { runSendTelemetry } = await import('@/services/send-telemetry.service')
+  const { createSendTelemetryDeps } = await import(
+    '@/services/send-telemetry.deps'
+  )
+
   for (const org of orgs) {
+    // Project outbound mail into `email_send_log` and roll it up by provider
+    // *before* the snapshot reads it.
+    //
+    // `provider_deliverability` has been modelled since the beginning with
+    // zero rows: `upsertProviderDeliverability` existed, with the correct
+    // conflict target, and had no caller anywhere in the codebase. This is
+    // that caller. Ordering matters — the snapshot below reports on what this
+    // writes, so running it after would report yesterday's state.
+    try {
+      const telemetry = await runSendTelemetry(
+        createSendTelemetryDeps(),
+        org.id,
+        { lookbackDays: 7 },
+      )
+      logger.info(
+        { organizationId: org.id, ...telemetry },
+        'Send telemetry projected',
+      )
+    } catch (error) {
+      logger.error(
+        { error, organizationId: org.id },
+        'Send telemetry projection failed',
+      )
+    }
+
     try {
       const { metrics } = await recordDeliverabilitySnapshot(org.id)
       logger.info(

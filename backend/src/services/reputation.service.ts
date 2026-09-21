@@ -176,7 +176,7 @@ export const getIpReputations = async (
       score: row.score ?? row.reputationScore ?? 100,
       status: getIpStatus(row.status, blacklistStatus),
       blacklistStatus,
-      metrics: (row.metrics as IpMetrics) || scoreService.getDefaultIpMetrics(),
+      metrics: (row.metrics as IpMetrics) || scoreService.getUnmeasuredIpMetrics(),
       checkedAt: row.checkedAt || new Date(),
       createdAt: row.createdAt || new Date(),
     }
@@ -206,7 +206,7 @@ export const getIpReputation = async (
     status: getIpStatus(result.status, blacklistStatus),
     blacklistStatus,
     metrics:
-      (result.metrics as IpMetrics) || scoreService.getDefaultIpMetrics(),
+      (result.metrics as IpMetrics) || scoreService.getUnmeasuredIpMetrics(),
     checkedAt: result.checkedAt || new Date(),
     createdAt: result.createdAt || new Date(),
   }
@@ -243,7 +243,7 @@ export const triggerBlacklistCheck = async (
   const blacklistStatus = await blacklistService.checkAllBlacklists(ip.address)
 
   // Get current metrics (would come from email send logs in production)
-  const metrics: IpMetrics = scoreService.getDefaultIpMetrics()
+  const metrics: IpMetrics = scoreService.getUnmeasuredIpMetrics()
 
   // Calculate new score
   const score = scoreService.calculateIpReputationScore(

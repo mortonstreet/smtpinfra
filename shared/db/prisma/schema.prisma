@@ -120,6 +120,7 @@ model Organization {
   domainRegistrations      DomainRegistration[]
   ingestMailboxes          IngestMailbox[]
   blacklistListings        BlacklistListing[]
+  dkimKeys                 DkimKey[]
   dmarcReports             DmarcReport[]
   dmarcReportRecords       DmarcReportRecord[]
   tlsRptReports            TlsRptReport[]
@@ -1829,4 +1830,48 @@ model RecipientDomain {
   resolvedAt DateTime @default(now())
 
   @@map("recipient_domain")
+}
+
+/// A backed-up DKIM signing key.
+///
+/// The database stored no DKIM key material at all — not even the selector,
+/// which is the bare literal `default` in the provisioning code. The private
+/// key lived only on the host that provisioned it. Losing that host lost every
+/// domain's signing identity, unrecoverably — a DKIM private key cannot be
+/// derived from the published public one, so the only recovery was to
+/// regenerate every key, republish DNS, and wait out the TTL while every
+/// in-flight message failed verification at every receiver.
+model DkimKey {
+  id             String  @id @default(cuid())
+  organizationId String
+  domainId       String?
+  domain         String
+  selector       String
+
+  /// Kept beside the private key so a restore can confirm the pair still
+  /// matches what DNS publishes before writing to a host. A backup that does
+  /// not match the published record is worse than none: restoring it produces
+  /// signatures that fail everywhere, silently.
+  publicKey           String
+  /// Encrypted with the platform ENCRYPTION_KEY. Reversible by design, unlike
+  /// `mailbox_auth`'s Dovecot-verifiable hash — it has to be replayable onto a
+  /// rebuilt host.
+  privateKeyEncrypted String
+
+  /// Null once that server is gone, which is the case this table exists for.
+  serverId String?
+
+  backedUpAt DateTime  @default(now())
+  /// When the published DNS record was last confirmed to match this key.
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, domain, selector], map: "dkim_key_domain_selector_key")
+  @@index([organizationId])
+  @@index([domainId])
+  @@index([serverId])
+  @@map("dkim_key")
 }

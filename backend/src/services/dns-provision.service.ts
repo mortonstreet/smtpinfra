@@ -705,25 +705,72 @@ async function reloadServices(target: SshTarget): Promise<StepResult> {
  * Queries the authoritative nameservers directly so the answer is not a cached
  * negative from a recursive resolver.
  */
+
+/** An IPv4 literal needs no lookup; a hostname does. */
+export const isIpv4Literal = (value: string): boolean =>
+  /^\d{1,3}(\.\d{1,3}){3}$/.test(value.trim())
+
+/**
+ * Name the fault behind a DKIM mismatch, because the two have different fixes.
+ *
+ * Truncation at the 255-byte TXT character-string boundary *shortens* the key,
+ * so equal lengths rule it out. What equal lengths mean is a different key —
+ * a stale record, or a zone still serving the previous one. The old message
+ * reported truncation for both and sent people to a bug that was already
+ * fixed, while the actual cause was a cached answer.
+ */
+export function describeDkimMismatch(
+  published: string,
+  expected: string,
+): string {
+  return published.length === expected.length
+    ? 'The lengths match, so this is a different key rather than a truncated one — most likely a stale record that did not get replaced.'
+    : 'The record is most likely truncated at the 255-byte TXT character-string limit.'
+}
+
 async function verifyPublishedDkim(
   domainName: string,
   selector: string,
   expectedKey: string,
   nameservers: string[],
+  /**
+   * Addresses of the servers we just wrote the zone to.
+   *
+   * These are what the check should actually query, and until now it never
+   * could. It resolved `advertisedNameservers` — `ns1.smtpinfra.com` and
+   * `ns2.smtpinfra.com` — which have **no A record anywhere**; the domains
+   * delegate to `ns1.revcenter31.smtpinfra.com` instead. So `ips` came back
+   * empty on every run, `setServers` was skipped, and the resolver fell back
+   * to the system one. A function whose whole purpose is to ask the
+   * authoritative servers so the answer is not cached was asking a public
+   * recursive cache instead, silently, for every domain.
+   *
+   * That is what failed `revcenterhq.com` and `revcenteros.com` on this
+   * rotation: a full-length, well-formed, *previous* key served from cache
+   * seconds after the zone was patched.
+   */
+  authoritativeIps: string[] = [],
 ): Promise<{ verified: boolean; error?: string }> {
   const name = `${selector}._domainkey.${domainName}`
   const resolver = new Resolver()
 
-  if (nameservers.length > 0) {
-    const ips: string[] = []
+  const ips: string[] = [...authoritativeIps]
+  if (ips.length === 0 && nameservers.length > 0) {
     for (const ns of nameservers) {
+      // An entry that is already an address needs no lookup — and resolving
+      // one as a hostname is what returned nothing.
+      if (isIpv4Literal(ns)) {
+        ips.push(ns)
+        continue
+      }
       const resolved = await dnsPromises.resolve4(ns).catch(() => [])
       ips.push(...resolved)
     }
-    if (ips.length > 0) resolver.setServers(ips)
   }
+  if (ips.length > 0) resolver.setServers(ips)
 
   // Authoritative servers can take a moment to load a freshly patched zone.
+  let lastMismatch: string | null = null
   for (let attempt = 0; attempt < 5; attempt++) {
     const records = await resolver
       .resolveTxt(name)
@@ -735,14 +782,30 @@ async function verifyPublishedDkim(
 
     if (published === expectedKey) return { verified: true }
 
-    if (published && published !== expectedKey) {
-      return {
-        verified: false,
-        error: `Published DKIM key does not match the generated key: served ${published.length} base64 chars, expected ${expectedKey.length}. The record is most likely truncated at the 255-byte TXT character-string limit.`,
-      }
-    }
-
+    // A mismatch is retried rather than returned on.
+    //
+    // This used to fail on the first attempt, which defeated the retry loop
+    // for the one case it exists to cover: an authoritative server still
+    // serving the *previous* key because it has not reloaded the patched zone
+    // yet. That is not a truncated record and it is not permanent — it
+    // resolves within a few seconds. `revcenterhq.com` failed the rotation
+    // this way while every other domain on the same run passed.
+    lastMismatch = published ?? null
     await new Promise((resolve) => setTimeout(resolve, 2000))
+  }
+
+  if (lastMismatch) {
+    // Length decides which fault this is, and the two have different fixes.
+    // Truncation at the 255-byte TXT character-string boundary shortens the
+    // key, so equal lengths rule it out entirely — that is a *different* key,
+    // which means a stale record or a zone serving someone else's. Reporting
+    // truncation for both sent people to a bug that was already fixed.
+    const cause = describeDkimMismatch(lastMismatch, expectedKey)
+
+    return {
+      verified: false,
+      error: `Published DKIM key does not match the generated key after 5 attempts: served ${lastMismatch.length} base64 chars, expected ${expectedKey.length}. ${cause}`,
+    }
   }
 
   return {
@@ -948,6 +1011,10 @@ export async function provisionDomain(
       selector,
       dkimPublicKey,
       advertisedNameservers,
+      // The hosts the zone was just written to, so the check reads back from
+      // the machine it wrote to rather than from whatever a recursive resolver
+      // still has cached.
+      powerDnsTargets.map((t) => t.target.host).filter(Boolean),
     )
     steps.push({
       step: 'dkim_publish_verify',

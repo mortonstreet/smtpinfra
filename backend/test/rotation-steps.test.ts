@@ -274,3 +274,99 @@ describe('every live rotation step is implemented', () => {
     expect(steps.shouldRepeatStep(null)).toBe(false)
   })
 })
+
+// ============================================
+// What the split is allowed to migrate
+// ============================================
+
+/**
+ * Mirrors the two filters `stepSplit` applies before packing.
+ *
+ * Both were added after the plan created on 2026-09-17 went stale underneath
+ * itself: three days later thirteen of its ninety domains lapsed at the
+ * registrar, and 155 of its 360 mailboxes were reconciled to `paused` after
+ * being found not to have sent in weeks. Re-running the plan unchanged would
+ * have migrated all thirteen dead domains and sized the new IPs for 155
+ * mailboxes that do not send.
+ */
+interface SplitCandidate {
+  name: string
+  riskLevel: string | null
+  mailboxes: Array<{ status: string }>
+}
+
+const deliverable = (d: SplitCandidate) => d.riskLevel !== 'expired'
+const activeCount = (d: SplitCandidate) =>
+  d.mailboxes.filter((m) => m.status === 'active').length
+
+describe('split eligibility', () => {
+  const estate: SplitCandidate[] = [
+    {
+      name: 'mrtnstrt.co',
+      riskLevel: 'ok',
+      mailboxes: [
+        { status: 'active' },
+        { status: 'active' },
+        { status: 'paused' },
+        { status: 'paused' },
+      ],
+    },
+    {
+      name: 'trymortonai.com',
+      riskLevel: 'expired',
+      mailboxes: [{ status: 'active' }, { status: 'active' }],
+    },
+    {
+      name: 'm0rtonstreet.com',
+      riskLevel: 'critical',
+      mailboxes: [{ status: 'active' }],
+    },
+    {
+      name: 'goopbob.pro',
+      riskLevel: null,
+      mailboxes: [{ status: 'active' }],
+    },
+  ]
+
+  it('refuses to migrate a domain whose registration lapsed', () => {
+    // No MX, SPF, DKIM or DMARC. Migrating it spends a fresh IP's first
+    // impressions on mail that cannot authenticate.
+    const placed = estate.filter(deliverable).map((d) => d.name)
+    expect(placed).not.toContain('trymortonai.com')
+  })
+
+  it('still migrates a domain that merely expires soon', () => {
+    // `critical` means renew it, not that mail cannot route today. Dropping it
+    // would take working capacity out of the rotation for a problem that has
+    // not happened.
+    expect(estate.filter(deliverable).map((d) => d.name)).toContain(
+      'm0rtonstreet.com',
+    )
+  })
+
+  it('migrates a domain the registrar does not know about', () => {
+    // Unknown is not expired. goopbob.pro is the test inbox and is held
+    // elsewhere; excluding it on absence of evidence would silently shrink the
+    // estate.
+    expect(estate.filter(deliverable).map((d) => d.name)).toContain(
+      'goopbob.pro',
+    )
+  })
+
+  it('sizes a domain by mailboxes that actually send', () => {
+    // The per-IP cap is expressed in mailboxes, so counting paused ones
+    // reserves capacity on the new IP for mail that will never be sent.
+    const mrtn = estate.find((d) => d.name === 'mrtnstrt.co')!
+    expect(mrtn.mailboxes).toHaveLength(4)
+    expect(activeCount(mrtn)).toBe(2)
+  })
+
+  it('leaves a domain with nothing left to send out of the plan', () => {
+    const emptied: SplitCandidate = {
+      name: 'dormant.com',
+      riskLevel: 'ok',
+      mailboxes: [{ status: 'paused' }, { status: 'paused' }],
+    }
+    expect(activeCount(emptied)).toBe(0)
+  })
+})

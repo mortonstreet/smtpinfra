@@ -44,7 +44,8 @@
     "cli:reconcile-mailbox-activity": "node_modules/.bin/tsx cli/reconcile-mailbox-activity.ts",
     "cli:provision-role-mailboxes": "node_modules/.bin/tsx cli/provision-role-mailboxes.ts",
     "cli:ingest-rbl": "node_modules/.bin/tsx cli/ingest-rbl-results.ts",
-    "cli:bootstrap-rotation-targets": "node_modules/.bin/tsx cli/bootstrap-rotation-targets.ts"
+    "cli:bootstrap-rotation-targets": "node_modules/.bin/tsx cli/bootstrap-rotation-targets.ts",
+    "cli:ingest-dmarc": "tsx cli/ingest-dmarc.ts"
   },
   "keywords": [],
   "author": "",
@@ -72,6 +73,8 @@
     "csv-parse": "^6.1.0",
     "dotenv": "^17.2.3",
     "express": "^5.1.0",
+    "fast-xml-parser": "^5.11.1",
+    "fflate": "^0.8.3",
     "http-status-codes": "^2.3.0",
     "imapflow": "^1.2.11",
     "ioredis": "^5.8.2",

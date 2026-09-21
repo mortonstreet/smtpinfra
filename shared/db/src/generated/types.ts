@@ -211,6 +211,74 @@ export type DeliverabilitySignal = {
   occurredAt: Timestamp
   createdAt: Generated<Timestamp>
 }
+export type DmarcReport = {
+  id: string
+  organizationId: string
+  /**
+   * Null when the report names a domain we hold no row for. Kept anyway: a
+   * report for a domain we do not own is how you learn someone sends as it.
+   */
+  domainId: string | null
+  orgName: string
+  orgEmail: string | null
+  /**
+   * The reporter's own identifier, unique only within that reporter.
+   */
+  reportId: string
+  dateRangeBegin: Timestamp
+  dateRangeEnd: Timestamp
+  policyDomain: string
+  policyP: string | null
+  policySp: string | null
+  policyPct: number | null
+  policyAdkim: string | null
+  policyAspf: string | null
+  totalMessages: Generated<number>
+  passingMessages: Generated<number>
+  failingMessages: Generated<number>
+  /**
+   * Failures from an IP the estate owns — our misconfiguration.
+   */
+  failingKnown: Generated<number>
+  /**
+   * Failures from an IP it does not — possible spoofing. Opposite remedy, so
+   * the split is resolved at ingest rather than re-derived at read time.
+   */
+  failingUnknown: Generated<number>
+  receivedAt: Timestamp
+  ingestMailboxId: string | null
+  createdAt: Generated<Timestamp>
+}
+export type DmarcReportRecord = {
+  id: string
+  reportRowId: string
+  organizationId: string
+  sourceIp: string
+  count: Generated<number>
+  /**
+   * Evaluated policy — the receiver's decision.
+   */
+  disposition: string | null
+  dkimResult: string | null
+  spfResult: string | null
+  headerFrom: string | null
+  /**
+   * Auth results — what actually happened, which is not the same thing. A
+   * message can carry `dkimResult=pass` from a local override while its DKIM
+   * auth result is a fail.
+   */
+  dkimDomain: string | null
+  dkimSelector: string | null
+  dkimAuthResult: string | null
+  spfDomain: string | null
+  spfAuthResult: string | null
+  isKnownSource: Generated<boolean>
+  /**
+   * DMARC passes when *either* identifier aligns and passes.
+   */
+  aligned: Generated<boolean>
+  createdAt: Generated<Timestamp>
+}
 export type DnsTarget = {
   id: string
   organizationId: string
@@ -503,6 +571,12 @@ export type IngestMailbox = {
    */
   lastPolledAt: Timestamp | null
   lastUid: number | null
+  /**
+   * The highest UID whose *parse* succeeded, which is not the same as the
+   * highest fetched. A report we could not parse must not be skipped forever
+   * by a bookmark that moved past it.
+   */
+  lastParsedUid: number | null
   lastError: string | null
   active: Generated<boolean>
   createdAt: Generated<Timestamp>
@@ -708,7 +782,21 @@ export type ReputationAlert = {
   message: string
   details: Generated<unknown>
   acknowledgedAt: Timestamp | null
+  /**
+   * Null while the condition still holds.
+   *
+   * There was no such column, so no alert could ever close and the panel
+   * accumulated 221 open rows from April onwards for conditions long since
+   * fixed. An alert list that only grows is one nobody reads.
+   */
+  resolvedAt: Timestamp | null
+  /**
+   * `auto` when a reconciler observed the condition gone, or a user id when a
+   * human closed it. Conflating the two hides whether the automation works.
+   */
+  resolvedBy: string | null
   createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
 }
 export type RotationPlan = {
   id: string
@@ -865,6 +953,38 @@ export type ThreadLabelAssignment = {
   labelId: string
   createdAt: Generated<Timestamp>
 }
+export type TlsRptFailure = {
+  id: string
+  reportRowId: string
+  organizationId: string
+  resultType: string
+  sendingMtaIp: string | null
+  receivingMxHostname: string | null
+  receivingIp: string | null
+  failedSessionCount: Generated<number>
+  additionalInfo: string | null
+  createdAt: Generated<Timestamp>
+}
+export type TlsRptReport = {
+  id: string
+  organizationId: string
+  domainId: string | null
+  orgName: string
+  contactInfo: string | null
+  reportId: string
+  dateRangeBegin: Timestamp
+  dateRangeEnd: Timestamp
+  policyDomain: string
+  /**
+   * sts | tlsa | no-policy-found
+   */
+  policyType: string | null
+  totalSuccessful: Generated<number>
+  totalFailed: Generated<number>
+  receivedAt: Timestamp
+  ingestMailboxId: string | null
+  createdAt: Generated<Timestamp>
+}
 export type UniboxFolder = {
   id: string
   organizationId: string
@@ -948,6 +1068,8 @@ export type DB = {
   credit_transaction: CreditTransaction
   csv_import: CsvImport
   deliverability_signal: DeliverabilitySignal
+  dmarc_report: DmarcReport
+  dmarc_report_record: DmarcReportRecord
   dns_target: DnsTarget
   domain: Domain
   domain_health: DomainHealth
@@ -989,6 +1111,8 @@ export type DB = {
   subscription: Subscription
   thread_label: ThreadLabel
   thread_label_assignment: ThreadLabelAssignment
+  tlsrpt_failure: TlsRptFailure
+  tlsrpt_report: TlsRptReport
   unibox_folder: UniboxFolder
   unibox_saved_view: UniboxSavedView
   unsubscribe_entry: UnsubscribeEntry

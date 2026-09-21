@@ -11,6 +11,7 @@ export {
   scheduleDailyDeliverabilitySnapshot,
   scheduleDailyDomainRegistrationSync,
   scheduleRblResultIngest,
+  scheduleDmarcReportIngest,
   scheduleRecurringScoreCalculation,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,

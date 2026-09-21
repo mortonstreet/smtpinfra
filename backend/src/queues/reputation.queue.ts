@@ -281,6 +281,30 @@ export const scheduleRblResultIngest = async () => {
   )
 }
 
+/**
+ * Poll the DMARC report mailboxes hourly.
+ *
+ * Hourly rather than daily because a report is a twenty-four hour window that
+ * has already closed: waiting a further day to open it doubles the age of the
+ * freshest signal available about who is sending as our domains. It is also
+ * cheap — 74 IMAP sessions fetching from a bookmark, most of which find
+ * nothing.
+ *
+ * Offset to :35 so it does not collide with the RBL ingest on the hour.
+ */
+export const scheduleDmarcReportIngest = async () => {
+  await reputationQueue.add(
+    ReputationEventType.INGEST_DMARC_REPORTS,
+    { type: ReputationEventType.INGEST_DMARC_REPORTS },
+    {
+      repeat: { pattern: '35 * * * *' },
+      jobId: 'recurring-dmarc-report-ingest',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
 /** Daily deliverability rollup, 05:10 UTC - after the overnight send window. */
 export const scheduleDailyDeliverabilitySnapshot = async () => {
   await reputationQueue.add(

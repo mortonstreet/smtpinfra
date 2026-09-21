@@ -6,6 +6,7 @@ import {
   scheduleDailyDeliverabilitySnapshot,
   scheduleDailyDomainRegistrationSync,
   scheduleRblResultIngest,
+  scheduleDmarcReportIngest,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,
   scheduleRecurringSmartleadMailboxSync,
@@ -93,6 +94,12 @@ export const startWorker = async () => {
       // Before this they drove nothing at all.
       await scheduleRblResultIngest()
       logger.info('Scheduled RBL result ingest (every 30 minutes)')
+
+      // Open the DMARC report mailboxes. Every authenticated domain has
+      // published `rua=mailto:dmarc@<domain>` for months with nothing behind
+      // it, so receivers have been sending daily reports into a void.
+      await scheduleDmarcReportIngest()
+      logger.info('Scheduled DMARC report ingest (hourly at :35)')
 
       // Schedule daily full RBL monitor scan and Slack digest
       await scheduleDailyRblReputationDigest()

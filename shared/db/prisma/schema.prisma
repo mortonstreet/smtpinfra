@@ -120,6 +120,10 @@ model Organization {
   domainRegistrations      DomainRegistration[]
   ingestMailboxes          IngestMailbox[]
   blacklistListings        BlacklistListing[]
+  dmarcReports             DmarcReport[]
+  dmarcReportRecords       DmarcReportRecord[]
+  tlsRptReports            TlsRptReport[]
+  tlsRptFailures           TlsRptFailure[]
   inboxes                  Inbox[]
   providerDeliverabilities ProviderDeliverability[]
   reputationAlerts         ReputationAlert[]
@@ -143,10 +147,10 @@ model Organization {
   clientServerSequences    ClientServerSequence[]
   provisioningJobs         ProvisioningJob[]
   deliverabilitySignals    DeliverabilitySignal[]
+  rotationPlans            RotationPlan[]
 
   @@unique([slug])
   @@unique([clerkOrgId])
-  rotationPlans         RotationPlan[]
   @@map("organization")
 }
 
@@ -532,27 +536,27 @@ model Server {
 /// steps completed and pick up from there rather than repeating work that has
 /// already moved nameservers.
 model RotationPlan {
-  id             String    @id @default(cuid())
-  organizationId String
+  id              String    @id @default(cuid())
+  organizationId  String
   /// proposed | approved | running | awaiting_cutover | draining | complete | failed | rolled_back
-  status         String    @default("proposed")
+  status          String    @default("proposed")
   /// Why the rotation was proposed, captured at propose time so the decision
   /// can be reviewed later against what was true then.
-  trigger        Json      @default("{}")
+  trigger         Json      @default("{}")
   /// Servers being replaced, and the ones replacing them.
-  sourceServerId String?
-  targetServerIds String[] @default([])
+  sourceServerId  String?
+  targetServerIds String[]  @default([])
   /// Which domains land on which new server.
-  assignment     Json      @default("{}")
+  assignment      Json      @default("{}")
   /// Guardrails in force for this plan.
-  constraints    Json      @default("{}")
-  approvedBy     String?
-  approvedAt     DateTime?
-  startedAt      DateTime?
-  completedAt    DateTime?
-  failureReason  String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  constraints     Json      @default("{}")
+  approvedBy      String?
+  approvedAt      DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  failureReason   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   organization Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   steps        RotationStep[]
@@ -568,23 +572,23 @@ model RotationPlan {
 /// resume, which is what makes it safe to retry a plan that failed after it
 /// had already provisioned servers or moved DNS.
 model RotationStep {
-  id        String    @id @default(cuid())
-  planId    String
+  id           String    @id @default(cuid())
+  planId       String
   /// Execution order within the plan.
-  sequence  Int
+  sequence     Int
   /// provision | bootstrap | preflight | split | mailboxes | dns | cutover |
   /// repoint | drain | warm | retire
-  step      String
+  step         String
   /// pending | running | complete | failed | skipped
-  status    String    @default("pending")
+  status       String    @default("pending")
   /// True when this step cannot be undone once it has run.
-  irreversible Boolean @default(false)
-  input     Json      @default("{}")
-  output    Json      @default("{}")
-  error     String?
-  startedAt DateTime?
-  endedAt   DateTime?
-  createdAt DateTime  @default(now())
+  irreversible Boolean   @default(false)
+  input        Json      @default("{}")
+  output       Json      @default("{}")
+  error        String?
+  startedAt    DateTime?
+  endedAt      DateTime?
+  createdAt    DateTime  @default(now())
 
   plan RotationPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
 
@@ -663,6 +667,8 @@ model Domain {
   domainHealths         DomainHealth[]
   registration          DomainRegistration?
   ingestMailboxes       IngestMailbox[]
+  dmarcReports          DmarcReport[]
+  tlsRptReports         TlsRptReport[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, name])
@@ -710,7 +716,7 @@ model Domain {
 /// `delistedAt IS NULL` means currently listed; the partial unique index on
 /// that condition is what stops a second run opening a duplicate.
 model BlacklistListing {
-  id             String  @id @default(cuid())
+  id             String @id @default(cuid())
   organizationId String
   /// 'ip' or 'domain'.
   targetType     String
@@ -720,7 +726,7 @@ model BlacklistListing {
   /// 1 sets `ip_address.status` and pages; 2 warns; 3 is tracked and scored at
   /// zero — UCEPROTECT L2/L3 fire on a neighbour's traffic and the new-domain
   /// lists fire on every domain we register.
-  severityTier   Int     @default(3)
+  severityTier   Int    @default(3)
 
   listedAt     DateTime
   /// Null while listed. Set when the zone actually answered clean — never on a
@@ -756,14 +762,14 @@ model BlacklistListing {
 // ==========================================
 
 model MonitoredTarget {
-  id             Int      @id @default(autoincrement())
-  value          String   @unique
+  id             Int       @id @default(autoincrement())
+  value          String    @unique
   type           String
   label          String?
-  active         Boolean? @default(true)
-  organizationId String?  @map("organization_id")
-  clientId       String?  @map("client_id")
-  metadata       Json?    @default("{}")
+  active         Boolean?  @default(true)
+  organizationId String?   @map("organization_id")
+  clientId       String?   @map("client_id")
+  metadata       Json?     @default("{}")
   createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
 
   @@index([active])
@@ -825,25 +831,31 @@ model IngestMailbox {
   /// Host that actually holds the mailbox.
   serverId       String?
 
-  imapHost           String?
-  imapPort           Int     @default(993)
+  imapHost              String?
+  imapPort              Int     @default(993)
   /// Encrypted with the platform ENCRYPTION_KEY, unlike `mailbox_auth`'s
   /// Dovecot-verifiable hash — this one has to be replayable to log in.
   imapPasswordEncrypted String?
 
   /// Poller bookmarks. `lastUid` is per-mailbox and meaningless across a
   /// re-provision, so it resets when the mailbox is recreated.
-  lastPolledAt DateTime?
-  lastUid      Int?
-  lastError    String?
+  lastPolledAt  DateTime?
+  lastUid       Int?
+  /// The highest UID whose *parse* succeeded, which is not the same as the
+  /// highest fetched. A report we could not parse must not be skipped forever
+  /// by a bookmark that moved past it.
+  lastParsedUid Int?
+  lastError     String?
 
   active    Boolean  @default(true)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  domain       Domain?      @relation(fields: [domainId], references: [id], onDelete: Cascade)
-  server       Server?      @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domain        Domain?        @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  server        Server?        @relation(fields: [serverId], references: [id], onDelete: SetNull)
+  dmarcReports  DmarcReport[]
+  tlsRptReports TlsRptReport[]
 
   @@unique([organizationId, address])
   @@index([organizationId])
@@ -895,7 +907,7 @@ model DomainRegistration {
 
   /// Derived at sync time so a query can filter on it without recomputing:
   /// expired | critical | warning | ok | unknown.
-  riskLevel String @default("unknown")
+  riskLevel    String @default("unknown")
   /// Whole days until expiry at last sync. Negative once lapsed.
   daysToExpiry Int?
 
@@ -1068,7 +1080,17 @@ model ReputationAlert {
   message        String
   details        Json      @default("{}")
   acknowledgedAt DateTime?
+  /// Null while the condition still holds.
+  ///
+  /// There was no such column, so no alert could ever close and the panel
+  /// accumulated 221 open rows from April onwards for conditions long since
+  /// fixed. An alert list that only grows is one nobody reads.
+  resolvedAt     DateTime?
+  /// `auto` when a reconciler observed the condition gone, or a user id when a
+  /// human closed it. Conflating the two hides whether the automation works.
+  resolvedBy     String?
   createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
@@ -1627,4 +1649,161 @@ model MailboxAuth {
   @@index([serverId])
   @@index([active])
   @@map("mailbox_auth")
+}
+
+/// A DMARC aggregate report, one row per report file a receiver sent us.
+///
+/// Every authenticated domain publishes `rua=mailto:dmarc@<domain>` and, until
+/// this existed, nothing read those mailboxes. The reports are the only
+/// external evidence of who is sending as our domains and whether receivers
+/// accept the alignment — the exact question the platform could not answer.
+model DmarcReport {
+  id             String  @id @default(cuid())
+  organizationId String
+  /// Null when the report names a domain we hold no row for. Kept anyway: a
+  /// report for a domain we do not own is how you learn someone sends as it.
+  domainId       String?
+
+  orgName        String
+  orgEmail       String?
+  /// The reporter's own identifier, unique only within that reporter.
+  reportId       String
+  dateRangeBegin DateTime
+  dateRangeEnd   DateTime
+
+  policyDomain String
+  policyP      String?
+  policySp     String?
+  policyPct    Int?
+  policyAdkim  String?
+  policyAspf   String?
+
+  totalMessages   Int @default(0)
+  passingMessages Int @default(0)
+  failingMessages Int @default(0)
+  /// Failures from an IP the estate owns — our misconfiguration.
+  failingKnown    Int @default(0)
+  /// Failures from an IP it does not — possible spoofing. Opposite remedy, so
+  /// the split is resolved at ingest rather than re-derived at read time.
+  failingUnknown  Int @default(0)
+
+  receivedAt      DateTime
+  ingestMailboxId String?
+  createdAt       DateTime @default(now())
+
+  organization  Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domain        Domain?             @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  ingestMailbox IngestMailbox?      @relation(fields: [ingestMailboxId], references: [id], onDelete: SetNull)
+  records       DmarcReportRecord[]
+
+  @@unique([organizationId, orgName, reportId], map: "dmarc_report_org_reportId_key")
+  @@index([organizationId])
+  @@index([domainId])
+  @@index([policyDomain])
+  @@index([dateRangeBegin])
+  @@map("dmarc_report")
+}
+
+/// One `<record>` from an aggregate report: a source IP and what the receiver
+/// decided about the mail it sent.
+model DmarcReportRecord {
+  id             String @id @default(cuid())
+  reportRowId    String
+  organizationId String
+
+  sourceIp String
+  count    Int    @default(0)
+
+  /// Evaluated policy — the receiver's decision.
+  disposition String?
+  dkimResult  String?
+  spfResult   String?
+
+  headerFrom String?
+
+  /// Auth results — what actually happened, which is not the same thing. A
+  /// message can carry `dkimResult=pass` from a local override while its DKIM
+  /// auth result is a fail.
+  dkimDomain     String?
+  dkimSelector   String?
+  dkimAuthResult String?
+  spfDomain      String?
+  spfAuthResult  String?
+
+  isKnownSource Boolean @default(false)
+  /// DMARC passes when *either* identifier aligns and passes.
+  aligned       Boolean @default(false)
+
+  createdAt DateTime @default(now())
+
+  report       DmarcReport  @relation(fields: [reportRowId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([reportRowId])
+  @@index([organizationId])
+  @@index([sourceIp])
+  @@map("dmarc_report_record")
+}
+
+/// An RFC 8460 SMTP TLS report. JSON rather than XML, and a different shape:
+/// it reports transport security per receiving MX, not per sending identity.
+model TlsRptReport {
+  id             String  @id @default(cuid())
+  organizationId String
+  domainId       String?
+
+  orgName        String
+  contactInfo    String?
+  reportId       String
+  dateRangeBegin DateTime
+  dateRangeEnd   DateTime
+
+  policyDomain String
+  /// sts | tlsa | no-policy-found
+  policyType   String?
+
+  totalSuccessful Int @default(0)
+  totalFailed     Int @default(0)
+
+  receivedAt      DateTime
+  ingestMailboxId String?
+  createdAt       DateTime @default(now())
+
+  organization  Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domain        Domain?         @relation(fields: [domainId], references: [id], onDelete: SetNull)
+  ingestMailbox IngestMailbox?  @relation(fields: [ingestMailboxId], references: [id], onDelete: SetNull)
+  failures      TlsRptFailure[]
+
+  @@unique([organizationId, orgName, reportId], map: "tlsrpt_report_org_reportId_key")
+  @@index([organizationId])
+  @@index([domainId])
+  @@index([policyDomain])
+  @@index([dateRangeBegin])
+  @@map("tlsrpt_report")
+}
+
+/// One failure bucket from a TLS report. `resultType` names the fault exactly
+/// — `certificate-expired`, `starttls-not-supported` — which is the whole
+/// value of TLS-RPT, so it is stored as given rather than bucketed.
+model TlsRptFailure {
+  id             String @id @default(cuid())
+  reportRowId    String
+  organizationId String
+
+  resultType          String
+  sendingMtaIp        String?
+  receivingMxHostname String?
+  receivingIp         String?
+  failedSessionCount  Int     @default(0)
+  additionalInfo      String?
+
+  createdAt DateTime @default(now())
+
+  report       TlsRptReport @relation(fields: [reportRowId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([reportRowId])
+  @@index([organizationId])
+  @@index([resultType])
+  @@map("tlsrpt_failure")
 }

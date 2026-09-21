@@ -302,6 +302,42 @@ async function processDomainDnsCheck(organizationId: string, domainId: string) {
  * Per-organization so one account's missing credentials or odd data cannot stop
  * the sweep for everyone else.
  */
+/**
+ * Poll the DMARC report mailboxes and ingest what they hold.
+ *
+ * Per-organization, and a failure in one does not stop the next: the service
+ * already isolates per-mailbox failures, and this isolates per-org ones, so a
+ * single unreachable host cannot silence the whole estate's reporting.
+ */
+async function processDmarcReportIngest(organizationId?: string) {
+  const { ingestReports } = await import('@/services/dmarc.service')
+  const { createDmarcDeps } = await import('@/services/dmarc.deps')
+
+  const organizationIds = organizationId
+    ? [organizationId]
+    : (
+        await db
+          .selectFrom('ingest_mailbox')
+          .select('organizationId')
+          .where('role', '=', 'dmarc_rua')
+          .where('active', '=', true)
+          .distinct()
+          .execute()
+      ).map((row) => row.organizationId)
+
+  for (const orgId of organizationIds) {
+    try {
+      const summary = await ingestReports(createDmarcDeps(), orgId)
+      logger.info(
+        { organizationId: orgId, ...summary },
+        'DMARC report ingest complete',
+      )
+    } catch (err) {
+      logger.error({ err, organizationId: orgId }, 'DMARC report ingest failed')
+    }
+  }
+}
+
 async function processRblResultIngest(organizationId?: string) {
   const service = await import('@/services/rbl-ingest.service')
   const wiring = await import('@/services/rbl-ingest.deps')
@@ -542,6 +578,10 @@ export class ReputationWorker {
 
               case ReputationEventType.INGEST_RBL_RESULTS:
                 await processRblResultIngest(job.data.organizationId)
+                break
+
+              case ReputationEventType.INGEST_DMARC_REPORTS:
+                await processDmarcReportIngest(job.data.organizationId)
                 break
 
               case ReputationEventType.CHECK_DOMAIN_DNS:

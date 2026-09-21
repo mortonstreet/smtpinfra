@@ -28,6 +28,84 @@ const DEFAULT_EXEC_TIMEOUT_MS = 120_000
 export async function execSsh(
   target: SshTarget,
   command: string,
+  options: { timeoutMs?: number; retries?: number } = {},
+): Promise<{ stdout: string; stderr: string; code: number }> {
+  const retries = options.retries ?? DEFAULT_CONNECT_RETRIES
+  let lastError: unknown
+
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await execSshOnce(target, command, options)
+    } catch (error) {
+      lastError = error
+      if (attempt === retries || !isRetryableSshError(error)) break
+
+      // Linear, not exponential. These are single-packet resets on an
+      // otherwise healthy host, not a queue we are overwhelming, and a long
+      // backoff would only stretch a 77-domain rotation.
+      const delay = 2000 * (attempt + 1)
+      logger.warn(
+        {
+          host: target.host,
+          attempt: attempt + 1,
+          retries,
+          err: error instanceof Error ? error.message : String(error),
+        },
+        'SSH failed on a transient error, retrying',
+      )
+      await new Promise((resolve) => setTimeout(resolve, delay))
+    }
+  }
+
+  throw lastError
+}
+
+/**
+ * How many times to re-attempt a connection-level failure.
+ *
+ * Measured on a live 77-domain rotation: six domains failed, and three of them
+ * were a single ECONNRESET against a host that was reachable before and after.
+ * One dropped packet should not cost a domain its DNS provisioning.
+ */
+const DEFAULT_CONNECT_RETRIES = 2
+
+/**
+ * Whether an SSH failure is worth another attempt.
+ *
+ * Deliberately narrow, on two counts.
+ *
+ * Authentication failures are never retried. Repeating a failed auth is
+ * exactly what trips the sshd fail2ban jail these hosts run — five attempts in
+ * ten minutes earns a one-hour ban — so a retry there would convert a
+ * misconfigured key into an outage across every later domain in the run.
+ *
+ * Timeouts are not retried either. The timeout is 120s and fires only after
+ * the command has been accepted and is running, so re-issuing it would run a
+ * remote command a second time while the first may still be executing. The
+ * provisioning commands are written to be idempotent, but "probably idempotent"
+ * is not a good enough reason to double-apply a change to a live mail server.
+ */
+export function isRetryableSshError(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code
+  const message =
+    error instanceof Error ? error.message : String(error ?? '')
+
+  if (/authentication|All configured authentication methods failed/i.test(message)) {
+    return false
+  }
+  if (/timed out after/i.test(message)) return false
+
+  if (code && ['ECONNRESET', 'ETIMEDOUT', 'ECONNREFUSED', 'EHOSTUNREACH', 'EPIPE'].includes(code)) {
+    return true
+  }
+  return /ECONNRESET|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|EPIPE|Timed out while waiting for handshake/i.test(
+    message,
+  )
+}
+
+async function execSshOnce(
+  target: SshTarget,
+  command: string,
   options: { timeoutMs?: number } = {},
 ): Promise<{ stdout: string; stderr: string; code: number }> {
   const privateKey = config.ssh?.provisionPrivateKey

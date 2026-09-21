@@ -575,6 +575,36 @@ async function processDeliverabilitySnapshot(organizationId?: string) {
     // conflict target, and had no caller anywhere in the codebase. This is
     // that caller. Ordering matters — the snapshot below reports on what this
     // writes, so running it after would report yesterday's state.
+    // Classify new recipient domains first.
+    //
+    // Splitting classification into its own pass — which the pooler required,
+    // since thousands of DNS lookups and bulk inserts cannot share a pass —
+    // left the scheduled job calling only the projection. The CLI ran both;
+    // this did not. Every newly-seen recipient would have projected as
+    // `unknown` forever, and `reclassifyUnknownSends` would have found nothing
+    // to correct because the cache never grew.
+    //
+    // Bounded per run: this is a nightly job, not a backfill, and a day's new
+    // domains are a few thousand at most. Anything beyond the limit is picked
+    // up tomorrow rather than holding a scheduled job open for hours.
+    try {
+      const { classifyRecipientDomainsPass } = await import(
+        '@/services/send-telemetry.deps'
+      )
+      const classified = await classifyRecipientDomainsPass(org.id, {
+        limit: 5000,
+      })
+      logger.info(
+        { organizationId: org.id, ...classified },
+        'Recipient domains classified',
+      )
+    } catch (error) {
+      logger.error(
+        { error, organizationId: org.id },
+        'Recipient domain classification failed',
+      )
+    }
+
     try {
       const telemetry = await runSendTelemetry(
         createSendTelemetryDeps(),

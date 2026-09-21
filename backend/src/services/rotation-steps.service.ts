@@ -368,17 +368,24 @@ export const stepMailboxes = async (
     )
   }
 
+  // Only the mailboxes the split actually placed.
+  //
+  // `status = 'active'` mirrors the filter the split sized itself with; without
+  // it this walks every row on the source host, including the 155 reconciled to
+  // `paused` for not having sent in weeks, and recreates them on fresh IPs.
   const inboxes = await db
     .selectFrom('inbox')
     .select(['id', 'email', 'domainId'])
     .where('organizationId', '=', ctx.organizationId)
     .where('serverId', '=', sourceServerId)
+    .where('status', '=', 'active')
     .orderBy('email')
     .execute()
 
   const done = { ...(ctx.assignment.mailboxes ?? {}) }
   let created = 0
   let skipped = 0
+  let unassigned = 0
   const failures: { email: string; error: string }[] = []
 
   for (const inbox of inboxes) {
@@ -389,10 +396,11 @@ export const stepMailboxes = async (
 
     const serverId = domainAssignment[inbox.domainId]
     if (!serverId) {
-      failures.push({
-        email: inbox.email,
-        error: 'domain was not assigned a target server',
-      })
+      // Not a failure. The split deliberately leaves out domains whose
+      // registration has lapsed, so a mailbox on one has nowhere to go and
+      // nothing to do — its domain does not resolve. Counting it as a failure
+      // failed the whole step on 46 mailboxes that were correctly excluded.
+      unassigned += 1
       continue
     }
 
@@ -442,7 +450,15 @@ export const stepMailboxes = async (
     )
   }
 
-  return { created, skipped, total: inboxes.length }
+  return {
+    created,
+    skipped,
+    // Mailboxes on domains the split deliberately left out — expired
+    // registrations. Reported so the number is visible rather than implied by
+    // `created + skipped` not reaching `total`.
+    unassigned,
+    total: inboxes.length,
+  }
 }
 
 /**

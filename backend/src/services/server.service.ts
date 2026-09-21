@@ -2935,7 +2935,14 @@ postconf -e "bounce_queue_lifetime = 1d"
 postconf -e "disable_vrfy_command = yes"
 postconf -e "smtpd_helo_required = yes"
 # Default banner advertises "Postfix (Ubuntu)" and the OS build.
-postconf -e "smtpd_banner = \$myhostname ESMTP"
+#
+# Single-quoted so bash leaves \$myhostname alone: it is Postfix's own variable
+# syntax, to be resolved by Postfix at runtime, not a shell variable. In double
+# quotes bash expands it, finds nothing, and — because this script runs under
+# \`set -u\` — aborts on the spot. Everything below this line then silently never
+# ran, which is why hosts bootstrapped through this path were missing their
+# OpenDKIM canonicalization while the step still reported success.
+postconf -e 'smtpd_banner = $myhostname ESMTP'
 # Surface TLS negotiation results so outbound TLS failures are visible.
 postconf -e "smtp_tls_loglevel = 1"
 postconf -e "smtp_tls_note_starttls_offer = yes"

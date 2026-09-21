@@ -49,7 +49,8 @@
     "cli:send-telemetry": "tsx cli/send-telemetry.ts",
     "cli:score-mail-config": "tsx cli/score-mail-config.ts",
     "cli:backup-dkim-keys": "tsx cli/backup-dkim-keys.ts",
-    "cli:reconcile-alerts": "tsx cli/reconcile-alerts.ts"
+    "cli:reconcile-alerts": "tsx cli/reconcile-alerts.ts",
+    "cli:apply-mail-config": "tsx cli/apply-mail-config.ts"
   },
   "keywords": [],
   "author": "",

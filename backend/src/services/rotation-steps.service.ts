@@ -244,7 +244,9 @@ export const stepSplit = async (ctx: RotationContext): Promise<StepOutput> => {
   const domains = allDomains.filter((d) => d.riskLevel !== 'expired')
 
   if (domains.length === 0) {
-    throw new Error('No deliverable domains found on the source server to split')
+    throw new Error(
+      'No deliverable domains found on the source server to split',
+    )
   }
 
   // Only mailboxes that are actually sending.

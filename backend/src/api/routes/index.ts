@@ -16,6 +16,7 @@ import unsubscribesRoutes from './unsubscribes'
 import campaignsRoutes from './campaigns'
 import serversRoutes from './servers'
 import infrastructureRoutes from './infrastructure'
+import publicApiRoutes from './public-api'
 
 const router = Router()
 
@@ -40,6 +41,10 @@ router.use('/unsubscribes', unsubscribesRoutes)
 router.use('/campaigns', campaignsRoutes)
 router.use('/infrastructure', infrastructureRoutes)
 router.use('/infrastructure', serversRoutes)
+
+// API-key authenticated surface for programmatic use. Mounted last so it never
+// shadows a session-authenticated route above it.
+router.use('/public', publicApiRoutes)
 
 // Sentry test route - only available in development
 if (process.env.NODE_ENV === 'development') {

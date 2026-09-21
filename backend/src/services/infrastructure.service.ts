@@ -1,3 +1,8 @@
+import {
+  filterBuildablePlacements,
+  MAIL_SERVER_MINIMUM,
+  resolveBuildableServerType,
+} from '@/services/hetzner-capacity.service'
 import { config } from '@/config'
 import * as cloudflare from '@/integrations/cloudflare.integration'
 import * as contabo from '@/integrations/contabo.integration'
@@ -423,7 +428,7 @@ async function resolveProviderById(organizationId: string, providerId: string) {
   return provider ? withSettingsSource(provider) : undefined
 }
 
-async function resolveActiveProvider(
+export async function resolveActiveProvider(
   organizationId: string,
   providerName: InfrastructureProviderName,
 ) {
@@ -2732,10 +2737,61 @@ export const provisionHetznerMailServer = async (
       data.clientId,
     )
 
-    const placementAttempts = buildHetznerPlacementAttempts(
+    const requestedAttempts = buildHetznerPlacementAttempts(
       serverType,
       location,
     )
+
+    // Drop combinations Hetzner will refuse before spending an attempt on
+    // them. Both configured mail types are affected on this account: cax11 is
+    // ARM, which is refused outright, and cx33 is not in any allowed
+    // location's availability list. Without this the loop exhausts every
+    // attempt on 422s and reports it as capacity.
+    const { viable, rejected } = await filterBuildablePlacements(
+      apiKey,
+      requestedAttempts,
+    )
+
+    if (rejected.length > 0) {
+      logger.warn(
+        { rejected, organizationId: data.organizationId },
+        'Skipping Hetzner placements that cannot be built on this account',
+      )
+    }
+
+    let placementAttempts = viable
+
+    if (placementAttempts.length === 0) {
+      // Nothing configured is buildable. Rather than fail with a misleading
+      // capacity message, fall back to whatever this account can actually
+      // build in the allowed locations.
+      const allowedLocations =
+        getAllowedHetznerLocationsForServerType(serverType)
+      const fallbackType = await resolveBuildableServerType(
+        apiKey,
+        [allowedLocations[0]],
+        undefined,
+        MAIL_SERVER_MINIMUM,
+      )
+
+      logger.warn(
+        {
+          requested: serverType,
+          fallbackType,
+          organizationId: data.organizationId,
+        },
+        'No configured mail server type is buildable; falling back to the cheapest that is',
+      )
+
+      placementAttempts = [
+        {
+          serverType: fallbackType as HetznerMailServerType,
+          primaryLocation: allowedLocations[0],
+          locationAttempts: [allowedLocations[0]],
+        },
+      ]
+    }
+
     const placementErrors: string[] = []
     let provisionedLocation = location
     let provisionedServerType = serverType

@@ -76,6 +76,27 @@ const run = async () => {
       ])
       .where('receivedAt', '>=', cutoff)
       .where('direction', '=', 'inbound')
+      // Skip anything already backfilled.
+      //
+      // Without this the CLI is not safe to run twice: it walks `inbound_email`
+      // and inserts a `bounce_log` row per DSN with no check that one already
+      // exists, so a second run over the same window silently doubles every
+      // historical bounce — and bounce rate is the number the sending guard
+      // blocks on. `backfilledFrom` has been written since the first version,
+      // so the guard costs nothing and needs no new column.
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom('bounce_log')
+              .select(sql`1`.as('one'))
+              .whereRef(
+                sql`"bounce_log"."metadata"->>'backfilledFrom'`,
+                '=',
+                'inbound_email.id',
+              ),
+          ),
+        ),
+      )
       .orderBy('id')
       .limit(BATCH_SIZE)
 

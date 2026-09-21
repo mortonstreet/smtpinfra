@@ -19,6 +19,7 @@ import AddDomainModal from '@/components/servers/AddDomainModal'
 import BulkImportDomainsModal from '@/components/servers/BulkImportDomainsModal'
 import DnsRecordsModal from '@/components/servers/DnsRecordsModal'
 import PorkbunDomainSyncModal from '@/components/servers/PorkbunDomainSyncModal'
+import DomainRenewalsPanel from '@/components/domains/DomainRenewalsPanel'
 import {
   getDomainDnsStatusSummary,
   parseDomainDnsStatus,
@@ -568,6 +569,8 @@ export default function DomainsPage() {
             </button>
           </div>
         </div>
+
+        <DomainRenewalsPanel />
 
         <div className="mb-4 grid gap-3 lg:grid-cols-[minmax(220px,1fr)_240px_240px_auto]">
           <div className="relative">

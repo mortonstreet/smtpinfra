@@ -39,6 +39,8 @@ export enum ReputationEventType {
   CHECK_IP_BLACKLIST = 'checkIpBlacklist',
   CHECK_DOMAIN_DNS = 'checkDomainDns',
   CHECK_ALL_DOMAIN_DNS = 'checkAllDomainDns',
+  SYNC_DOMAIN_REGISTRATIONS = 'syncDomainRegistrations',
+  INGEST_RBL_RESULTS = 'ingestRblResults',
   RECORD_DELIVERABILITY_SNAPSHOT = 'recordDeliverabilitySnapshot',
   SYNC_WARMUP_STATS = 'syncWarmupStats',
   SYNC_ALL_WARMUP_STATS = 'syncAllWarmupStats',
@@ -128,6 +130,28 @@ export interface DailyRblReputationDigestEvent {
   organizationId?: string
 }
 
+/**
+ * Pull registrar expiry/renewal state for every domain in an account.
+ *
+ * `organizationId` omitted means every organization that has a registrar
+ * configured — which is what the nightly sweep passes.
+ */
+export interface SyncDomainRegistrationsEvent {
+  type: ReputationEventType.SYNC_DOMAIN_REGISTRATIONS
+  organizationId?: string
+}
+
+/**
+ * Pull the Python monitor's zone results into listings, alerts and IP status.
+ *
+ * Separate from `CHECK_ALL_BLACKLISTS`, which runs the five-zone Node checker.
+ * This one reads what the 47-zone Python scanner already wrote.
+ */
+export interface IngestRblResultsEvent {
+  type: ReputationEventType.INGEST_RBL_RESULTS
+  organizationId?: string
+}
+
 export type ReputationEvent =
   | CheckAllBlacklistsEvent
   | CheckIpBlacklistEvent
@@ -141,6 +165,8 @@ export type ReputationEvent =
   | RegisterSmartleadInboxesEvent
   | CalculateReputationScoresEvent
   | DailyRblReputationDigestEvent
+  | SyncDomainRegistrationsEvent
+  | IngestRblResultsEvent
 
 // IMAP Sync Events
 export enum ImapSyncEventType {

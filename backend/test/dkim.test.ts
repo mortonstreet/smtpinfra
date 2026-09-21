@@ -19,7 +19,10 @@ import { dkimRecord, txtRecord } from '@/integrations/powerdns.integration'
 const realKey = (bits: 1024 | 2048): string =>
   generateKeyPairSync('rsa', {
     modulusLength: bits,
-    publicKeyEncoding: { type: 'spki', format: 'der' },
+    // `as const` so TS resolves the DER overload, which is what returns a
+    // Buffer. Without it the union collapses and the call matches 'x448'.
+    publicKeyEncoding: { type: 'spki' as const, format: 'der' as const },
+    privateKeyEncoding: { type: 'pkcs8' as const, format: 'der' as const },
   }).publicKey.toString('base64')
 
 /** Reproduce opendkim-genkey's BIND output, chunked at 255 bytes like the real tool. */
@@ -119,6 +122,6 @@ describe('txtRecord chunking', () => {
       ) ?? []
 
     expect(chunks).toHaveLength(1)
-    expect(chunks[0].slice(1, -1)).toBe(value)
+    expect(chunks[0]?.slice(1, -1)).toBe(value)
   })
 })

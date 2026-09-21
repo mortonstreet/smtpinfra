@@ -13,18 +13,12 @@ import {
   DailyRblReputationDigestEvent,
 } from '@/types/queues'
 import { config } from '@/config'
+import { buildQueueConnection } from '@/queues/connection'
 
 export const reputationQueue = new Queue<ReputationEvent>(
   QueueName.REPUTATION,
   {
-    connection: {
-      url: config.redis.url,
-      ...(config.redis.useTLS && {
-        tls: {
-          rejectUnauthorized: false,
-        },
-      }),
-    },
+    connection: buildQueueConnection(),
   },
 )
 
@@ -236,6 +230,51 @@ export const scheduleRecurringDomainDnsCheck = async () => {
     {
       repeat: { pattern: '30 */6 * * *' },
       jobId: 'recurring-domain-dns-check',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/**
+ * Pull registrar expiry state for every account, daily at 06:20 UTC.
+ *
+ * Daily rather than hourly because a renewal date moves once a year, and the
+ * useful signal is "it is 14 days out", not "it is 14 days out, again, 23 more
+ * times today". Scheduled after the DNS sweep so an operator looking at a
+ * domain that just started failing SPF/DKIM/DMARC can see, on the same screen,
+ * whether the registration lapsed — which is what it meant on 2026-09-10 and
+ * took eleven days to work out.
+ */
+export const scheduleDailyDomainRegistrationSync = async () => {
+  await reputationQueue.add(
+    ReputationEventType.SYNC_DOMAIN_REGISTRATIONS,
+    { type: ReputationEventType.SYNC_DOMAIN_REGISTRATIONS },
+    {
+      repeat: { pattern: '20 6 * * *' },
+      jobId: 'recurring-domain-registration-sync',
+      removeOnComplete: 10,
+      removeOnFail: 5,
+    },
+  )
+}
+
+/**
+ * Pull the monitor's zone results into listings and alerts, every 30 minutes.
+ *
+ * Reads what the Python scanner already wrote rather than querying any
+ * blocklist itself, so it is cheap and can run often. Thirty minutes is chosen
+ * against how fast a listing matters, not how fast one appears: a tier-1
+ * listing is blocking mail from the moment it exists, and the value is in
+ * noticing within the hour rather than at the next daily digest.
+ */
+export const scheduleRblResultIngest = async () => {
+  await reputationQueue.add(
+    ReputationEventType.INGEST_RBL_RESULTS,
+    { type: ReputationEventType.INGEST_RBL_RESULTS },
+    {
+      repeat: { pattern: '*/30 * * * *' },
+      jobId: 'recurring-rbl-result-ingest',
       removeOnComplete: 10,
       removeOnFail: 5,
     },

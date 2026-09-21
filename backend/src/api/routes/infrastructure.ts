@@ -12,6 +12,9 @@ import {
   EnsureClientDnsNamespaceRequestSchema,
   GetProvisioningJobRequestSchema,
   ListPorkbunDomainsRequestSchema,
+  ListDomainRegistrationsRequestSchema,
+  GetDomainRegistrationSummaryRequestSchema,
+  SyncDomainRegistrationsRequestSchema,
   ListDnsTargetsRequestSchema,
   ListInfrastructureProvidersRequestSchema,
   ProvisionMailServerRequestSchema,
@@ -28,6 +31,9 @@ import {
   ensureClientDnsNamespaceController,
   getProvisioningJobController,
   listPorkbunDomainsController,
+  listDomainRegistrationsController,
+  getDomainRegistrationSummaryController,
+  syncDomainRegistrationsController,
   listDnsTargetsController,
   listInfrastructureProvidersController,
   listProvisioningJobsController,
@@ -70,6 +76,32 @@ router.get(
   validateAndMerge(ListPorkbunDomainsRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(listPorkbunDomainsController),
+)
+
+// Registrar expiry / renewal state. Stored rather than fetched live, so these
+// answer instantly and stay right when the registrar API is down.
+router.get(
+  '/:organizationId/domain-registrations',
+  withBetterAuth,
+  validateAndMerge(ListDomainRegistrationsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(listDomainRegistrationsController),
+)
+
+router.get(
+  '/:organizationId/domain-registrations/summary',
+  withBetterAuth,
+  validateAndMerge(GetDomainRegistrationSummaryRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(getDomainRegistrationSummaryController),
+)
+
+router.post(
+  '/:organizationId/domain-registrations/sync',
+  withBetterAuth,
+  validateAndMerge(SyncDomainRegistrationsRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(syncDomainRegistrationsController),
 )
 
 router.get(

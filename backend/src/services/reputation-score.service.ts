@@ -17,7 +17,10 @@ export const calculateIpReputationScore = (
 
   // Blacklist penalties (most significant factor)
   for (const bl of blacklistStatus) {
-    if (bl.listed) {
+    // `=== true` on purpose: a null is an unanswered lookup, not a clean one.
+    // It must not deduct, and it must not be mistaken for a pass either — see
+    // the coverage model that replaces this scorer.
+    if (bl.listed === true) {
       const provider = BLACKLIST_PROVIDERS.find((p) => p.code === bl.provider)
       if (provider) {
         switch (provider.importance) {

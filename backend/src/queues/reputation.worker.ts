@@ -167,18 +167,34 @@ async function processIpBlacklistCheck(
     checkedAt: new Date(),
   })
 
-  const isBlacklisted = blacklistStatus.some((status) => status.listed)
-  await reputationRepository.updateIpAddressStatus(
-    ipAddressId,
-    isBlacklisted ? 'blacklisted' : 'active',
-    score,
-  )
+  const isBlacklisted = blacklistStatus.some((status) => status.listed === true)
+  // A lookup that errored says nothing. If none of them answered, the only
+  // honest move is to leave the previous status alone — flipping to 'active'
+  // would publish "this IP is clean" on the strength of a DNS timeout, and
+  // 'active' is what the estate reads to decide an IP is safe to send from.
+  const anyAnswered = blacklistStatus.some((status) => status.listed !== null)
+
+  if (anyAnswered) {
+    await reputationRepository.updateIpAddressStatus(
+      ipAddressId,
+      isBlacklisted ? 'blacklisted' : 'active',
+      score,
+    )
+  } else {
+    logger.warn(
+      {
+        ip: ip.address,
+        errors: blacklistStatus.map((s) => `${s.provider}:${s.errorCode}`),
+      },
+      'Every blacklist lookup failed; leaving IP status unchanged',
+    )
+  }
 
   // Check if we need to create an alert
   const severity = blacklistService.getBlacklistSeverity(blacklistStatus)
   if (severity !== 'none') {
     const listedProviders = blacklistStatus
-      .filter((b) => b.listed)
+      .filter((b) => b.listed === true)
       .map((b) => b.provider)
       .join(', ')
 
@@ -202,7 +218,8 @@ async function processIpBlacklistCheck(
     {
       ip: ip.address,
       score,
-      blacklistCount: blacklistStatus.filter((b) => b.listed).length,
+      blacklistCount: blacklistStatus.filter((b) => b.listed === true).length,
+      unansweredCount: blacklistStatus.filter((b) => b.listed === null).length,
     },
     'IP blacklist check completed',
   )
@@ -271,6 +288,125 @@ async function processDomainDnsCheck(organizationId: string, domainId: string) {
  * DKIM keys for five weeks: nothing looked again, and the check that did run
  * only tested for a `v=DKIM1` prefix rather than a key that parses.
  */
+/**
+ * Pull registrar expiry state for each organization that has a registrar set up.
+ *
+ * One organization failing must not stop the rest: a missing or rejected
+ * credential is a per-account problem, and the whole point of this sweep is
+ * that it keeps running unattended for months. A thrown error here would mean
+ * the next renewal goes unwatched for exactly the reason the last one did.
+ */
+/**
+ * Pull the Python monitor's zone results into listings, alerts and IP status.
+ *
+ * Per-organization so one account's missing credentials or odd data cannot stop
+ * the sweep for everyone else.
+ */
+async function processRblResultIngest(organizationId?: string) {
+  const service = await import('@/services/rbl-ingest.service')
+  const wiring = await import('@/services/rbl-ingest.deps')
+
+  // Retire targets we no longer own first, so a decommissioned server cannot
+  // raise a critical alert about an IP that belongs to someone else now.
+  try {
+    const retired = await wiring.deactivateStaleTargets()
+    if (retired.length) {
+      logger.info(
+        { count: retired.length, targets: retired.map((t) => t.value) },
+        'Retired stale monitored targets',
+      )
+    }
+  } catch (err) {
+    logger.error({ err }, 'Failed to retire stale monitored targets')
+  }
+
+  const organizationIds = organizationId
+    ? [organizationId]
+    : (
+        await db
+          .selectFrom('monitored_targets')
+          // The Python service owns this table and uses snake_case, so the
+          // generated types keep the database's own column names here.
+          .select('organization_id')
+          .where('organization_id', 'is not', null)
+          .distinct()
+          .execute()
+      )
+        .map((r) => r.organization_id)
+        .filter((id): id is string => Boolean(id))
+
+  for (const orgId of organizationIds) {
+    try {
+      const summary = await service.ingestRblResults(
+        {
+          store: wiring.defaultStore,
+          alerts: { reconcile: wiring.reconcileListingAlerts },
+          clock: { now: () => new Date() },
+          log: logger,
+        },
+        orgId,
+      )
+
+      if (summary.criticalTargets.length) {
+        logger.warn(
+          { organizationId: orgId, targets: summary.criticalTargets },
+          'Tier-1 blocklist listings are open',
+        )
+      }
+    } catch (err) {
+      logger.error(
+        { err, organizationId: orgId },
+        'RBL ingest failed for organization',
+      )
+    }
+  }
+}
+
+async function processDomainRegistrationSync(organizationId?: string) {
+  const service = await import('@/services/domain-registration.service')
+  const wiring = await import('@/services/domain-registration.deps')
+
+  const organizationIds = organizationId
+    ? [organizationId]
+    : (
+        await db
+          .selectFrom('infrastructure_provider')
+          .select('organizationId')
+          .where('provider', '=', 'porkbun')
+          .where('isActive', '=', true)
+          .distinct()
+          .execute()
+      ).map((row) => row.organizationId)
+
+  if (!organizationIds.length) {
+    logger.info('No organizations with a registrar configured; skipping sync')
+    return
+  }
+
+  for (const orgId of organizationIds) {
+    try {
+      const deps = await wiring.createDomainRegistrationDeps(orgId)
+      const result = await service.syncRegistrations(deps, orgId)
+
+      logger.info(
+        {
+          organizationId: orgId,
+          fetched: result.fetched,
+          expired: result.byRisk.expired,
+          critical: result.byRisk.critical,
+          alertsRaised: result.alertsRaised,
+        },
+        'Domain registration sync complete',
+      )
+    } catch (error) {
+      logger.error(
+        { organizationId: orgId, err: error },
+        'Domain registration sync failed for organization',
+      )
+    }
+  }
+}
+
 async function processAllDomainDnsChecks(organizationId?: string) {
   const domains = await db
     .selectFrom('domain')
@@ -398,6 +534,14 @@ export class ReputationWorker {
 
               case ReputationEventType.CHECK_ALL_DOMAIN_DNS:
                 await processAllDomainDnsChecks(job.data.organizationId)
+                break
+
+              case ReputationEventType.SYNC_DOMAIN_REGISTRATIONS:
+                await processDomainRegistrationSync(job.data.organizationId)
+                break
+
+              case ReputationEventType.INGEST_RBL_RESULTS:
+                await processRblResultIngest(job.data.organizationId)
                 break
 
               case ReputationEventType.CHECK_DOMAIN_DNS:

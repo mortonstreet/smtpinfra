@@ -109,6 +109,56 @@ export const ListPorkbunDomainsRequestSchema = z.object({
   limit: z.coerce.number().int().min(1).max(1000).default(500),
 })
 
+/**
+ * Registrar expiry/renewal state. `riskLevels` filters to what needs acting on;
+ * omitted returns the whole account, including domains the platform does not
+ * send from — those expire too.
+ */
+export const ListDomainRegistrationsRequestSchema = z.object({
+  organizationId: z.string(),
+  riskLevels: z
+    .union([
+      z.array(z.enum(['expired', 'critical', 'warning', 'ok', 'unknown'])),
+      z
+        .string()
+        .transform((v) =>
+          v
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        )
+        .pipe(
+          z.array(z.enum(['expired', 'critical', 'warning', 'ok', 'unknown'])),
+        ),
+    ])
+    .optional(),
+  registrar: z.string().trim().optional(),
+  /**
+   * Defaults to the operational estate. Pass false to see the parked names the
+   * registrar also holds — they are stored, just not alerted on.
+   */
+  inScope: z
+    .union([
+      z.boolean(),
+      z.enum(['true', 'false']).transform((v) => v === 'true'),
+    ])
+    .optional(),
+})
+
+export const GetDomainRegistrationSummaryRequestSchema = z.object({
+  organizationId: z.string(),
+})
+
+/**
+ * Trigger a sync on demand. `nameservers` costs one registrar call per domain,
+ * so it is opt-in rather than the default.
+ */
+export const SyncDomainRegistrationsRequestSchema = z.object({
+  organizationId: z.string(),
+  nameservers: z.coerce.boolean().optional(),
+  raiseAlerts: z.coerce.boolean().optional(),
+})
+
 export const ListDnsTargetsRequestSchema = z.object({
   organizationId: z.string(),
 })
@@ -250,6 +300,15 @@ export type VerifyInfrastructureProviderRequest = z.infer<
 >
 export type ListPorkbunDomainsRequest = z.infer<
   typeof ListPorkbunDomainsRequestSchema
+>
+export type ListDomainRegistrationsRequest = z.infer<
+  typeof ListDomainRegistrationsRequestSchema
+>
+export type GetDomainRegistrationSummaryRequest = z.infer<
+  typeof GetDomainRegistrationSummaryRequestSchema
+>
+export type SyncDomainRegistrationsRequest = z.infer<
+  typeof SyncDomainRegistrationsRequestSchema
 >
 export type ListDnsTargetsRequest = z.infer<typeof ListDnsTargetsRequestSchema>
 export type UpsertDnsTargetRequest = z.infer<

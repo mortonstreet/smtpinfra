@@ -451,6 +451,24 @@ export const logBounce = async (
     bounceCode?: string
     bounceMessage?: string
     recipientEmail: string
+    /**
+     * Receiver, reason and reputation scope, as classified by
+     * `bounce-classification.service`.
+     *
+     * This parameter was missing, and that omission was the whole bug.
+     * `createBounceLog` has always accepted `metadata` — it takes
+     * `Omit<InsertDBBounceLog, 'id'>` — so the hand-written type here was the
+     * only thing discarding it, silently, on the one path that writes bounces
+     * in production.
+     *
+     * Three services group by `metadata->>'receiver'` and `->>'reason'`
+     * (`infrastructure-alert.service.ts`, `bounce-attribution.service.ts`), so
+     * every per-provider bounce figure read zero while a third of outbound was
+     * being rejected. The only writer that ever populated it was the one-shot
+     * backfill CLI, which is why historical charts looked right and live ones
+     * did not.
+     */
+    metadata?: Record<string, unknown>
   },
 ) => {
   return createBounceLog({

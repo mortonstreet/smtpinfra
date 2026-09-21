@@ -5,17 +5,10 @@ import {
   QueueName,
   SyncInboxEvent,
 } from '@/types/queues'
-import { config } from '@/config'
+import { buildQueueConnection } from '@/queues/connection'
 
 export const imapSyncQueue = new Queue<ImapSyncEvent>(QueueName.IMAP_SYNC, {
-  connection: {
-    url: config.redis.url,
-    ...(config.redis.useTLS && {
-      tls: {
-        rejectUnauthorized: false,
-      },
-    }),
-  },
+  connection: buildQueueConnection(),
 })
 
 /**

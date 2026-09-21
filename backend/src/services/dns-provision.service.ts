@@ -158,7 +158,12 @@ const buildSpfValue = (ips: string[]) => {
     .map((ip) => `${ip.includes(':') ? 'ip6' : 'ip4'}:${ip}`)
     .join(' ')
 
-  return `v=spf1 ${mechanisms} ~all`
+  // Must match what powerdns.spfRecord actually publishes, which is -all.
+  // This value is only what gets reported back to the caller, so a mismatch
+  // does not break mail — it does something subtler and worse: every audit and
+  // dashboard shows a softfail policy while DNS serves a hardfail, so the one
+  // place anybody looks to check SPF is the one place it is wrong.
+  return `v=spf1 ${mechanisms} -all`
 }
 
 async function resolveAdvertisedNameservers(
@@ -461,7 +466,34 @@ async function generateDkimKeys(
   target: SshTarget,
   domain: string,
   selector: string,
-): Promise<{ publicKey: string | null; error?: string }> {
+): Promise<{ publicKey: string | null; error?: string; reused?: boolean }> {
+  // Reuse an existing key rather than minting a new one.
+  //
+  // opendkim-genkey overwrites by default, and this function is called more
+  // than once per domain during a rotation — once to publish authentication
+  // ahead of traffic, once again at cutover. Regenerating each time rotates
+  // the key underneath a domain for no reason, and any message signed with the
+  // previous key that is still in flight when the new one is published fails
+  // DKIM at the receiver.
+  //
+  // The existing key is only reused if it actually parses. A key that does not
+  // is worse than no key, and this estate ran for months on 90 that did not.
+  const existing = await execSsh(
+    target,
+    `sudo cat /etc/opendkim/keys/${domain}/${selector}.txt 2>/dev/null`,
+  )
+
+  if (existing.code === 0) {
+    const publicKey = extractDkimPublicKey(existing.stdout)
+    if (publicKey) {
+      return { publicKey, reused: true }
+    }
+    logger.warn(
+      { domain, selector },
+      'Existing DKIM key does not parse; regenerating it',
+    )
+  }
+
   // Create key directory and generate keys
   const genCmd = [
     `sudo mkdir -p /etc/opendkim/keys/${domain}`,
@@ -729,6 +761,23 @@ async function verifyPublishedDkim(
  *
  * Each step is independent and logged. Failures in one step don't block others.
  */
+export interface ProvisionDomainOptions {
+  /**
+   * Whether to publish the records that actually move mail — A, AAAA and MX.
+   *
+   * During a rotation these must lag the rest. Authentication records are
+   * additive and safe to publish early: a domain can carry the new server's
+   * DKIM key and an SPF covering both IPs while its MX still points at the old
+   * server, and nothing about live delivery changes. Publishing MX is the
+   * moment traffic moves, so it is a separate, gated decision rather than a
+   * side effect of preparing the zone.
+   *
+   * Defaults to true, so every existing caller keeps publishing a complete
+   * zone exactly as before.
+   */
+  publishTraffic?: boolean
+}
+
 export async function provisionDomain(
   organizationId: string,
   serverId: string,
@@ -736,7 +785,9 @@ export async function provisionDomain(
   allServerIps?: string[],
   clientId?: string | null,
   primaryDomain?: string | null,
+  options: ProvisionDomainOptions = {},
 ): Promise<ProvisionResult> {
+  const publishTraffic = options.publishTraffic !== false
   const selector = 'default'
   const steps: StepResult[] = []
   let dkimPublicKey: string | null = null
@@ -869,9 +920,18 @@ export async function provisionDomain(
       zoneSerial,
     ),
   )
-  const filteredRrsets = dkimPublicKey
+  const withoutDkim = dkimPublicKey
     ? rrsets
     : rrsets.filter((rs) => !rs.name.includes('_domainkey'))
+
+  // Hold back the records that carry mail when staging. SPF still lists every
+  // IP in `allServerIps`, so the old server stays authorized to send for this
+  // domain right through the transition and the drain that follows.
+  const filteredRrsets = publishTraffic
+    ? withoutDkim
+    : withoutDkim.filter(
+        (rs) => !['A', 'AAAA', 'MX'].includes(String(rs.type).toUpperCase()),
+      )
   const powerDnsSteps = await publishZoneToPowerDnsTargets(
     domainName,
     filteredRrsets,

@@ -8,6 +8,7 @@
  */
 
 import logger from '@/lib/logger'
+import { defaultHttpClient, type HttpClient } from '@/lib/http'
 
 const SMARTLEAD_BASE = 'https://server.smartlead.ai/api/v1'
 const SMARTLEAD_REQUESTS_PER_MINUTE = 60
@@ -196,13 +197,19 @@ type SmartleadEmailAccountsResponse =
  */
 export async function verifyApiKey(
   apiKey: string,
+  http: HttpClient = defaultHttpClient,
 ): Promise<{ valid: boolean; message: string }> {
   try {
     // Use the email-accounts endpoint (limit=1) as a lightweight auth check —
     // this is a known-good endpoint that returns 401 for invalid keys.
-    await apiRequest<unknown>(apiKey, '/email-accounts?limit=1&offset=0', {
-      method: 'GET',
-    })
+    await apiRequest<unknown>(
+      apiKey,
+      '/email-accounts?limit=1&offset=0',
+      {
+        method: 'GET',
+      },
+      http,
+    )
     return { valid: true, message: 'Smartlead API key is valid' }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -222,14 +229,24 @@ async function apiRequest<T>(
   apiKey: string,
   path: string,
   options: RequestInit = {},
+  http: HttpClient = defaultHttpClient,
 ): Promise<T> {
   const url = `${SMARTLEAD_BASE}${path}${path.includes('?') ? '&' : '?'}api_key=${apiKey}`
 
+  // The pacer exists to keep us under Smartlead's 60/min, and it does that by
+  // serialising every call for this key a second apart. Against an injected
+  // transport there is no remote to be polite to, and the queue is pure cost:
+  // a campaign launch makes about a dozen calls, so a suite that exercises one
+  // would spend a dozen seconds asleep and time out. Pace the real remote only.
+  const paced = http === defaultHttpClient
+
   for (let attempt = 0; attempt <= SMARTLEAD_MAX_RETRIES; attempt += 1) {
-    const release = await waitForSmartleadRateLimitSlot(apiKey)
+    const release = paced
+      ? await waitForSmartleadRateLimitSlot(apiKey)
+      : () => {}
 
     try {
-      const response = await fetch(url, {
+      const response = await http(url, {
         ...options,
         headers: {
           'Content-Type': 'application/json',
@@ -322,12 +339,15 @@ function getEmailAccountId(
 export async function listEmailAccounts(
   apiKey: string,
   options: { limit?: number; offset?: number } = {},
+  http: HttpClient = defaultHttpClient,
 ): Promise<SmartleadEmailAccount[]> {
   const limit = Math.min(100, Math.max(1, options.limit ?? 100))
   const offset = Math.max(0, options.offset ?? 0)
   const result = await apiRequest<SmartleadEmailAccountsResponse>(
     apiKey,
     `/email-accounts?limit=${limit}&offset=${offset}`,
+    {},
+    http,
   )
   if (Array.isArray(result)) return result
   return result?.data ?? result?.email_accounts ?? result?.accounts ?? []
@@ -338,12 +358,13 @@ export async function listEmailAccounts(
  */
 export async function listAllEmailAccounts(
   apiKey: string,
+  http: HttpClient = defaultHttpClient,
 ): Promise<SmartleadEmailAccount[]> {
   const limit = 100
   const accounts: SmartleadEmailAccount[] = []
 
   for (let offset = 0; ; offset += limit) {
-    const page = await listEmailAccounts(apiKey, { limit, offset })
+    const page = await listEmailAccounts(apiKey, { limit, offset }, http)
     accounts.push(...page)
     if (page.length < limit) break
   }
@@ -511,6 +532,55 @@ export async function upsertEmailAccount(
  * Enable warmup for a Smartlead email account.
  * All four fields are required by the Smartlead API.
  */
+/**
+ * Move an existing Smartlead account to a different mail server.
+ *
+ * Deliberately a separate call from `upsertEmailAccount`, which is shaped for
+ * standing up a brand-new mailbox and sends a full payload including warmup
+ * settings and daily limits.
+ *
+ * During an IP rotation we must NOT delete and recreate accounts. Recreating
+ * resets every mailbox's warmup history to zero on the same day, drops the
+ * account id that campaign assignments reference, and breaks reply threading.
+ * That same-day cold start across a whole estate is exactly what burned
+ * 46.224.61.102 in five days. Repointing changes the host and nothing else.
+ */
+export async function repointEmailAccount(
+  apiKey: string,
+  opts: {
+    accountId: number
+    email: string
+    smtpHost: string
+    imapHost?: string
+    smtpPort?: number
+    imapPort?: number
+  },
+): Promise<number> {
+  const payload: Record<string, unknown> = {
+    id: opts.accountId,
+    from_email: opts.email,
+    smtp_host: opts.smtpHost,
+    smtp_port: opts.smtpPort ?? 587,
+    imap_host: opts.imapHost ?? opts.smtpHost,
+    imap_port: opts.imapPort ?? 993,
+  }
+
+  const result = await apiRequest<SmartleadSaveEmailAccountResponse>(
+    apiKey,
+    '/email-accounts/save',
+    { method: 'POST', body: JSON.stringify(payload) },
+  )
+
+  const id = result?.email_account?.id ?? result?.id ?? opts.accountId
+
+  logger.info(
+    { email: opts.email, accountId: id, smtpHost: opts.smtpHost },
+    'Smartlead: repointed email account to new mail server',
+  )
+
+  return id
+}
+
 export async function enableWarmup(
   apiKey: string,
   accountId: number,
@@ -667,12 +737,14 @@ export async function createCampaign(
     /** Stop emailing a lead when they reply (default true) */
     stopOnReply?: boolean
   },
+  http: HttpClient = defaultHttpClient,
 ): Promise<number> {
   // Step 1: Create campaign (only name is accepted at creation)
   const result = await apiRequest<{ ok?: boolean; id: number }>(
     apiKey,
     '/campaigns/create',
     { method: 'POST', body: JSON.stringify({ name: opts.name }) },
+    http,
   )
 
   if (!result?.id) {
@@ -686,17 +758,22 @@ export async function createCampaign(
   // Step 2: Configure schedule
   const startH = opts.startHour ?? 8
   const endH = opts.endHour ?? 18
-  await apiRequest(apiKey, `/campaigns/${campaignId}/schedule`, {
-    method: 'POST',
-    body: JSON.stringify({
-      timezone: opts.timezone ?? 'America/New_York',
-      days_of_the_week: [1, 2, 3, 4, 5],
-      start_hour: `${String(startH).padStart(2, '0')}:00`,
-      end_hour: `${String(endH).padStart(2, '0')}:00`,
-      min_time_btw_emails: 24,
-      max_leads_per_day: opts.dailySendingLimit ?? 50,
-    }),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/schedule`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        timezone: opts.timezone ?? 'America/New_York',
+        days_of_the_week: [1, 2, 3, 4, 5],
+        start_hour: `${String(startH).padStart(2, '0')}:00`,
+        end_hour: `${String(endH).padStart(2, '0')}:00`,
+        min_time_btw_emails: 24,
+        max_leads_per_day: opts.dailySendingLimit ?? 50,
+      }),
+    },
+    http,
+  )
 
   // Step 3: Configure tracking + stop settings
   // Note: DONT_EMAIL_OPEN and DONT_LINK_CLICK are the correct enum values per API docs
@@ -704,17 +781,22 @@ export async function createCampaign(
   if (opts.trackOpens === false) trackSettings.push('DONT_EMAIL_OPEN')
   if (opts.trackClicks === false) trackSettings.push('DONT_LINK_CLICK')
 
-  await apiRequest(apiKey, `/campaigns/${campaignId}/settings`, {
-    method: 'POST',
-    body: JSON.stringify({
-      track_settings: trackSettings,
-      stop_lead_settings:
-        opts.stopOnReply !== false ? 'REPLY_TO_AN_EMAIL' : 'NEVER',
-      send_as_plain_text: false,
-      follow_up_percentage: 100,
-      enable_ai_esp_matching: true,
-    }),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/settings`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        track_settings: trackSettings,
+        stop_lead_settings:
+          opts.stopOnReply !== false ? 'REPLY_TO_AN_EMAIL' : 'NEVER',
+        send_as_plain_text: false,
+        follow_up_percentage: 100,
+        enable_ai_esp_matching: true,
+      }),
+    },
+    http,
+  )
 
   logger.info(
     { campaignId, name: opts.name },
@@ -732,6 +814,7 @@ export async function saveCampaignSequences(
   apiKey: string,
   campaignId: number,
   steps: SmartleadSequenceStep[],
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
   const payload = steps.map((step, idx) => ({
     seq_number: idx + 1,
@@ -748,10 +831,15 @@ export async function saveCampaignSequences(
     ],
   }))
 
-  await apiRequest(apiKey, `/campaigns/${campaignId}/sequences`, {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/sequences`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    http,
+  )
 
   logger.info(
     { campaignId, stepCount: steps.length },
@@ -767,12 +855,18 @@ export async function assignEmailAccountsToCampaign(
   apiKey: string,
   campaignId: number,
   accountIds: number[],
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
   for (const email_account_id of accountIds) {
-    await apiRequest(apiKey, `/campaigns/${campaignId}/email-accounts`, {
-      method: 'POST',
-      body: JSON.stringify({ email_account_id }),
-    })
+    await apiRequest(
+      apiKey,
+      `/campaigns/${campaignId}/email-accounts`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ email_account_id }),
+      },
+      http,
+    )
   }
   logger.info(
     { campaignId, accountCount: accountIds.length },
@@ -788,15 +882,21 @@ export async function addLeadsToCampaign(
   apiKey: string,
   campaignId: number,
   leads: SmartleadLead[],
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
   const BATCH_SIZE = 400
 
   for (let i = 0; i < leads.length; i += BATCH_SIZE) {
     const batch = leads.slice(i, i + BATCH_SIZE)
-    await apiRequest(apiKey, `/campaigns/${campaignId}/leads`, {
-      method: 'POST',
-      body: JSON.stringify({ lead_list: batch }),
-    })
+    await apiRequest(
+      apiKey,
+      `/campaigns/${campaignId}/leads`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ lead_list: batch }),
+      },
+      http,
+    )
     logger.info(
       { campaignId, batchStart: i, batchSize: batch.length },
       'Smartlead: leads batch uploaded',
@@ -811,11 +911,17 @@ export async function addLeadsToCampaign(
 export async function startCampaign(
   apiKey: string,
   campaignId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
-  await apiRequest(apiKey, `/campaigns/${campaignId}/status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: 'ACTIVE' }),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'ACTIVE' }),
+    },
+    http,
+  )
   logger.info({ campaignId }, 'Smartlead: campaign started')
 }
 
@@ -826,11 +932,17 @@ export async function startCampaign(
 export async function pauseCampaign(
   apiKey: string,
   campaignId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
-  await apiRequest(apiKey, `/campaigns/${campaignId}/status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: 'PAUSED' }),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'PAUSED' }),
+    },
+    http,
+  )
   logger.info({ campaignId }, 'Smartlead: campaign paused')
 }
 
@@ -841,11 +953,17 @@ export async function pauseCampaign(
 export async function stopCampaign(
   apiKey: string,
   campaignId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
-  await apiRequest(apiKey, `/campaigns/${campaignId}/status`, {
-    method: 'PATCH',
-    body: JSON.stringify({ status: 'STOPPED' }),
-  })
+  await apiRequest(
+    apiKey,
+    `/campaigns/${campaignId}/status`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'STOPPED' }),
+    },
+    http,
+  )
   logger.info({ campaignId }, 'Smartlead: campaign stopped')
 }
 
@@ -855,10 +973,68 @@ export async function stopCampaign(
 export async function getCampaignStats(
   apiKey: string,
   campaignId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<SmartleadCampaignStats> {
   const result = await apiRequest<SmartleadCampaignStats>(
     apiKey,
     `/campaigns/${campaignId}/analytics`,
+    {},
+    http,
   )
   return result
+}
+
+// ============================================
+// Injectable client
+// ============================================
+
+/**
+ * The campaign surface with the API key and transport bound once.
+ *
+ * The free functions above stay exactly as they were — every existing caller
+ * and every worker keeps working untouched. What this adds is a single object
+ * that a service can accept as a parameter, which is what makes the
+ * orchestration testable: pass the real thing in production, pass one built
+ * over `createFakeHttp` in a test, and the service under test cannot tell the
+ * difference because there is nothing global left for it to reach.
+ */
+export interface SmartleadClient {
+  verifyApiKey(): Promise<{ valid: boolean; message: string }>
+  listAllEmailAccounts(): Promise<SmartleadEmailAccount[]>
+  createCampaign(opts: Parameters<typeof createCampaign>[1]): Promise<number>
+  saveCampaignSequences(
+    campaignId: number,
+    steps: SmartleadSequenceStep[],
+  ): Promise<void>
+  assignEmailAccountsToCampaign(
+    campaignId: number,
+    accountIds: number[],
+  ): Promise<void>
+  addLeadsToCampaign(campaignId: number, leads: SmartleadLead[]): Promise<void>
+  startCampaign(campaignId: number): Promise<void>
+  pauseCampaign(campaignId: number): Promise<void>
+  stopCampaign(campaignId: number): Promise<void>
+  getCampaignStats(campaignId: number): Promise<SmartleadCampaignStats>
+}
+
+export function createSmartleadClient(
+  apiKey: string,
+  http: HttpClient = defaultHttpClient,
+): SmartleadClient {
+  return {
+    verifyApiKey: () => verifyApiKey(apiKey, http),
+    listAllEmailAccounts: () => listAllEmailAccounts(apiKey, http),
+    createCampaign: (opts) => createCampaign(apiKey, opts, http),
+    saveCampaignSequences: (campaignId, steps) =>
+      saveCampaignSequences(apiKey, campaignId, steps, http),
+    assignEmailAccountsToCampaign: (campaignId, accountIds) =>
+      assignEmailAccountsToCampaign(apiKey, campaignId, accountIds, http),
+    addLeadsToCampaign: (campaignId, leads) =>
+      addLeadsToCampaign(apiKey, campaignId, leads, http),
+    startCampaign: (campaignId) => startCampaign(apiKey, campaignId, http),
+    pauseCampaign: (campaignId) => pauseCampaign(apiKey, campaignId, http),
+    stopCampaign: (campaignId) => stopCampaign(apiKey, campaignId, http),
+    getCampaignStats: (campaignId) =>
+      getCampaignStats(apiKey, campaignId, http),
+  }
 }

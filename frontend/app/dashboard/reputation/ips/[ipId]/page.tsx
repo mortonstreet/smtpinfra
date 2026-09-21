@@ -178,7 +178,11 @@ function BlacklistEvidenceBadge({ status }: { status?: BlacklistStatus }) {
   }
 
   return (
-    <BlacklistStatusBadge listed={status.listed} provider={status.listType} />
+    <BlacklistStatusBadge
+      listed={status.listed}
+      provider={status.listType}
+      errorReason={status.errorMessage ?? status.errorCode}
+    />
   )
 }
 

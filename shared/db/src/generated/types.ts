@@ -30,6 +30,57 @@ export type ApiKey = {
   expiresAt: Timestamp | null
   createdAt: Generated<Timestamp>
 }
+export type BlacklistEvent = {
+  id: Generated<number>
+  target: string
+  target_type: string | null
+  rbl: string
+  event: string
+  response: string | null
+  detected_at: Generated<Timestamp | null>
+}
+export type BlacklistListing = {
+  id: string
+  organizationId: string
+  /**
+   * 'ip' or 'domain'.
+   */
+  targetType: string
+  target: string
+  /**
+   * Display name, matching `rbl-monitor/checker.py` and `RBL_ZONES`.
+   */
+  zone: string
+  /**
+   * 1 sets `ip_address.status` and pages; 2 warns; 3 is tracked and scored at
+   * zero — UCEPROTECT L2/L3 fire on a neighbour's traffic and the new-domain
+   * lists fire on every domain we register.
+   */
+  severityTier: Generated<number>
+  listedAt: Timestamp
+  /**
+   * Null while listed. Set when the zone actually answered clean — never on a
+   * lookup error, which says nothing about the target.
+   */
+  delistedAt: Timestamp | null
+  lastSeenAt: Timestamp
+  lastResponse: string | null
+  delistUrl: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type BlacklistStatus = {
+  target: string
+  target_type: string | null
+  rbl: string
+  listed: boolean
+  status: Generated<string>
+  response: string | null
+  error: string | null
+  response_time_ms: number | null
+  last_checked: Timestamp
+  first_listed_at: Timestamp | null
+}
 export type BlockListEntry = {
   id: string
   organizationId: string
@@ -195,6 +246,68 @@ export type DomainHealth = {
   checkedAt: Timestamp
   createdAt: Generated<Timestamp>
 }
+export type DomainRegistration = {
+  id: string
+  organizationId: string
+  /**
+   * Normalized: lowercase, no trailing dot.
+   */
+  domain: string
+  registrar: Generated<string>
+  /**
+   * Set when this name is also a sending domain here. Null means the registrar
+   * holds it but the platform does not use it — which is worth seeing, not
+   * worth hiding.
+   */
+  domainId: string | null
+  /**
+   * The registrar's own word, verbatim: ACTIVE, EXPIRED, ...
+   */
+  status: Generated<string>
+  expiresAt: Timestamp | null
+  registeredAt: Timestamp | null
+  /**
+   * Registrar-side configuration. `autoRenew` being true is not a guarantee:
+   * eleven of the thirteen that lapsed had it on and the charge failed anyway,
+   * so it is recorded as a fact to compare against `status`, not as an
+   * assurance.
+   */
+  autoRenew: Generated<boolean>
+  securityLock: Generated<boolean>
+  whoisPrivacy: Generated<boolean>
+  /**
+   * Nameservers as the registrar reports them, and when that was last checked.
+   * Null rather than empty when never synced: the registrar's list endpoint
+   * does not return nameservers, so these come from a separate per-domain call
+   * that the daily sweep does not make. "Not checked" and "none set" must not
+   * look alike.
+   */
+  nameservers: Generated<unknown>
+  nameserversSyncedAt: Timestamp | null
+  labels: Generated<unknown>
+  /**
+   * Whether this platform cares about renewing it. The registrar account holds
+   * parked brands and side projects that expire harmlessly; alerting on those
+   * buries the ones carrying mailboxes. See `classifyScope`.
+   */
+  inScope: Generated<boolean>
+  /**
+   * Why it is in or out, in a few words, so a row can explain itself.
+   */
+  scopeReason: Generated<string>
+  /**
+   * Derived at sync time so a query can filter on it without recomputing:
+   * expired | critical | warning | ok | unknown.
+   */
+  riskLevel: Generated<string>
+  /**
+   * Whole days until expiry at last sync. Negative once lapsed.
+   */
+  daysToExpiry: number | null
+  lastSyncedAt: Timestamp
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Email = {
   id: string
   organizationId: string
@@ -349,6 +462,41 @@ export type InfrastructureProvider = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type IngestMailbox = {
+  id: string
+  organizationId: string
+  address: string
+  /**
+   * dmarc_rua | tlsrpt | fbl | postmaster | abuse
+   */
+  role: string
+  /**
+   * The domain whose reports land here, when the mailbox is per-domain.
+   * Null for a shared collector serving many domains.
+   */
+  domainId: string | null
+  /**
+   * Host that actually holds the mailbox.
+   */
+  serverId: string | null
+  imapHost: string | null
+  imapPort: Generated<number>
+  /**
+   * Encrypted with the platform ENCRYPTION_KEY, unlike `mailbox_auth`'s
+   * Dovecot-verifiable hash — this one has to be replayable to log in.
+   */
+  imapPasswordEncrypted: string | null
+  /**
+   * Poller bookmarks. `lastUid` is per-mailbox and meaningless across a
+   * re-provision, so it resets when the mailbox is recreated.
+   */
+  lastPolledAt: Timestamp | null
+  lastUid: number | null
+  lastError: string | null
+  active: Generated<boolean>
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type Integration = {
   id: string
   organizationId: string
@@ -454,6 +602,17 @@ export type Member = {
   createdAt: Timestamp
   clerkMembershipId: string | null
 }
+export type MonitoredTarget = {
+  id: Generated<number>
+  value: string
+  type: string
+  label: string | null
+  active: Generated<boolean | null>
+  organization_id: string | null
+  client_id: string | null
+  metadata: Generated<unknown | null>
+  created_at: Generated<Timestamp | null>
+}
 export type Notification = {
   id: string
   userId: string
@@ -503,6 +662,12 @@ export type ProvisioningJob = {
   createdAt: Generated<Timestamp>
   updatedAt: Timestamp
 }
+export type RblAlertLog = {
+  id: Generated<number>
+  event_id: number
+  channel: string
+  sent_at: Generated<Timestamp | null>
+}
 export type ReplyDraft = {
   id: string
   organizationId: string
@@ -534,6 +699,66 @@ export type ReputationAlert = {
   acknowledgedAt: Timestamp | null
   createdAt: Generated<Timestamp>
 }
+export type RotationPlan = {
+  id: string
+  organizationId: string
+  /**
+   * proposed | approved | running | awaiting_cutover | draining | complete | failed | rolled_back
+   */
+  status: Generated<string>
+  /**
+   * Why the rotation was proposed, captured at propose time so the decision
+   * can be reviewed later against what was true then.
+   */
+  trigger: Generated<unknown>
+  /**
+   * Servers being replaced, and the ones replacing them.
+   */
+  sourceServerId: string | null
+  targetServerIds: Generated<string[]>
+  /**
+   * Which domains land on which new server.
+   */
+  assignment: Generated<unknown>
+  /**
+   * Guardrails in force for this plan.
+   */
+  constraints: Generated<unknown>
+  approvedBy: string | null
+  approvedAt: Timestamp | null
+  startedAt: Timestamp | null
+  completedAt: Timestamp | null
+  failureReason: string | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
+export type RotationStep = {
+  id: string
+  planId: string
+  /**
+   * Execution order within the plan.
+   */
+  sequence: number
+  /**
+   * provision | bootstrap | preflight | split | mailboxes | dns | cutover |
+   * repoint | drain | warm | retire
+   */
+  step: string
+  /**
+   * pending | running | complete | failed | skipped
+   */
+  status: Generated<string>
+  /**
+   * True when this step cannot be undone once it has run.
+   */
+  irreversible: Generated<boolean>
+  input: Generated<unknown>
+  output: Generated<unknown>
+  error: string | null
+  startedAt: Timestamp | null
+  endedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+}
 export type Sequence = {
   id: string
   campaignId: string
@@ -563,6 +788,12 @@ export type Server = {
   hostname: string
   ipAddress: string
   provider: string | null
+  /**
+   * 'mail' or 'dns'. A DNS host runs PowerDNS and no mail stack at all, so it
+   * cannot be burned by sending. Separating the roles is what stops a
+   * deprovision from taking every domain offline along with the mail.
+   */
+  role: Generated<string>
   status: Generated<string>
   smtpConfig: unknown
   imapConfig: unknown | null
@@ -690,7 +921,11 @@ export type WarmupStats = {
 }
 export type DB = {
   account: Account
+  alert_log: RblAlertLog
   api_key: ApiKey
+  blacklist_events: BlacklistEvent
+  blacklist_listing: BlacklistListing
+  blacklist_status: BlacklistStatus
   block_list_entry: BlockListEntry
   bounce_log: BounceLog
   campaign: Campaign
@@ -705,6 +940,7 @@ export type DB = {
   dns_target: DnsTarget
   domain: Domain
   domain_health: DomainHealth
+  domain_registration: DomainRegistration
   email: Email
   email_send_log: EmailSendLog
   email_thread: EmailThread
@@ -714,6 +950,7 @@ export type DB = {
   inbox_daily_stats: InboxDailyStats
   inbox_issue: InboxIssue
   infrastructure_provider: InfrastructureProvider
+  ingest_mailbox: IngestMailbox
   integration: Integration
   invitation: Invitation
   ip_address: IpAddress
@@ -724,12 +961,15 @@ export type DB = {
   log: Log
   mailbox_auth: MailboxAuth
   member: Member
+  monitored_targets: MonitoredTarget
   notification: Notification
   organization: Organization
   provider_deliverability: ProviderDeliverability
   provisioning_job: ProvisioningJob
   reply_draft: ReplyDraft
   reputation_alert: ReputationAlert
+  rotation_plan: RotationPlan
+  rotation_step: RotationStep
   sequence: Sequence
   sequence_variant: SequenceVariant
   server: Server

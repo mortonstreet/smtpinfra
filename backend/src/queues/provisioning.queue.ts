@@ -5,19 +5,12 @@ import {
   QueueName,
   ProvisionContaboMailServerEvent,
 } from '@/types/queues'
-import { config } from '@/config'
+import { buildQueueConnection } from '@/queues/connection'
 
 export const provisioningQueue = new Queue<ProvisioningEvent>(
   QueueName.PROVISIONING,
   {
-    connection: {
-      url: config.redis.url,
-      ...(config.redis.useTLS && {
-        tls: {
-          rejectUnauthorized: false,
-        },
-      }),
-    },
+    connection: buildQueueConnection(),
   },
 )
 

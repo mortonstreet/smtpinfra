@@ -1,4 +1,5 @@
 import logger from '@/lib/logger'
+import { defaultHttpClient, type HttpClient } from '@/lib/http'
 
 const HETZNER_CLOUD_BASE = 'https://api.hetzner.cloud/v1'
 
@@ -15,6 +16,8 @@ export interface HetznerServer {
   public_net?: {
     ipv4?: HetznerIp
     ipv6?: HetznerIp
+    /** Firewalls currently attached, as the provider reports them. */
+    firewalls?: { id: number; status?: string }[]
   }
   created?: string
 }
@@ -173,6 +176,18 @@ export const MAIL_SERVER_FIREWALL_RULES: HetznerFirewallRule[] = [
   },
 ]
 
+/**
+ * Inbound rules for a mail server that does not serve DNS.
+ *
+ * The full mail ruleset opens 53 because the old topology put the estate's
+ * nameservers on the mail box. A server provisioned with
+ * `provisionNameservers: false` is authoritative for nothing, so 53 is pure
+ * attack surface: PowerDNS is still installed and running from the cloud-init
+ * package list, unconfigured, answering REFUSED to the entire internet.
+ */
+export const MAIL_ONLY_FIREWALL_RULES: HetznerFirewallRule[] =
+  MAIL_SERVER_FIREWALL_RULES.filter((rule) => rule.port !== '53')
+
 function normalizeIps(value: string[] | undefined) {
   return [...(value ?? [])].sort()
 }
@@ -243,8 +258,9 @@ async function apiRequest<T>(
   apiKey: string,
   path: string,
   options: RequestInit = {},
+  http: HttpClient = defaultHttpClient,
 ): Promise<T> {
-  const response = await fetch(`${HETZNER_CLOUD_BASE}${path}`, {
+  const response = await http(`${HETZNER_CLOUD_BASE}${path}`, {
     ...options,
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -276,9 +292,10 @@ async function apiRequest<T>(
 
 export async function verifyApiKey(
   apiKey: string,
+  http: HttpClient = defaultHttpClient,
 ): Promise<{ valid: boolean; message: string }> {
   try {
-    await apiRequest<unknown>(apiKey, '/server_types?per_page=1')
+    await apiRequest<unknown>(apiKey, '/server_types?per_page=1', {}, http)
     return { valid: true, message: 'Hetzner API key is valid' }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -292,11 +309,17 @@ export async function verifyApiKey(
 export async function createServer(
   apiKey: string,
   payload: HetznerCreateServerRequest,
+  http: HttpClient = defaultHttpClient,
 ): Promise<HetznerCreateServerResponse> {
-  return apiRequest<HetznerCreateServerResponse>(apiKey, '/servers', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return apiRequest<HetznerCreateServerResponse>(
+    apiKey,
+    '/servers',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    http,
+  )
 }
 
 export async function getSshKeyPublicKeys(
@@ -366,10 +389,13 @@ export async function changeDnsPtr(
 export async function getServer(
   apiKey: string,
   serverId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<HetznerServer | null> {
   const response = await apiRequest<HetznerServerResponse>(
     apiKey,
     `/servers/${serverId}`,
+    {},
+    http,
   )
 
   return response.server ?? null
@@ -378,10 +404,16 @@ export async function getServer(
 export async function deleteServer(
   apiKey: string,
   serverId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
-  await apiRequest<unknown>(apiKey, `/servers/${serverId}`, {
-    method: 'DELETE',
-  })
+  await apiRequest<unknown>(
+    apiKey,
+    `/servers/${serverId}`,
+    {
+      method: 'DELETE',
+    },
+    http,
+  )
 }
 
 export async function getAction(
@@ -513,6 +545,63 @@ export async function findServerByIpv4(
   return null
 }
 
+/**
+ * Create a firewall with exactly the rules given and attach it to servers.
+ *
+ * Unlike `createMailFirewall` this opens nothing by default. A DNS host built
+ * through the mail helper would briefly carry the mail ruleset — 25, 587, 993
+ * open on a machine that does not send — and depend on a follow-up call to
+ * narrow it. Passing the final rules up front removes that window.
+ */
+export async function createFirewall(
+  apiKey: string,
+  options: {
+    name: string
+    rules: HetznerFirewallRule[]
+    serverIds: number[]
+    purpose: string
+  },
+): Promise<{ id?: number; rules: HetznerFirewallRule[] }> {
+  const response = await apiRequest<{
+    firewall?: { id?: number; rules?: HetznerFirewallRule[] }
+  }>(apiKey, '/firewalls', {
+    method: 'POST',
+    body: JSON.stringify({
+      name: options.name,
+      labels: { managed_by: 'smtpinfra', purpose: options.purpose },
+      rules: options.rules,
+      apply_to: options.serverIds.map((id) => ({
+        type: 'server',
+        server: { id },
+      })),
+    }),
+  })
+
+  return {
+    id: response.firewall?.id,
+    rules: response.firewall?.rules ?? options.rules,
+  }
+}
+
+/**
+ * Find a firewall by exact name.
+ *
+ * Hetzner enforces uniqueness on firewall names, so a leftover from a failed
+ * run is not an inert artifact — it is a permanent block on every retry that
+ * derives the same name.
+ */
+export async function findFirewallByName(
+  apiKey: string,
+  name: string,
+): Promise<HetznerFirewall | null> {
+  const response = await apiRequest<{ firewalls?: HetznerFirewall[] }>(
+    apiKey,
+    `/firewalls?name=${encodeURIComponent(name)}`,
+  )
+
+  return response.firewalls?.find((firewall) => firewall.name === name) ?? null
+}
+
 export async function createMailFirewall(
   apiKey: string,
   name: string,
@@ -556,13 +645,50 @@ export async function createMailFirewall(
       ...(missingRules.length > 0 ? { missingRules } : {}),
     }
   } catch (error) {
-    logger.warn({ error, serverId }, 'Hetzner firewall setup failed')
+    const message =
+      error instanceof Error ? error.message : 'Hetzner firewall setup failed'
+
+    // Firewall names are unique per project, and this name is derived from the
+    // server name, which a rotation generates deterministically (mail-1,
+    // mail-2...). A provisioning failure rolls the *server* back but leaves
+    // its firewall, so the next attempt asks for a name that already exists
+    // and gets 409 — and every attempt after that does too. Left unhandled,
+    // one failed run blocks the plan permanently.
+    //
+    // Adopting the existing firewall is safe because the rules are then set
+    // explicitly rather than assumed: whatever it was left holding, it ends up
+    // holding the mail ruleset and attached to this server.
+    if (
+      message.includes('uniqueness_error') ||
+      message.includes('already used')
+    ) {
+      try {
+        const existing = await findFirewallByName(apiKey, name)
+        if (existing?.id) {
+          await setMailFirewallRules(apiKey, existing.id)
+          await applyFirewallToServer(apiKey, existing.id, serverId)
+
+          logger.info(
+            { serverId, firewallId: existing.id, name },
+            'Adopted an existing Hetzner firewall left by an earlier run',
+          )
+
+          return { id: existing.id, rules: MAIL_SERVER_FIREWALL_RULES }
+        }
+      } catch (adoptError) {
+        logger.warn(
+          { err: adoptError, serverId, name },
+          'Could not adopt the existing Hetzner firewall',
+        )
+      }
+    }
+
+    // `err`, not `error`: pino serializes the former and renders the latter as
+    // an empty object, which is how this failure stayed invisible.
+    logger.warn({ err: error, serverId, name }, 'Hetzner firewall setup failed')
     return {
       rules: MAIL_SERVER_FIREWALL_RULES,
-      warning:
-        error instanceof Error
-          ? error.message
-          : 'Hetzner firewall setup failed',
+      warning: message,
     }
   }
 }
@@ -669,5 +795,38 @@ export async function ensureMailFirewall(
       warning:
         error instanceof Error ? error.message : 'Hetzner firewall sync failed',
     }
+  }
+}
+
+// ============================================
+// Injectable client
+// ============================================
+
+/**
+ * The provisioning calls a spin-up needs, with key and transport bound once.
+ *
+ * Same shape and same reason as `createSmartleadClient`: the free functions are
+ * untouched for existing callers, and a service that takes this object as a
+ * parameter can be run against a fake without a network, without a Hetzner
+ * account, and without creating a server that costs money to forget about.
+ */
+export interface HetznerClient {
+  verifyApiKey(): Promise<{ valid: boolean; message: string }>
+  createServer(
+    payload: HetznerCreateServerRequest,
+  ): Promise<HetznerCreateServerResponse>
+  getServer(serverId: number): Promise<HetznerServer | null>
+  deleteServer(serverId: number): Promise<void>
+}
+
+export function createHetznerClient(
+  apiKey: string,
+  http: HttpClient = defaultHttpClient,
+): HetznerClient {
+  return {
+    verifyApiKey: () => verifyApiKey(apiKey, http),
+    createServer: (payload) => createServer(apiKey, payload, http),
+    getServer: (serverId) => getServer(apiKey, serverId, http),
+    deleteServer: (serverId) => deleteServer(apiKey, serverId, http),
   }
 }

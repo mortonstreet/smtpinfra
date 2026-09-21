@@ -324,6 +324,27 @@ export const ENDPOINTS = {
       const query = params.toString()
       return `/infrastructure/${orgId}/porkbun/domains${query ? `?${query}` : ''}`
     },
+    DOMAIN_REGISTRATIONS: (
+      orgId: string,
+      options?: {
+        riskLevels?: string[]
+        registrar?: string
+        inScope?: boolean
+      },
+    ) => {
+      const params = new URLSearchParams()
+      if (options?.riskLevels?.length)
+        params.set('riskLevels', options.riskLevels.join(','))
+      if (options?.registrar) params.set('registrar', options.registrar)
+      if (options?.inScope !== undefined)
+        params.set('inScope', String(options.inScope))
+      const query = params.toString()
+      return `/infrastructure/${orgId}/domain-registrations${query ? `?${query}` : ''}`
+    },
+    DOMAIN_REGISTRATION_SUMMARY: (orgId: string) =>
+      `/infrastructure/${orgId}/domain-registrations/summary`,
+    SYNC_DOMAIN_REGISTRATIONS: (orgId: string) =>
+      `/infrastructure/${orgId}/domain-registrations/sync`,
     PROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
       `/infrastructure/${orgId}/provision/hetzner-mail-server`,
     DEPROVISION_HETZNER_MAIL_SERVER: (orgId: string) =>
@@ -500,8 +521,11 @@ export const QUERY_KEYS = {
     ['reputation', 'deliverability-audit', orgId] as const,
   deliverabilityTimeseries: (orgId?: string, days?: number) =>
     ['reputation', 'deliverability-timeseries', orgId, days] as const,
-  bounceAttribution: (orgId?: string, receiver?: string | null, hours?: number) =>
-    ['reputation', 'bounce-attribution', orgId, receiver, hours] as const,
+  bounceAttribution: (
+    orgId?: string,
+    receiver?: string | null,
+    hours?: number,
+  ) => ['reputation', 'bounce-attribution', orgId, receiver, hours] as const,
   userAccount: () => ['user', 'account'] as const,
   organizationMembers: (orgId?: string) =>
     ['organization', 'members', orgId] as const,
@@ -694,6 +718,15 @@ export const QUERY_KEYS = {
     filters
       ? (['infrastructure', 'porkbun-domains', orgId, filters] as const)
       : (['infrastructure', 'porkbun-domains', orgId] as const),
+  domainRegistrations: (
+    orgId?: string,
+    filters?: { riskLevels?: string[]; registrar?: string; inScope?: boolean },
+  ) =>
+    filters
+      ? (['infrastructure', 'domain-registrations', orgId, filters] as const)
+      : (['infrastructure', 'domain-registrations', orgId] as const),
+  domainRegistrationSummary: (orgId?: string) =>
+    ['infrastructure', 'domain-registrations', 'summary', orgId] as const,
   provisioningJobs: (
     orgId?: string,
     filters?: {

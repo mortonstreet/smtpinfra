@@ -6,16 +6,21 @@ import type {
   DeprovisionMailServerRequest,
   EnsureClientDnsNamespaceRequest,
   GetProvisioningJobRequest,
+  GetDomainRegistrationSummaryRequest,
   ListDnsTargetsRequest,
+  ListDomainRegistrationsRequest,
   ListInfrastructureProvidersRequest,
   ListPorkbunDomainsRequest,
   ListProvisioningJobsRequest,
   ProvisionHetznerMailServerRequest,
   ProvisionMailServerRequest,
   UpsertDnsTargetRequest,
+  SyncDomainRegistrationsRequest,
   UpsertInfrastructureProviderRequest,
   VerifyInfrastructureProviderRequest,
 } from '@shared/types/src/requests/infrastructure'
+import * as domainRegistrationService from '@/services/domain-registration.service'
+import * as domainRegistrationDeps from '@/services/domain-registration.deps'
 
 export const listInfrastructureProvidersController: AuthRequestHandler<
   ListInfrastructureProvidersRequest
@@ -255,4 +260,80 @@ export const createDeliverabilitySignalController: AuthRequestHandler<
     req.validated,
   )
   return res.status(201).json({ signal })
+}
+
+// ============================================
+// Domain registrations (registrar expiry / renewal state)
+// ============================================
+
+/**
+ * Registrar errors are the caller's problem to fix (missing credentials, a
+ * rejected key), so they come back as 400 with the message rather than a 500
+ * that says nothing.
+ */
+const registrarErrorStatus = (error: unknown) =>
+  error instanceof Error &&
+  /porkbun|registrar|credential|api key|not configured/i.test(error.message)
+    ? 400
+    : null
+
+export const listDomainRegistrationsController: AuthRequestHandler<
+  ListDomainRegistrationsRequest
+> = async (req, res) => {
+  const { organizationId, riskLevels, registrar, inScope } = req.validated
+  const deps = domainRegistrationDeps.createReadOnlyDeps(organizationId)
+
+  const registrations = await domainRegistrationService.listRegistrations(
+    deps,
+    organizationId,
+    // Defaults to the operational estate; `inScope=false` shows the parked names.
+    { riskLevels, registrar, inScope: inScope ?? true },
+  )
+
+  return res.json({ registrations })
+}
+
+export const getDomainRegistrationSummaryController: AuthRequestHandler<
+  GetDomainRegistrationSummaryRequest
+> = async (req, res) => {
+  const { organizationId } = req.validated
+  const deps = domainRegistrationDeps.createReadOnlyDeps(organizationId)
+
+  const summary = await domainRegistrationService.getRegistrationSummary(
+    deps,
+    organizationId,
+  )
+
+  return res.json({ summary })
+}
+
+export const syncDomainRegistrationsController: AuthRequestHandler<
+  SyncDomainRegistrationsRequest
+> = async (req, res) => {
+  const { organizationId, nameservers, raiseAlerts } = req.validated
+
+  try {
+    const deps =
+      await domainRegistrationDeps.createDomainRegistrationDeps(organizationId)
+
+    const result = await domainRegistrationService.syncRegistrations(
+      deps,
+      organizationId,
+      { raiseAlerts: raiseAlerts !== false },
+    )
+
+    const nameserverResult = nameservers
+      ? await domainRegistrationService.syncNameservers(deps, organizationId, {
+          onlyPlatformDomains: true,
+        })
+      : null
+
+    return res.json({ result, nameservers: nameserverResult })
+  } catch (error) {
+    const status = registrarErrorStatus(error)
+    if (status) {
+      return res.status(status).json({ error: (error as Error).message })
+    }
+    throw error
+  }
 }

@@ -471,3 +471,115 @@ export function useProvisioningJob(jobId?: string) {
     },
   })
 }
+
+// ============================================
+// Domain registrations (registrar expiry / renewal state)
+// ============================================
+
+export type DomainRiskLevel =
+  | 'expired'
+  | 'critical'
+  | 'warning'
+  | 'ok'
+  | 'unknown'
+
+export interface DomainRegistration {
+  id: string
+  domain: string
+  registrar: string
+  domainId: string | null
+  status: string
+  expiresAt: string | null
+  registeredAt: string | null
+  autoRenew: boolean
+  securityLock: boolean
+  whoisPrivacy: boolean
+  riskLevel: DomainRiskLevel
+  daysToExpiry: number | null
+  /** Whether this domain's renewal is operational. Parked names are stored but not alerted on. */
+  inScope: boolean
+  scopeReason: string
+  nameservers: string[]
+  nameserversSyncedAt: string | null
+  lastSyncedAt: string
+  inboxCount: number
+}
+
+export interface DomainRegistrationSummary {
+  /** In-scope domains. Every other figure is about these. */
+  total: number
+  /** Everything the registrar holds, parked names included. */
+  totalAtRegistrar: number
+  attachedToPlatform: number
+  byRisk: Record<DomainRiskLevel, number>
+  autoRenewOff: number
+  /** Expired despite auto-renew on — a billing failure, not a settings mistake. */
+  renewalFailures: number
+  mailboxesAtRisk: number
+  nextExpiry: {
+    domain: string
+    expiresAt: string
+    daysToExpiry: number
+  } | null
+  lastSyncedAt: string | null
+}
+
+export function useDomainRegistrations(
+  filters?: {
+    riskLevels?: DomainRiskLevel[]
+    registrar?: string
+    inScope?: boolean
+  },
+  enabled = true,
+) {
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.domainRegistrations(orgId, filters),
+    queryFn: async () => {
+      const result = await get<{ registrations: DomainRegistration[] }>(
+        ENDPOINTS.INFRASTRUCTURE.DOMAIN_REGISTRATIONS(orgId!, filters),
+      )
+      return result.registrations
+    },
+    enabled: !!orgId && enabled,
+  })
+}
+
+export function useDomainRegistrationSummary(enabled = true) {
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useQuery({
+    queryKey: QUERY_KEYS.domainRegistrationSummary(orgId),
+    queryFn: async () => {
+      const result = await get<{ summary: DomainRegistrationSummary }>(
+        ENDPOINTS.INFRASTRUCTURE.DOMAIN_REGISTRATION_SUMMARY(orgId!),
+      )
+      return result.summary
+    },
+    enabled: !!orgId && enabled,
+  })
+}
+
+export function useSyncDomainRegistrations() {
+  const queryClient = useQueryClient()
+  const { data: activeOrganization } = useActiveOrganization()
+  const orgId = activeOrganization?.id
+
+  return useMutation({
+    mutationFn: async (options?: { nameservers?: boolean }) => {
+      if (!orgId) throw new Error('No active organization')
+      return post<{ result: unknown }>(
+        ENDPOINTS.INFRASTRUCTURE.SYNC_DOMAIN_REGISTRATIONS(orgId),
+        { nameservers: options?.nameservers ?? false },
+      )
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({
+        queryKey: ['infrastructure', 'domain-registrations'],
+      })
+    },
+  })
+}

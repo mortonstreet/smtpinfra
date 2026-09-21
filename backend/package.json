@@ -47,7 +47,8 @@
     "cli:bootstrap-rotation-targets": "node_modules/.bin/tsx cli/bootstrap-rotation-targets.ts",
     "cli:ingest-dmarc": "tsx cli/ingest-dmarc.ts",
     "cli:send-telemetry": "tsx cli/send-telemetry.ts",
-    "cli:score-mail-config": "tsx cli/score-mail-config.ts"
+    "cli:score-mail-config": "tsx cli/score-mail-config.ts",
+    "cli:backup-dkim-keys": "tsx cli/backup-dkim-keys.ts"
   },
   "keywords": [],
   "author": "",

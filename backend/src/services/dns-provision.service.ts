@@ -706,6 +706,19 @@ async function reloadServices(target: SshTarget): Promise<StepResult> {
  * negative from a recursive resolver.
  */
 
+/**
+ * The DKIM selector every domain uses.
+ *
+ * It was the literal `'default'` in two places. Named here because selector
+ * *rotation* — publishing a new key under a new selector and retiring the old
+ * one once in-flight mail has drained — is impossible while the value is
+ * hardcoded, and one constant is the smallest step towards it.
+ *
+ * Note this is also why `dkim_key` is keyed on (domain, selector) rather than
+ * domain alone: rotation must be able to hold both keys at once.
+ */
+export const DEFAULT_DKIM_SELECTOR = 'default'
+
 /** An IPv4 literal needs no lookup; a hostname does. */
 export const isIpv4Literal = (value: string): boolean =>
   /^\d{1,3}(\.\d{1,3}){3}$/.test(value.trim())
@@ -851,7 +864,7 @@ export async function provisionDomain(
   options: ProvisionDomainOptions = {},
 ): Promise<ProvisionResult> {
   const publishTraffic = options.publishTraffic !== false
-  const selector = 'default'
+  const selector = DEFAULT_DKIM_SELECTOR
   const steps: StepResult[] = []
   let dkimPublicKey: string | null = null
 
@@ -1164,7 +1177,7 @@ export async function deprovisionDomain(
   }
 
   const { target } = serverInfo
-  const selector = 'default'
+  const selector = DEFAULT_DKIM_SELECTOR
   const powerDnsTargets = await resolvePowerDnsTargets(
     organizationId,
     serverInfo,

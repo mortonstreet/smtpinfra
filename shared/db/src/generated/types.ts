@@ -211,6 +211,37 @@ export type DeliverabilitySignal = {
   occurredAt: Timestamp
   createdAt: Generated<Timestamp>
 }
+export type DkimKey = {
+  id: string
+  organizationId: string
+  domainId: string | null
+  domain: string
+  selector: string
+  /**
+   * Kept beside the private key so a restore can confirm the pair still
+   * matches what DNS publishes before writing to a host. A backup that does
+   * not match the published record is worse than none: restoring it produces
+   * signatures that fail everywhere, silently.
+   */
+  publicKey: string
+  /**
+   * Encrypted with the platform ENCRYPTION_KEY. Reversible by design, unlike
+   * `mailbox_auth`'s Dovecot-verifiable hash — it has to be replayable onto a
+   * rebuilt host.
+   */
+  privateKeyEncrypted: string
+  /**
+   * Null once that server is gone, which is the case this table exists for.
+   */
+  serverId: string | null
+  backedUpAt: Generated<Timestamp>
+  /**
+   * When the published DNS record was last confirmed to match this key.
+   */
+  verifiedAt: Timestamp | null
+  createdAt: Generated<Timestamp>
+  updatedAt: Timestamp
+}
 export type DmarcReport = {
   id: string
   organizationId: string
@@ -1081,6 +1112,7 @@ export type DB = {
   credit_transaction: CreditTransaction
   csv_import: CsvImport
   deliverability_signal: DeliverabilitySignal
+  dkim_key: DkimKey
   dmarc_report: DmarcReport
   dmarc_report_record: DmarcReportRecord
   dns_target: DnsTarget

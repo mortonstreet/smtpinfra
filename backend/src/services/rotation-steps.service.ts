@@ -220,23 +220,46 @@ export const stepSplit = async (ctx: RotationContext): Promise<StepOutput> => {
   const sourceServerId = requireSource(ctx)
   const servers = await targetServers(ctx)
 
-  const domains = await db
+  // Domains whose registration has lapsed are excluded.
+  //
+  // A domain on registrar hold has no MX, SPF, DKIM or DMARC — nothing can
+  // route mail to it and nothing it sends can authenticate. Migrating one moves
+  // a mailbox that cannot work onto a fresh IP and spends that IP's first
+  // impressions failing authentication, which is the opposite of what a
+  // rotation is for. They rejoin the estate the moment they renew, because this
+  // is recomputed from current state rather than stored.
+  //
+  // This plan was first split on 2026-09-17, three days before thirteen domains
+  // lapsed. Re-running it unchanged would have migrated all thirteen.
+  const allDomains = await db
     .selectFrom('domain as d')
-    .select(['d.id', 'd.name'])
+    .leftJoin('domain_registration as dr', 'dr.domainId', 'd.id')
+    .select(['d.id', 'd.name', 'dr.riskLevel'])
     .where('d.organizationId', '=', ctx.organizationId)
     .where('d.serverId', '=', sourceServerId)
     .orderBy('d.name')
     .execute()
 
+  const excluded = allDomains.filter((d) => d.riskLevel === 'expired')
+  const domains = allDomains.filter((d) => d.riskLevel !== 'expired')
+
   if (domains.length === 0) {
-    throw new Error('No domains found on the source server to split')
+    throw new Error('No deliverable domains found on the source server to split')
   }
 
+  // Only mailboxes that are actually sending.
+  //
+  // `inbox.status` is written at provisioning and was never revisited, so 360
+  // rows read `active` while 205 were sending. Sizing the split on the stored
+  // count would reserve capacity on the new IPs for 155 mailboxes that have not
+  // sent in weeks, and the cap that protects those IPs is expressed in
+  // mailboxes.
   const inboxCounts = await db
     .selectFrom('inbox')
     .select(['domainId', db.fn.countAll<string>().as('n')])
     .where('organizationId', '=', ctx.organizationId)
     .where('serverId', '=', sourceServerId)
+    .where('status', '=', 'active')
     .groupBy('domainId')
     .execute()
 
@@ -302,6 +325,12 @@ export const stepSplit = async (ctx: RotationContext): Promise<StepOutput> => {
   return {
     domainsPlaced: Object.keys(assignment).length,
     layout: perServer,
+    // Recorded so the plan says what it left behind and why, rather than the
+    // omission being visible only as a smaller number than last time.
+    excludedDomains: excluded.map((d) => ({
+      domain: d.name,
+      reason: 'registration expired — the zone does not resolve',
+    })),
   }
 }
 

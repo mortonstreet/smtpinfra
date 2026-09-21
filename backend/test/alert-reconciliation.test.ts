@@ -67,7 +67,10 @@ describe('reconcileAlerts', () => {
   it('distinguishes "not failing" from "not checked" for the same resource', () => {
     // Two alerts, identical but for whether their resource was observed.
     const result = reconcileAlerts(
-      [alert({ id: 'seen', resourceId: 'ip-1' }), alert({ id: 'unseen', resourceId: 'ip-2' })],
+      [
+        alert({ id: 'seen', resourceId: 'ip-1' }),
+        alert({ id: 'unseen', resourceId: 'ip-2' }),
+      ],
       facts({ blacklist_added: [] }, { blacklist_added: ['ip-1'] }),
       { now: NOW },
     )
@@ -143,7 +146,12 @@ describe('reconcileAlerts', () => {
     // evidence about them either way. This is the only path that closes
     // without positive evidence.
     const result = reconcileAlerts(
-      [alert({ type: 'auth_failure', createdAt: daysAgo(STALE_HORIZON_DAYS + 1) })],
+      [
+        alert({
+          type: 'auth_failure',
+          createdAt: daysAgo(STALE_HORIZON_DAYS + 1),
+        }),
+      ],
       { stillFailing: new Map(), observed: new Map() },
       { now: NOW },
     )
@@ -191,7 +199,11 @@ describe('reconcileAlerts', () => {
   })
 
   it('handles an empty alert list', () => {
-    const result = reconcileAlerts([], { stillFailing: new Map(), observed: new Map() }, { now: NOW })
+    const result = reconcileAlerts(
+      [],
+      { stillFailing: new Map(), observed: new Map() },
+      { now: NOW },
+    )
     expect(result).toEqual({ close: [], keep: [], unverifiable: [] })
   })
 })
@@ -224,8 +236,20 @@ describe('summarizeClosures', () => {
     // An operator needs to know whether the automation is actually observing
     // conditions clear, or just ageing rows out.
     const closures = [
-      { alertId: '1', type: 'x', resourceId: 'r', reason: 'condition_cleared' as const, detail: '' },
-      { alertId: '2', type: 'x', resourceId: 'r', reason: 'stale_beyond_horizon' as const, detail: '' },
+      {
+        alertId: '1',
+        type: 'x',
+        resourceId: 'r',
+        reason: 'condition_cleared' as const,
+        detail: '',
+      },
+      {
+        alertId: '2',
+        type: 'x',
+        resourceId: 'r',
+        reason: 'stale_beyond_horizon' as const,
+        detail: '',
+      },
     ]
     expect(summarizeClosures(closures)).toHaveLength(2)
   })

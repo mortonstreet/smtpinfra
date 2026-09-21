@@ -119,7 +119,10 @@ export async function buildConditionFacts(
       if (registration.riskLevel === 'expired') {
         for (const key of keys) expired.add(key)
       }
-      if (registration.riskLevel === 'critical' || registration.riskLevel === 'warning') {
+      if (
+        registration.riskLevel === 'critical' ||
+        registration.riskLevel === 'warning'
+      ) {
         for (const key of keys) expiring.add(key)
       }
       if (registration.riskLevel === 'expired' && registration.autoRenew) {
@@ -163,10 +166,26 @@ export async function loadKnownResources(
   organizationId: string,
 ): Promise<Set<string>> {
   const [ips, domains, servers, registrations] = await Promise.all([
-    db.selectFrom('ip_address').select(['id', 'address']).where('organizationId', '=', organizationId).execute(),
-    db.selectFrom('domain').select(['id', 'name']).where('organizationId', '=', organizationId).execute(),
-    db.selectFrom('server').select(['id']).where('organizationId', '=', organizationId).execute(),
-    db.selectFrom('domain_registration').select(['id', 'domain']).where('organizationId', '=', organizationId).execute(),
+    db
+      .selectFrom('ip_address')
+      .select(['id', 'address'])
+      .where('organizationId', '=', organizationId)
+      .execute(),
+    db
+      .selectFrom('domain')
+      .select(['id', 'name'])
+      .where('organizationId', '=', organizationId)
+      .execute(),
+    db
+      .selectFrom('server')
+      .select(['id'])
+      .where('organizationId', '=', organizationId)
+      .execute(),
+    db
+      .selectFrom('domain_registration')
+      .select(['id', 'domain'])
+      .where('organizationId', '=', organizationId)
+      .execute(),
   ])
 
   const known = new Set<string>()

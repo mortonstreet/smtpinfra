@@ -172,12 +172,16 @@ export function reconcileAlerts(
 export function summarizeClosures(
   closures: Closure[],
 ): Array<{ type: string; reason: CloseReason; count: number }> {
-  const counts = new Map<string, { type: string; reason: CloseReason; count: number }>()
+  const counts = new Map<
+    string,
+    { type: string; reason: CloseReason; count: number }
+  >()
   for (const closure of closures) {
     const key = `${closure.type}::${closure.reason}`
     const existing = counts.get(key)
     if (existing) existing.count += 1
-    else counts.set(key, { type: closure.type, reason: closure.reason, count: 1 })
+    else
+      counts.set(key, { type: closure.type, reason: closure.reason, count: 1 })
   }
   return [...counts.values()].sort((a, b) => b.count - a.count)
 }

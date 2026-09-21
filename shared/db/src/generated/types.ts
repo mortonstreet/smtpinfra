@@ -753,6 +753,19 @@ export type RblAlertLog = {
   channel: string
   sent_at: Generated<Timestamp | null>
 }
+export type RecipientDomain = {
+  domain: string
+  /**
+   * Google | Microsoft | Yahoo/AOL | other | unknown
+   */
+  receiver: string
+  /**
+   * Kept beside the verdict so a change to the MX signature table can be
+   * re-applied without re-querying DNS.
+   */
+  mxHosts: string[]
+  resolvedAt: Generated<Timestamp>
+}
 export type ReplyDraft = {
   id: string
   organizationId: string
@@ -1099,6 +1112,7 @@ export type DB = {
   organization: Organization
   provider_deliverability: ProviderDeliverability
   provisioning_job: ProvisioningJob
+  recipient_domain: RecipientDomain
   reply_draft: ReplyDraft
   reputation_alert: ReputationAlert
   rotation_plan: RotationPlan

@@ -4,6 +4,7 @@ import {
   resolveBuildableServerType,
 } from '@/services/hetzner-capacity.service'
 import { config } from '@/config'
+import * as mailStack from './mail-stack-config'
 import * as cloudflare from '@/integrations/cloudflare.integration'
 import * as contabo from '@/integrations/contabo.integration'
 import * as hetzner from '@/integrations/hetzner.integration'
@@ -2488,30 +2489,7 @@ runcmd:
   - install -d -m 0755 /etc/opendkim
   - touch /etc/opendkim/signing.table /etc/opendkim/key.table /etc/opendkim/trusted.hosts
   - chown -R opendkim:opendkim /etc/opendkim
-  - grep -q '^Socket' /etc/opendkim.conf && sed -i 's#^Socket.*#Socket inet:8891@localhost#' /etc/opendkim.conf || printf '\\nSocket inet:8891@localhost\\n' >> /etc/opendkim.conf
-  - grep -q '^KeyTable' /etc/opendkim.conf && sed -i 's#^KeyTable.*#KeyTable refile:/etc/opendkim/key.table#' /etc/opendkim.conf || printf '\\nKeyTable refile:/etc/opendkim/key.table\\n' >> /etc/opendkim.conf
-  - grep -q '^SigningTable' /etc/opendkim.conf && sed -i 's#^SigningTable.*#SigningTable refile:/etc/opendkim/signing.table#' /etc/opendkim.conf || printf '\\nSigningTable refile:/etc/opendkim/signing.table\\n' >> /etc/opendkim.conf
-  - grep -q '^ExternalIgnoreList' /etc/opendkim.conf && sed -i 's#^ExternalIgnoreList.*#ExternalIgnoreList refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nExternalIgnoreList refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
-  - grep -q '^InternalHosts' /etc/opendkim.conf && sed -i 's#^InternalHosts.*#InternalHosts refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nInternalHosts refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
-  - postconf -e "myhostname = ${fqdn}"
-  - postconf -e "virtual_mailbox_domains = hash:/etc/postfix/virtual/domains"
-  - postconf -e "virtual_mailbox_base = /var/mail/vhosts"
-  - postconf -e "virtual_mailbox_maps = hash:/etc/postfix/virtual/mailboxes"
-  - postconf -e "virtual_uid_maps = static:5000"
-  - postconf -e "virtual_gid_maps = static:5000"
-  - postconf -e "smtpd_sasl_type = dovecot"
-  - postconf -e "smtpd_sasl_path = private/auth"
-  - postconf -e "smtpd_sasl_auth_enable = yes"
-  - postconf -e "smtpd_recipient_restrictions = permit_sasl_authenticated,reject_unauth_destination"
-  - postconf -e "milter_default_action = accept"
-  - postconf -e "milter_protocol = 6"
-  - postconf -e "smtpd_milters = inet:127.0.0.1:8891"
-  - postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"
-  - postconf -M submission/inet="submission inet n - y - - smtpd"
-  - postconf -P "submission/inet/syslog_name=postfix/submission"
-  - postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
-  - postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
-  - postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
+${mailStack.cloudInitRuncmd(fqdn)}
   - ufw allow 80/tcp
   - ufw allow 443/tcp
   - /usr/local/sbin/smtpinfra-configure-mail-security

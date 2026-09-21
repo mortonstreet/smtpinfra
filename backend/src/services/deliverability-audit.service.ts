@@ -3,6 +3,7 @@ import { createPublicKey } from 'node:crypto'
 import { db } from '@/lib/db'
 import { sql } from 'kysely'
 import logger from '@/lib/logger'
+import { DEFAULT_CONSTRAINTS } from '@/services/rotation.service'
 
 /**
  * Standing audit of everything that decides whether outbound lands in the
@@ -361,10 +362,20 @@ export const runDeliverabilityAudit = async (
 
   // Mailbox and domain density per IP. One IP for everything means one
   // reputation verdict takes the entire estate down at once.
+  // Thresholds come from the rotation planner rather than being restated here.
+  //
+  // There used to be three different answers to "how dense is too dense": the
+  // planner placed up to 50 mailboxes and 8 domains per IP, this check failed
+  // anything over 40 or 10, and its own remedy text advised 20-30 and 5-8. So
+  // the system provisioned an estate into a shape it then graded as failing,
+  // and told the operator to aim at a third number nothing enforced.
+  const { maxMailboxesPerIp, maxDomainsPerIp } = DEFAULT_CONSTRAINTS
+
   for (const row of density.rows) {
     const mailboxes = Number(row.mailboxes)
     const domainCount = Number(row.domains)
-    const tooDense = mailboxes > 40 || domainCount > 10
+    const tooDense =
+      mailboxes > maxMailboxesPerIp || domainCount > maxDomainsPerIp
     estate.push(
       check(
         'ip_density',
@@ -372,7 +383,7 @@ export const runDeliverabilityAudit = async (
         tooDense ? 'fail' : 'pass',
         `${mailboxes} mailboxes and ${domainCount} domains on one IP`,
         tooDense
-          ? `A single reputation verdict on this IP takes all ${mailboxes} mailboxes down together, and there is no way to ramp or isolate a cohort. Target 20-30 mailboxes and 5-8 domains per IP.`
+          ? `A single reputation verdict on this IP takes all ${mailboxes} mailboxes down together, and there is no way to ramp or isolate a cohort. The cap is ${maxMailboxesPerIp} mailboxes and ${maxDomainsPerIp} domains per IP.`
           : '',
         tooDense ? 100 : 0,
       ),

@@ -57,6 +57,10 @@ const envSchema = z.object({
   MCP_API_KEY: z.string().default(''),
   RBL_MONITOR_URL: z.string().url().default('http://localhost:8001'),
   RBL_DAILY_DIGEST_CRON: z.string().default('0 13 * * *'),
+  // Already provisioned for the Python rbl-monitor container; the Node
+  // blacklist checker needs it too, because the public Spamhaus mirrors refuse
+  // queries from cloud resolvers.
+  SPAMHAUS_DQS_KEY: z.string().optional(),
   REPUTATION_SLACK_WEBHOOK_URL: z.string().optional(),
   SLACK_WEBHOOK_URL: z.string().optional(),
   PDNS_API_KEY: z.string().optional(),
@@ -465,6 +469,7 @@ export const config = {
   },
   reputation: {
     dailyDigestCron: env.RBL_DAILY_DIGEST_CRON,
+    spamhausDqsKey: firstNonBlank(env.SPAMHAUS_DQS_KEY),
     slackWebhookUrl: firstNonBlank(
       env.REPUTATION_SLACK_WEBHOOK_URL,
       env.SLACK_WEBHOOK_URL,

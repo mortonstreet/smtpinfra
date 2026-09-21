@@ -159,7 +159,17 @@ const detectReputationScope = (
 
 const detectReceiver = (body: string): string | null => {
   if (/\bgsmtp\b|googlemail|gmail|google\.com/i.test(body)) return 'Google'
-  if (/outlook|microsoft|hotmail|office365|protection\.outlook/i.test(body)) {
+  // `RESOLVER.RST.*` and `aka.ms` are Exchange Online's own diagnostic
+  // signatures and carry no brand word. Measured over 30 days of this estate's
+  // bounces, every Microsoft rejection matched one of these patterns except the
+  // 33 `RESOLVER.RST.SenderNotAuthenticatedForGroup` rows, which fell through
+  // to "other providers" — the bucket that hides a problem rather than naming
+  // it.
+  if (
+    /outlook|microsoft|hotmail|office365|protection\.outlook|RESOLVER\.[A-Z]{3}|aka\.ms/i.test(
+      body,
+    )
+  ) {
     return 'Microsoft'
   }
   if (/yahoo|aol\.com/i.test(body)) return 'Yahoo/AOL'

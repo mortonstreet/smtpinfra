@@ -64,6 +64,17 @@ export const recordBounce = async (
       bounceCode: bounce.bounceCode ?? undefined,
       bounceMessage: bounce.bounceMessage ?? undefined,
       recipientEmail: bounce.recipientEmail ?? 'unknown',
+      // All four, not the two the backfill CLI writes. `reputationScope` is the
+      // most valuable field the classifier produces — it is what separates "the
+      // receiver blamed our IP" from "the receiver blamed this domain", and
+      // those have opposite remedies. Discarding it meant every bounce looked
+      // alike to everything downstream.
+      metadata: {
+        receiver: bounce.receiver,
+        reason: bounce.reason,
+        reputationScope: bounce.reputationScope,
+        receiverCode: bounce.receiverCode,
+      },
     })
     result.bounceLogged = true
   } catch (error) {

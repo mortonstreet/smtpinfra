@@ -1,6 +1,7 @@
 import dns from 'dns'
 import { promisify } from 'util'
 import logger from '@/lib/logger'
+import { config } from '@/config'
 import {
   BLACKLIST_PROVIDERS,
   BlacklistStatus,
@@ -8,6 +9,28 @@ import {
 } from '@shared/types/src'
 
 const dnsResolve4 = promisify(dns.resolve4)
+
+/**
+ * Resolve the zone to query for a provider.
+ *
+ * Spamhaus' public mirrors (`zen.spamhaus.org`) refuse queries from the large
+ * cloud resolvers that platforms like this one sit behind, and a refusal used
+ * to be recorded as "not listed" — so the single most important blocklist in
+ * the set was the one most likely to silently report clean.
+ *
+ * The Data Query Service zone is keyed and answers reliably. The key is already
+ * provisioned for the Python `rbl-monitor`, so this is configuration reuse, not
+ * a new dependency. Without a key we fall back to the public zone rather than
+ * skipping the check, but the error branch now records `null` instead of
+ * `false`, so a refusal is visible rather than flattering.
+ */
+const resolveZone = (provider: BlacklistProvider): string => {
+  const dqsKey = config.reputation?.spamhausDqsKey
+  if (provider.code === 'spamhaus' && dqsKey) {
+    return `${dqsKey}.zen.dq.spamhaus.net`
+  }
+  return provider.dnsbl
+}
 
 /**
  * Reverses an IP address for DNSBL lookup
@@ -25,7 +48,8 @@ const checkBlacklist = async (
   provider: BlacklistProvider,
 ): Promise<BlacklistStatus> => {
   const reversedIp = reverseIp(ip)
-  const lookupHost = `${reversedIp}.${provider.dnsbl}`
+  const zone = resolveZone(provider)
+  const lookupHost = `${reversedIp}.${zone}`
   const startedAt = Date.now()
 
   const baseStatus = (): Pick<
@@ -34,7 +58,7 @@ const checkBlacklist = async (
   > => ({
     provider: provider.code,
     checkedAt: new Date(),
-    dnsbl: provider.dnsbl,
+    dnsbl: zone,
     lookupHost,
     queryDurationMs: Date.now() - startedAt,
   })
@@ -72,7 +96,10 @@ const checkBlacklist = async (
     const dnsError = error as NodeJS.ErrnoException
 
     // NXDOMAIN means the IP is not listed
-    if (dnsError.code === 'ENOTFOUND') {
+    // NXDOMAIN is the only answer that means "not listed". NODATA is the same
+    // statement in a different shape: the zone answered, it just has no A
+    // record for this key.
+    if (dnsError.code === 'ENOTFOUND' || dnsError.code === 'ENODATA') {
       const result: BlacklistStatus = {
         ...baseStatus(),
         listed: false,
@@ -106,9 +133,13 @@ const checkBlacklist = async (
       'Blacklist DNSBL lookup failed',
     )
 
+    // `null`, not `false`. SERVFAIL, timeout and REFUSED mean the zone did not
+    // answer, and the public Spamhaus mirrors return exactly those to cloud
+    // resolvers under load. Recording them as "not listed" is how an IP that is
+    // listed everywhere reports clean.
     return {
       ...baseStatus(),
-      listed: false,
+      listed: null,
       dnsAnswer: 'error',
       responseAddresses: [],
       errorCode: dnsError.code ?? 'UNKNOWN',

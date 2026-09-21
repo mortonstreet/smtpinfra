@@ -46,7 +46,7 @@ const getIpStatus = (
     return storedStatus
   }
 
-  return blacklistStatus.some((status) => status.listed)
+  return blacklistStatus.some((status) => status.listed === true)
     ? 'blacklisted'
     : 'active'
 }
@@ -261,7 +261,7 @@ export const triggerBlacklistCheck = async (
   })
 
   // Update ip_address status and score so dashboard stats reflect reality
-  const isBlacklisted = blacklistStatus.some((b) => b.listed)
+  const isBlacklisted = blacklistStatus.some((b) => b.listed === true)
   await reputationRepository.updateIpAddressStatus(
     ipId,
     isBlacklisted ? 'blacklisted' : 'active',
@@ -278,7 +278,7 @@ export const triggerBlacklistCheck = async (
     )
     if (!existing) {
       const listedProviders = blacklistStatus
-        .filter((b) => b.listed)
+        .filter((b) => b.listed === true)
         .map((b) => b.provider)
         .join(', ')
 

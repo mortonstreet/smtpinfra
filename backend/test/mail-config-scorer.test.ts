@@ -241,6 +241,45 @@ describe('scoreConfig', () => {
   })
 })
 
+describe('list-valued directives', () => {
+  it('accepts a host running extra milters alongside OpenDKIM', () => {
+    // Measured on the live estate: every host runs Rspamd beside OpenDKIM, so
+    // `smtpd_milters` is a three-entry list. Graded by equality that was a
+    // *critical* failure and capped all fourteen servers at D — punishing them
+    // for having more spam filtering than the baseline specifies. A control
+    // that penalises a better-configured host is worse than no control.
+    const result = scoreConfig({
+      postfix: parsePostconf(
+        'smtpd_milters = inet:127.0.0.1:11332,inet:127.0.0.1:8891,inet:127.0.0.1:8893',
+      ),
+    })
+    const milter = result.results.find((r) => r.id === 'postfix.smtpd_milters')
+    expect(milter?.status).toBe('pass')
+  })
+
+  it('still fails when the required milter is absent', () => {
+    const result = scoreConfig({
+      postfix: parsePostconf('smtpd_milters = inet:127.0.0.1:11332'),
+    })
+    expect(
+      result.results.find((r) => r.id === 'postfix.smtpd_milters')?.status,
+    ).toBe('fail')
+  })
+
+  it('accepts a longer restriction list that contains the required terms', () => {
+    const result = scoreConfig({
+      postfix: parsePostconf(
+        'smtpd_recipient_restrictions = permit_mynetworks,permit_sasl_authenticated,reject_unauth_destination,reject_invalid_helo_hostname',
+      ),
+    })
+    expect(
+      result.results.find(
+        (r) => r.id === 'postfix.smtpd_recipient_restrictions',
+      )?.status,
+    ).toBe('pass')
+  })
+})
+
 describe('specific controls', () => {
   it('flags a bare hostname, which large receivers reject outright', () => {
     const result = scoreConfig({ postfix: parsePostconf('myhostname = mail') })

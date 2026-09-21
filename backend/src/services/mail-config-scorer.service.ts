@@ -222,6 +222,42 @@ function postfixMatching(
 }
 
 /**
+ * Directives whose value is a *list*, where the platform's value must be
+ * present but need not be the whole of it.
+ *
+ * Exact-matching these is wrong, and was actively misleading: every host in
+ * the estate runs Rspamd alongside OpenDKIM, so `smtpd_milters` reads
+ * `inet:127.0.0.1:11332,inet:127.0.0.1:8891,inet:127.0.0.1:8893`. Graded by
+ * equality that is a *critical* failure, which capped all fourteen servers at
+ * D for having more spam filtering than the baseline specifies. A control that
+ * punishes a host for being better configured than the template is worse than
+ * no control at all.
+ */
+const LIST_VALUED = new Set([
+  'smtpd_milters',
+  'non_smtpd_milters',
+  'smtpd_recipient_restrictions',
+  'smtpd_helo_restrictions',
+  'smtpd_sender_restrictions',
+  'smtpd_client_restrictions',
+])
+
+/** Every element of the expected value appears in the observed one. */
+function containsAllElements(observed: string, expected: string): boolean {
+  const have = new Set(
+    observed
+      .split(/[,\s]+/)
+      .map((part) => part.trim())
+      .filter(Boolean),
+  )
+  return expected
+    .split(/[,\s]+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .every((part) => have.has(part))
+}
+
+/**
  * Controls derived from the shared builder configuration.
  *
  * Generated from `allDirectives()` rather than restated, so a directive added
@@ -261,21 +297,36 @@ function builtControls(): Control[] {
       // `myhostname` is per-host, so an exact match against a placeholder is
       // meaningless. It is covered by its own control below.
       .filter((d: PostfixDirective) => d.key !== 'myhostname')
-      .map((directive) =>
-        postfixExact(
+      .map((directive) => {
+        const options = {
+          title: directive.key,
+          category: categoryFor(directive.key),
+          severity: severityFor(directive.key),
+          why:
+            directive.why ??
+            'Set by the platform bootstrap; a host missing it was built by a path that has since been corrected.',
+        }
+
+        if (LIST_VALUED.has(directive.key)) {
+          return postfixMatching(
+            `postfix.${directive.key}`,
+            directive.key,
+            (value) =>
+              Boolean(value && containsAllElements(value, directive.value)),
+            {
+              ...options,
+              remedy: `ensure ${directive.value} is present in ${directive.key}`,
+            },
+          )
+        }
+
+        return postfixExact(
           `postfix.${directive.key}`,
           directive.key,
           directive.value,
-          {
-            title: directive.key,
-            category: categoryFor(directive.key),
-            severity: severityFor(directive.key),
-            why:
-              directive.why ??
-              'Set by the platform bootstrap; a host missing it was built by a path that has since been corrected.',
-          },
-        ),
-      )
+          options,
+        )
+      })
   )
 }
 

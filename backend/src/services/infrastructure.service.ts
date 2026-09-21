@@ -1177,6 +1177,9 @@ export const resolveDbPowerDnsTargets = async (
     target: {
       host: target.host,
       port: target.port,
+      // Carried through explicitly. Omitting it let `execSsh` fall back to its
+      // `provision` default, which does not exist on a DNS host.
+      username: target.username,
     },
     pdnsApiKey: target.encryptedApiKey
       ? decryptSecret(target.encryptedApiKey)

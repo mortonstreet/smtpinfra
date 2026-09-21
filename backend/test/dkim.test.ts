@@ -2,6 +2,10 @@ import { describe, it, expect } from 'vitest'
 import { generateKeyPairSync, createPublicKey } from 'node:crypto'
 import { extractDkimPublicKey } from '@/lib/dkim'
 import { dkimRecord, txtRecord } from '@/integrations/powerdns.integration'
+import {
+  describeDkimMismatch,
+  isIpv4Literal,
+} from '@/services/dns-provision.service'
 
 /**
  * Regression cover for the DKIM truncation that made every signature on 90
@@ -123,5 +127,45 @@ describe('txtRecord chunking', () => {
 
     expect(chunks).toHaveLength(1)
     expect(chunks[0]?.slice(1, -1)).toBe(value)
+  })
+})
+
+// ===========================================================================
+// Publish verification: which fault a mismatch actually is, and who to ask
+// ===========================================================================
+
+describe('describeDkimMismatch', () => {
+  it('rules out truncation when the lengths are equal', () => {
+    // Truncation at the 255-byte TXT boundary shortens the key. Equal lengths
+    // therefore mean a *different* key — a stale record — and saying
+    // "truncated" sends people to a bug that was already fixed.
+    // `revcenterhq.com` and `revcenteros.com` both failed a rotation this way,
+    // reported as "served 392, expected 392 … most likely truncated".
+    const message = describeDkimMismatch('A'.repeat(392), 'B'.repeat(392))
+    expect(message).toMatch(/different key/)
+    // It may mention truncation to rule it out; what it must not do is blame it.
+    expect(message).not.toMatch(/most likely truncated/)
+  })
+
+  it('calls a short key truncation', () => {
+    const message = describeDkimMismatch('A'.repeat(216), 'B'.repeat(392))
+    expect(message).toMatch(/truncated at the 255-byte/)
+  })
+})
+
+describe('isIpv4Literal', () => {
+  it('recognises an address, which needs no lookup', () => {
+    expect(isIpv4Literal('168.119.56.69')).toBe(true)
+    expect(isIpv4Literal(' 167.233.156.150 ')).toBe(true)
+  })
+
+  it('rejects a hostname', () => {
+    // This is the case that broke the guardrail: `ns1.smtpinfra.com` has no A
+    // record anywhere — the domains delegate to `ns1.revcenter31.smtpinfra.com`
+    // — so resolving it returned nothing, `setServers` was skipped, and a
+    // function documented as querying the authoritative servers quietly asked
+    // a public recursive cache instead, on every run.
+    expect(isIpv4Literal('ns1.smtpinfra.com')).toBe(false)
+    expect(isIpv4Literal('ns1.revcenter31.smtpinfra.com')).toBe(false)
   })
 })

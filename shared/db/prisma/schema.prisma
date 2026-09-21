@@ -117,6 +117,9 @@ model Organization {
   servers                  Server[]
   ipAddresses              IpAddress[]
   domains                  Domain[]
+  domainRegistrations      DomainRegistration[]
+  ingestMailboxes          IngestMailbox[]
+  blacklistListings        BlacklistListing[]
   inboxes                  Inbox[]
   providerDeliverabilities ProviderDeliverability[]
   reputationAlerts         ReputationAlert[]
@@ -499,6 +502,7 @@ model Server {
   domains               Domain[]
   inboxes               Inbox[]
   mailboxAuth           MailboxAuth[]
+  ingestMailboxes       IngestMailbox[]
   provisioningJobs      ProvisioningJob[]
   deliverabilitySignals DeliverabilitySignal[]
 
@@ -648,6 +652,8 @@ model Domain {
   client                Client?                @relation(fields: [clientId], references: [id], onDelete: SetNull)
   inboxes               Inbox[]
   domainHealths         DomainHealth[]
+  registration          DomainRegistration?
+  ingestMailboxes       IngestMailbox[]
   deliverabilitySignals DeliverabilitySignal[]
 
   @@unique([organizationId, name])
@@ -655,6 +661,249 @@ model Domain {
   @@index([serverId])
   @@index([clientId])
   @@map("domain")
+}
+
+/// What the registrar says about a domain, as of the last sync.
+///
+/// Separate from `Domain` on purpose. `Domain` is a name this platform sends
+/// from; this is a name the registrar account holds, and the two sets are not
+/// the same — the account carries names bought ahead of provisioning and names
+/// retired from sending, and both still cost money and still expire. Keying
+/// this on the registrar's list rather than on ours is what makes a renewal
+/// visible before the domain is ever attached to a server.
+///
+/// Storing it at all is the point. The registrar API could always be asked
+/// live, and was: the answer was only ever on screen while someone had the page
+/// open. Thirteen domains lapsed on 2026-09-10 and nothing noticed for eleven
+/// days, because nothing was watching and there was no row to watch.
+/// A mailbox this platform reads *reports* from, not one it sends from.
+///
+/// Deliberately not an `Inbox`. `inbox` rows are counted as sending mailboxes
+/// by the density audit, the rotation planner, the Smartlead sync and every
+/// bounce-rate denominator in the product. Adding `dmarc@`, `postmaster@` and
+/// `abuse@` across 75 domains there would put 225 non-sending addresses into
+/// every one of those figures and corrupt exactly the metrics this work exists
+/// to repair.
+///
+/// The addresses themselves matter for two independent reasons. DMARC `rua=`
+/// has pointed at `dmarc@<domain>` on every domain since provisioning while no
+/// such mailbox existed, so every aggregate report Google, Microsoft and Yahoo
+/// have sent has been discarded. And `postmaster@` / `abuse@` are required by
+/// RFC 2142; several receivers score a domain down for rejecting them.
+/// A blocklist listing, as an interval rather than a current state.
+///
+/// `rbl-monitor`'s own `blacklist_status` is upserted in place and holds only
+/// "listed right now", with no organization scoping and no notion of severity.
+/// `ip_reputation.blacklistStatus` is an unqueryable JSON array. Neither can
+/// answer "how long has this IP been on Spamhaus", which is the only question a
+/// delisting SLA actually cares about.
+///
+/// `delistedAt IS NULL` means currently listed; the partial unique index on
+/// that condition is what stops a second run opening a duplicate.
+model BlacklistListing {
+  id             String  @id @default(cuid())
+  organizationId String
+  /// 'ip' or 'domain'.
+  targetType     String
+  target         String
+  /// Display name, matching `rbl-monitor/checker.py` and `RBL_ZONES`.
+  zone           String
+  /// 1 sets `ip_address.status` and pages; 2 warns; 3 is tracked and scored at
+  /// zero — UCEPROTECT L2/L3 fire on a neighbour's traffic and the new-domain
+  /// lists fire on every domain we register.
+  severityTier   Int     @default(3)
+
+  listedAt     DateTime
+  /// Null while listed. Set when the zone actually answered clean — never on a
+  /// lookup error, which says nothing about the target.
+  delistedAt   DateTime?
+  lastSeenAt   DateTime
+  lastResponse String?
+  delistUrl    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([target])
+  @@index([severityTier])
+  @@index([delistedAt])
+  @@map("blacklist_listing")
+}
+
+// ==========================================
+// rbl-monitor tables
+//
+// Owned and created by the Python service (`rbl-monitor/db.py`), which runs its
+// own DDL against this same database at startup. They are declared here so that
+// Prisma does not consider them drift and generate a migration that DROPs them
+// — which is the standing hazard that makes `migrate deploy` unusable against
+// production. Declaring them also gives the backend typed Kysely access to the
+// 47-zone results, which is how those results finally reach the score.
+//
+// Do not change these from the Prisma side. The Python service owns the shape.
+// ==========================================
+
+model MonitoredTarget {
+  id             Int      @id @default(autoincrement())
+  value          String   @unique
+  type           String
+  label          String?
+  active         Boolean? @default(true)
+  organizationId String?  @map("organization_id")
+  clientId       String?  @map("client_id")
+  metadata       Json?    @default("{}")
+  createdAt      DateTime? @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([active])
+  @@index([organizationId])
+  @@map("monitored_targets")
+}
+
+model BlacklistStatus {
+  target         String
+  targetType     String?   @map("target_type")
+  rbl            String
+  listed         Boolean
+  status         String    @default("clean")
+  response       String?
+  error          String?
+  responseTimeMs Int?      @map("response_time_ms")
+  lastChecked    DateTime  @map("last_checked") @db.Timestamptz(6)
+  firstListedAt  DateTime? @map("first_listed_at") @db.Timestamptz(6)
+
+  @@id([target, rbl])
+  @@index([target])
+  @@map("blacklist_status")
+}
+
+model BlacklistEvent {
+  id         Int       @id @default(autoincrement())
+  target     String
+  targetType String?   @map("target_type")
+  rbl        String
+  event      String
+  response   String?
+  detectedAt DateTime? @default(now()) @map("detected_at") @db.Timestamptz(6)
+
+  @@index([target])
+  @@index([detectedAt])
+  @@index([event])
+  @@map("blacklist_events")
+}
+
+model RblAlertLog {
+  id      Int       @id @default(autoincrement())
+  eventId Int       @map("event_id")
+  channel String
+  sentAt  DateTime? @default(now()) @map("sent_at") @db.Timestamptz(6)
+
+  @@unique([eventId, channel])
+  @@map("alert_log")
+}
+
+model IngestMailbox {
+  id             String  @id @default(cuid())
+  organizationId String
+  address        String
+  /// dmarc_rua | tlsrpt | fbl | postmaster | abuse
+  role           String
+  /// The domain whose reports land here, when the mailbox is per-domain.
+  /// Null for a shared collector serving many domains.
+  domainId       String?
+  /// Host that actually holds the mailbox.
+  serverId       String?
+
+  imapHost           String?
+  imapPort           Int     @default(993)
+  /// Encrypted with the platform ENCRYPTION_KEY, unlike `mailbox_auth`'s
+  /// Dovecot-verifiable hash — this one has to be replayable to log in.
+  imapPasswordEncrypted String?
+
+  /// Poller bookmarks. `lastUid` is per-mailbox and meaningless across a
+  /// re-provision, so it resets when the mailbox is recreated.
+  lastPolledAt DateTime?
+  lastUid      Int?
+  lastError    String?
+
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  domain       Domain?      @relation(fields: [domainId], references: [id], onDelete: Cascade)
+  server       Server?      @relation(fields: [serverId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, address])
+  @@index([organizationId])
+  @@index([role])
+  @@index([active])
+  @@map("ingest_mailbox")
+}
+
+model DomainRegistration {
+  id             String  @id @default(cuid())
+  organizationId String
+  /// Normalized: lowercase, no trailing dot.
+  domain         String
+  registrar      String  @default("porkbun")
+  /// Set when this name is also a sending domain here. Null means the registrar
+  /// holds it but the platform does not use it — which is worth seeing, not
+  /// worth hiding.
+  domainId       String? @unique
+
+  /// The registrar's own word, verbatim: ACTIVE, EXPIRED, ...
+  status       String    @default("unknown")
+  expiresAt    DateTime?
+  registeredAt DateTime?
+
+  /// Registrar-side configuration. `autoRenew` being true is not a guarantee:
+  /// eleven of the thirteen that lapsed had it on and the charge failed anyway,
+  /// so it is recorded as a fact to compare against `status`, not as an
+  /// assurance.
+  autoRenew    Boolean @default(false)
+  securityLock Boolean @default(false)
+  whoisPrivacy Boolean @default(false)
+
+  /// Nameservers as the registrar reports them, and when that was last checked.
+  /// Null rather than empty when never synced: the registrar's list endpoint
+  /// does not return nameservers, so these come from a separate per-domain call
+  /// that the daily sweep does not make. "Not checked" and "none set" must not
+  /// look alike.
+  nameservers         Json      @default("[]")
+  nameserversSyncedAt DateTime?
+
+  labels Json @default("[]")
+
+  /// Whether this platform cares about renewing it. The registrar account holds
+  /// parked brands and side projects that expire harmlessly; alerting on those
+  /// buries the ones carrying mailboxes. See `classifyScope`.
+  inScope     Boolean @default(true)
+  /// Why it is in or out, in a few words, so a row can explain itself.
+  scopeReason String  @default("")
+
+  /// Derived at sync time so a query can filter on it without recomputing:
+  /// expired | critical | warning | ok | unknown.
+  riskLevel String @default("unknown")
+  /// Whole days until expiry at last sync. Negative once lapsed.
+  daysToExpiry Int?
+
+  lastSyncedAt DateTime
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  platformDomain Domain?      @relation(fields: [domainId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, domain])
+  @@index([organizationId])
+  @@index([riskLevel])
+  @@index([expiresAt])
+  @@index([registrar])
+  @@index([inScope])
+  @@map("domain_registration")
 }
 
 model Inbox {

@@ -1,4 +1,5 @@
 import logger from '@/lib/logger'
+import { defaultHttpClient, type HttpClient } from '@/lib/http'
 
 const HETZNER_CLOUD_BASE = 'https://api.hetzner.cloud/v1'
 
@@ -257,8 +258,9 @@ async function apiRequest<T>(
   apiKey: string,
   path: string,
   options: RequestInit = {},
+  http: HttpClient = defaultHttpClient,
 ): Promise<T> {
-  const response = await fetch(`${HETZNER_CLOUD_BASE}${path}`, {
+  const response = await http(`${HETZNER_CLOUD_BASE}${path}`, {
     ...options,
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -290,9 +292,10 @@ async function apiRequest<T>(
 
 export async function verifyApiKey(
   apiKey: string,
+  http: HttpClient = defaultHttpClient,
 ): Promise<{ valid: boolean; message: string }> {
   try {
-    await apiRequest<unknown>(apiKey, '/server_types?per_page=1')
+    await apiRequest<unknown>(apiKey, '/server_types?per_page=1', {}, http)
     return { valid: true, message: 'Hetzner API key is valid' }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
@@ -306,11 +309,17 @@ export async function verifyApiKey(
 export async function createServer(
   apiKey: string,
   payload: HetznerCreateServerRequest,
+  http: HttpClient = defaultHttpClient,
 ): Promise<HetznerCreateServerResponse> {
-  return apiRequest<HetznerCreateServerResponse>(apiKey, '/servers', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  })
+  return apiRequest<HetznerCreateServerResponse>(
+    apiKey,
+    '/servers',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    http,
+  )
 }
 
 export async function getSshKeyPublicKeys(
@@ -380,10 +389,13 @@ export async function changeDnsPtr(
 export async function getServer(
   apiKey: string,
   serverId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<HetznerServer | null> {
   const response = await apiRequest<HetznerServerResponse>(
     apiKey,
     `/servers/${serverId}`,
+    {},
+    http,
   )
 
   return response.server ?? null
@@ -392,10 +404,16 @@ export async function getServer(
 export async function deleteServer(
   apiKey: string,
   serverId: number,
+  http: HttpClient = defaultHttpClient,
 ): Promise<void> {
-  await apiRequest<unknown>(apiKey, `/servers/${serverId}`, {
-    method: 'DELETE',
-  })
+  await apiRequest<unknown>(
+    apiKey,
+    `/servers/${serverId}`,
+    {
+      method: 'DELETE',
+    },
+    http,
+  )
 }
 
 export async function getAction(
@@ -777,5 +795,38 @@ export async function ensureMailFirewall(
       warning:
         error instanceof Error ? error.message : 'Hetzner firewall sync failed',
     }
+  }
+}
+
+// ============================================
+// Injectable client
+// ============================================
+
+/**
+ * The provisioning calls a spin-up needs, with key and transport bound once.
+ *
+ * Same shape and same reason as `createSmartleadClient`: the free functions are
+ * untouched for existing callers, and a service that takes this object as a
+ * parameter can be run against a fake without a network, without a Hetzner
+ * account, and without creating a server that costs money to forget about.
+ */
+export interface HetznerClient {
+  verifyApiKey(): Promise<{ valid: boolean; message: string }>
+  createServer(
+    payload: HetznerCreateServerRequest,
+  ): Promise<HetznerCreateServerResponse>
+  getServer(serverId: number): Promise<HetznerServer | null>
+  deleteServer(serverId: number): Promise<void>
+}
+
+export function createHetznerClient(
+  apiKey: string,
+  http: HttpClient = defaultHttpClient,
+): HetznerClient {
+  return {
+    verifyApiKey: () => verifyApiKey(apiKey, http),
+    createServer: (payload) => createServer(apiKey, payload, http),
+    getServer: (serverId) => getServer(apiKey, serverId, http),
+    deleteServer: (serverId) => deleteServer(apiKey, serverId, http),
   }
 }

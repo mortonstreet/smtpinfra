@@ -170,11 +170,26 @@ export const calculateInboxRate = (inbox: number, spam: number): number => {
 }
 
 /**
- * Default metrics when no data is available
+ * The shape used when no metrics have been recorded.
+ *
+ * Every field is zero, including `deliveryRate`. It previously returned
+ * `deliveryRate: 100, bounceRate: 0, complaintRate: 0` under the name
+ * `getDefaultIpMetrics`, and `reputation.worker.ts` — the only caller that
+ * *writes* a score — passed it straight to `calculateIpReputationScore`. So
+ * every IP reputation in production was computed from a perfect set of numbers
+ * nobody had measured, and an IP burned at Gmail scored identically to a
+ * healthy one as long as it was on no blocklist.
+ *
+ * Zero is not a good answer either — an unmeasured sender is not a sender with
+ * 0% delivery — which is why the write path now uses
+ * `reputation-model.service`, where an absent observation contributes no
+ * weight and the result carries a coverage figure. This remains only for the
+ * read paths that need an `IpMetrics`-shaped object to render, and zeros there
+ * read as "no data" rather than as an endorsement.
  */
-export const getDefaultIpMetrics = (): IpMetrics => ({
+export const getUnmeasuredIpMetrics = (): IpMetrics => ({
   totalSent: 0,
-  deliveryRate: 100,
+  deliveryRate: 0,
   bounceRate: 0,
   complaintRate: 0,
   avgResponseTime: 0,

@@ -69,6 +69,7 @@ import { logServerConnection } from '@/services/log.service'
 import logger from '@/lib/logger'
 import nodemailer from 'nodemailer'
 import { ImapFlow } from 'imapflow'
+import * as mailStack from './mail-stack-config'
 import { createSocket } from 'dgram'
 import dns from 'dns/promises'
 import { parse } from 'csv-parse/sync'
@@ -2895,75 +2896,8 @@ grep -q '^mail_location =' /etc/dovecot/conf.d/10-mail.conf && sed -i 's#^mail_l
 
 touch /etc/opendkim/signing.table /etc/opendkim/key.table /etc/opendkim/trusted.hosts
 chown -R opendkim:opendkim /etc/opendkim
-grep -q '^Socket' /etc/opendkim.conf && sed -i 's#^Socket.*#Socket inet:8891@localhost#' /etc/opendkim.conf || printf '\\nSocket inet:8891@localhost\\n' >> /etc/opendkim.conf
-grep -q '^KeyTable' /etc/opendkim.conf && sed -i 's#^KeyTable.*#KeyTable refile:/etc/opendkim/key.table#' /etc/opendkim.conf || printf '\\nKeyTable refile:/etc/opendkim/key.table\\n' >> /etc/opendkim.conf
-grep -q '^SigningTable' /etc/opendkim.conf && sed -i 's#^SigningTable.*#SigningTable refile:/etc/opendkim/signing.table#' /etc/opendkim.conf || printf '\\nSigningTable refile:/etc/opendkim/signing.table\\n' >> /etc/opendkim.conf
-grep -q '^ExternalIgnoreList' /etc/opendkim.conf && sed -i 's#^ExternalIgnoreList.*#ExternalIgnoreList refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nExternalIgnoreList refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
-grep -q '^InternalHosts' /etc/opendkim.conf && sed -i 's#^InternalHosts.*#InternalHosts refile:/etc/opendkim/trusted.hosts#' /etc/opendkim.conf || printf '\\nInternalHosts refile:/etc/opendkim/trusted.hosts\\n' >> /etc/opendkim.conf
-
-postconf -e "myhostname = ${fqdn}"
-postconf -e "virtual_mailbox_domains = hash:/etc/postfix/virtual/domains"
-postconf -e "virtual_mailbox_base = /var/mail/vhosts"
-postconf -e "virtual_mailbox_maps = hash:/etc/postfix/virtual/mailboxes"
-postconf -e "virtual_uid_maps = static:5000"
-postconf -e "virtual_gid_maps = static:5000"
-postconf -e "smtpd_sasl_type = dovecot"
-postconf -e "smtpd_sasl_path = private/auth"
-postconf -e "smtpd_sasl_auth_enable = yes"
-postconf -e "smtpd_recipient_restrictions = permit_sasl_authenticated,reject_unauth_destination"
-postconf -e "milter_default_action = accept"
-postconf -e "milter_protocol = 6"
-postconf -e "smtpd_milters = inet:127.0.0.1:8891"
-postconf -e "non_smtpd_milters = inet:127.0.0.1:8891"
-
-# --- Outbound pacing -------------------------------------------------------
-# Postfix defaults to 20 parallel connections per destination with no delay
-# between messages. On a cold IP that is a burst pattern receivers read as
-# bot traffic. A non-zero rate delay also pins per-destination concurrency to
-# 1, which is what we want while reputation is being established.
-postconf -e "smtp_destination_rate_delay = 2s"
-postconf -e "smtp_destination_concurrency_limit = 2"
-postconf -e "smtp_destination_recipient_limit = 2"
-postconf -e "default_destination_rate_delay = 2s"
-# Give deferred mail time to drain instead of hard-failing during a ramp.
-postconf -e "maximal_queue_lifetime = 3d"
-postconf -e "bounce_queue_lifetime = 1d"
-
-# --- Hygiene ---------------------------------------------------------------
-# VRFY lets anyone enumerate valid addresses on the server and is treated as
-# an abuse signal by several reputation systems.
-postconf -e "disable_vrfy_command = yes"
-postconf -e "smtpd_helo_required = yes"
-# Default banner advertises "Postfix (Ubuntu)" and the OS build.
-#
-# Single-quoted so bash leaves \$myhostname alone: it is Postfix's own variable
-# syntax, to be resolved by Postfix at runtime, not a shell variable. In double
-# quotes bash expands it, finds nothing, and — because this script runs under
-# \`set -u\` — aborts on the spot. Everything below this line then silently never
-# ran, which is why hosts bootstrapped through this path were missing their
-# OpenDKIM canonicalization while the step still reported success.
-postconf -e 'smtpd_banner = $myhostname ESMTP'
-# Surface TLS negotiation results so outbound TLS failures are visible.
-postconf -e "smtp_tls_loglevel = 1"
-postconf -e "smtp_tls_note_starttls_offer = yes"
-
-# --- DKIM ------------------------------------------------------------------
-# OpenDKIM defaults to simple/simple canonicalization, under which any
-# whitespace or header change in transit invalidates the signature. relaxed
-# tolerates the normalisation that real mail paths apply.
-grep -q '^Canonicalization' /etc/opendkim.conf \
-  && sed -i 's#^Canonicalization.*#Canonicalization relaxed/relaxed#' /etc/opendkim.conf \
-  || printf '\\nCanonicalization relaxed/relaxed\\n' >> /etc/opendkim.conf
-grep -q '^OversignHeaders' /etc/opendkim.conf \
-  || printf '\\nOversignHeaders From\\n' >> /etc/opendkim.conf
-grep -q '^SubDomains' /etc/opendkim.conf \
-  || printf '\\nSubDomains yes\\n' >> /etc/opendkim.conf
+${mailStack.shellScript(fqdn)}
 systemctl restart opendkim || true
-postconf -M submission/inet="submission inet n - y - - smtpd"
-postconf -P "submission/inet/syslog_name=postfix/submission"
-postconf -P "submission/inet/smtpd_tls_security_level=encrypt"
-postconf -P "submission/inet/smtpd_sasl_auth_enable=yes"
-postconf -P "submission/inet/smtpd_recipient_restrictions=permit_sasl_authenticated,reject"
 ufw allow 80/tcp
 ufw allow 443/tcp
 /usr/local/sbin/smtpinfra-configure-mail-security

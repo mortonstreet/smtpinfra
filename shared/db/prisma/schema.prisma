@@ -1834,8 +1834,9 @@ model RecipientDomain {
 
 /// A backed-up DKIM signing key.
 ///
-/// The database stored `domain.dkimSelector` and nothing else; the private key
-/// lived only on the host that provisioned it. Losing that host lost every
+/// The database stored no DKIM key material at all — not even the selector,
+/// which is the bare literal `default` in the provisioning code. The private
+/// key lived only on the host that provisioned it. Losing that host lost every
 /// domain's signing identity, unrecoverably — a DKIM private key cannot be
 /// derived from the published public one, so the only recovery was to
 /// regenerate every key, republish DNS, and wait out the TTL while every

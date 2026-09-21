@@ -160,7 +160,11 @@ const main = async () => {
     })
 
     if (result.status === 'stored') stored += 1
-    else problems.push({ domain: action.domain, detail: `${result.status}: ${result.detail ?? ''}` })
+    else
+      problems.push({
+        domain: action.domain,
+        detail: `${result.status}: ${result.detail ?? ''}`,
+      })
   }
 
   console.log(`  stored ${stored}, problems ${problems.length}\n`)

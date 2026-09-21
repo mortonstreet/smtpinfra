@@ -59,7 +59,10 @@ export function keyPairMatches(
   publishedPublicKey: string,
 ): boolean {
   try {
-    return publicKeyFromPrivate(privateKeyPem) === normalizePublicKey(publishedPublicKey)
+    return (
+      publicKeyFromPrivate(privateKeyPem) ===
+      normalizePublicKey(publishedPublicKey)
+    )
   } catch {
     return false
   }
@@ -180,7 +183,10 @@ export function verifyBackup(
     return { status: 'unreadable', detail: 'no private key stored' }
   }
   if (!publishedPublicKey) {
-    return { status: 'unreadable', detail: 'no published key to compare against' }
+    return {
+      status: 'unreadable',
+      detail: 'no published key to compare against',
+    }
   }
 
   let derived: string

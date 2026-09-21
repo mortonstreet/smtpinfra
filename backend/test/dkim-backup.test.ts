@@ -180,8 +180,8 @@ describe('buildRestoreCommands', () => {
   it('creates the key with restrictive permissions before writing content', () => {
     // Writing then chmod-ing leaves the key world-readable in between, and on
     // a mail server that is long enough.
-    const install = plan.commands.findIndex((c) =>
-      c.includes("install -m 0600") && c.includes('default.private'),
+    const install = plan.commands.findIndex(
+      (c) => c.includes('install -m 0600') && c.includes('default.private'),
     )
     const write = plan.commands.findIndex((c) =>
       c.startsWith("cat > '/etc/opendkim/keys/example.com/default.private'"),
@@ -191,9 +191,9 @@ describe('buildRestoreCommands', () => {
   })
 
   it('owns the key as opendkim', () => {
-    expect(plan.commands.some((c) => c.includes('-o opendkim -g opendkim'))).toBe(
-      true,
-    )
+    expect(
+      plan.commands.some((c) => c.includes('-o opendkim -g opendkim')),
+    ).toBe(true)
   })
 
   it('registers the domain in both tables idempotently', () => {

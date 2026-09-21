@@ -9,6 +9,8 @@ export {
   scheduleRecurringBlacklistCheck,
   scheduleRecurringDomainDnsCheck,
   scheduleDailyDeliverabilitySnapshot,
+  scheduleDailyDomainRegistrationSync,
+  scheduleRblResultIngest,
   scheduleRecurringScoreCalculation,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,

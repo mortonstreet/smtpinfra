@@ -106,8 +106,10 @@ def build_domain_rbls(
         ("{domain}.fresh.spameatingmonkey.net", "SEM FRESH"),
         ("{domain}.uribl.spameatingmonkey.net", "SEM URI"),
         ("{domain}.urired.spameatingmonkey.net", "SEM URIRED"),
-        ("{domain}.badconf.rhsbl.sorbs.net", "SORBS RHSBL BADCONF"),
-        ("{domain}.nomail.rhsbl.sorbs.net", "SORBS RHSBL NOMAIL"),
+        # SORBS RHSBL (badconf / nomail) removed 2026-09-21. Proofpoint shut
+        # SORBS down on 2024-06-05 and emptied the zones, so every query
+        # returned NXDOMAIN -- which this checker reads as "clean". A dead zone
+        # can only ever contribute a false pass, so it is worse than absent.
         ("{domain}.b.hostkarma.junkemailfilter.com", "Hostkarma Domain"),
         ("{domain}.dnsbl.spfbl.net", "SPFBL Domain"),
     ]

@@ -4,6 +4,8 @@ import {
   scheduleRecurringBlacklistCheck,
   scheduleRecurringDomainDnsCheck,
   scheduleDailyDeliverabilitySnapshot,
+  scheduleDailyDomainRegistrationSync,
+  scheduleRblResultIngest,
   scheduleDailyRblReputationDigest,
   scheduleRecurringWarmupStatsSync,
   scheduleRecurringSmartleadMailboxSync,
@@ -81,6 +83,16 @@ export const startWorker = async () => {
       // Daily deliverability rollup, so remediation has a trend to measure.
       await scheduleDailyDeliverabilitySnapshot()
       logger.info('Scheduled daily deliverability snapshot')
+
+      // Pull registrar expiry state. Thirteen domains lapsed on 2026-09-10 and
+      // nothing in the platform held a renewal date to notice with.
+      await scheduleDailyDomainRegistrationSync()
+      logger.info('Scheduled daily domain registration sync')
+
+      // Join the Python monitor's 47 zones to listings, alerts and IP status.
+      // Before this they drove nothing at all.
+      await scheduleRblResultIngest()
+      logger.info('Scheduled RBL result ingest (every 30 minutes)')
 
       // Schedule daily full RBL monitor scan and Slack digest
       await scheduleDailyRblReputationDigest()

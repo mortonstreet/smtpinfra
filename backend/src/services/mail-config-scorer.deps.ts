@@ -28,9 +28,7 @@ import {
  * instead of the host's behaviour, and the two diverged on every cloud-init
  * host in this estate.
  */
-export async function fetchHostConfig(
-  target: SshTarget,
-): Promise<HostConfig> {
+export async function fetchHostConfig(target: SshTarget): Promise<HostConfig> {
   const read = async (
     label: string,
     command: string,

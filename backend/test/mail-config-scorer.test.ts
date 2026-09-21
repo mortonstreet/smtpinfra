@@ -18,7 +18,9 @@ function compliantPostconf(): string {
   const lines = allDirectives('bud.smtpinfra.com').map(
     (d) => `${d.key} = ${d.value}`,
   )
-  lines.push('smtpd_recipient_restrictions = permit_sasl_authenticated,reject_unauth_destination')
+  lines.push(
+    'smtpd_recipient_restrictions = permit_sasl_authenticated,reject_unauth_destination',
+  )
   lines.push('postscreen_dnsbl_sites = zen.spamhaus.org*3')
   return lines.join('\n')
 }
@@ -64,7 +66,9 @@ const CLOUD_INIT: HostConfig = {
 
 describe('parsePostconf', () => {
   it('reads key = value', () => {
-    const map = parsePostconf('myhostname = mail.example.com\nmyorigin = $mydomain')
+    const map = parsePostconf(
+      'myhostname = mail.example.com\nmyorigin = $mydomain',
+    )
     expect(map.get('myhostname')).toBe('mail.example.com')
     expect(map.get('myorigin')).toBe('$mydomain')
   })
@@ -124,7 +128,9 @@ describe('parseOpendkimConf', () => {
   })
 
   it('ignores comments', () => {
-    expect(parseOpendkimConf('# Socket inet:8891\nMode sv').has('Socket')).toBe(false)
+    expect(parseOpendkimConf('# Socket inet:8891\nMode sv').has('Socket')).toBe(
+      false,
+    )
   })
 })
 
@@ -184,7 +190,11 @@ describe('scoreConfig', () => {
     const partial = scoreConfig({ postfix: COMPLIANT.postfix })
     expect(partial.unknown).toBeGreaterThan(0)
     expect(partial.coverage).toBeLessThan(1)
-    expect(partial.results.filter((r) => r.source === 'opendkim').every((r) => r.status === 'unknown')).toBe(true)
+    expect(
+      partial.results
+        .filter((r) => r.source === 'opendkim')
+        .every((r) => r.status === 'unknown'),
+    ).toBe(true)
   })
 
   it('excludes unknowns from the denominator rather than failing them', () => {
@@ -209,7 +219,9 @@ describe('scoreConfig', () => {
     const severities = result.failures.map((f) => f.severity)
     const rank = { critical: 0, high: 1, medium: 2, low: 3 }
     for (let i = 1; i < severities.length; i += 1) {
-      expect(rank[severities[i]]).toBeGreaterThanOrEqual(rank[severities[i - 1]])
+      expect(rank[severities[i]]).toBeGreaterThanOrEqual(
+        rank[severities[i - 1]],
+      )
     }
   })
 
@@ -271,7 +283,10 @@ describe('controls are generated, not restated', () => {
     const ids = new Set(allControls().map((c) => c.id))
     for (const directive of allDirectives('x.example.com')) {
       if (directive.key === 'myhostname') continue
-      expect(ids.has(`postfix.${directive.key}`), `${directive.key} is ungraded`).toBe(true)
+      expect(
+        ids.has(`postfix.${directive.key}`),
+        `${directive.key} is ungraded`,
+      ).toBe(true)
     }
   })
 

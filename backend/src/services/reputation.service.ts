@@ -176,7 +176,8 @@ export const getIpReputations = async (
       score: row.score ?? row.reputationScore ?? 100,
       status: getIpStatus(row.status, blacklistStatus),
       blacklistStatus,
-      metrics: (row.metrics as IpMetrics) || scoreService.getUnmeasuredIpMetrics(),
+      metrics:
+        (row.metrics as IpMetrics) || scoreService.getUnmeasuredIpMetrics(),
       checkedAt: row.checkedAt || new Date(),
       createdAt: row.createdAt || new Date(),
     }

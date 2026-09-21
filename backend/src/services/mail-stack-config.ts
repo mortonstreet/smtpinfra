@@ -48,7 +48,10 @@ export function hostDirectives(fqdn: string): PostfixDirective[] {
 
 /** Virtual mailbox delivery — where mail actually lands. */
 export const DELIVERY_DIRECTIVES: PostfixDirective[] = [
-  { key: 'virtual_mailbox_domains', value: 'hash:/etc/postfix/virtual/domains' },
+  {
+    key: 'virtual_mailbox_domains',
+    value: 'hash:/etc/postfix/virtual/domains',
+  },
   { key: 'virtual_mailbox_base', value: '/var/mail/vhosts' },
   { key: 'virtual_mailbox_maps', value: 'hash:/etc/postfix/virtual/mailboxes' },
   { key: 'virtual_uid_maps', value: 'static:5000' },
@@ -124,8 +127,14 @@ export const HYGIENE_DIRECTIVES: PostfixDirective[] = [
 export const TLS_DIRECTIVES: PostfixDirective[] = [
   { key: 'smtpd_tls_security_level', value: 'may' },
   { key: 'smtp_tls_security_level', value: 'may' },
-  { key: 'smtpd_tls_mandatory_protocols', value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1' },
-  { key: 'smtp_tls_mandatory_protocols', value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1' },
+  {
+    key: 'smtpd_tls_mandatory_protocols',
+    value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1',
+  },
+  {
+    key: 'smtp_tls_mandatory_protocols',
+    value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1',
+  },
   { key: 'smtpd_tls_protocols', value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1' },
   { key: 'smtp_tls_protocols', value: '!SSLv2,!SSLv3,!TLSv1,!TLSv1.1' },
   { key: 'smtpd_tls_mandatory_ciphers', value: 'high' },
@@ -211,7 +220,11 @@ export function expectedDirectiveKeys(): string[] {
  * settings it inherits.
  */
 export function mailStackCommands(fqdn: string): string[] {
-  return [...OPENDKIM_COMMANDS, ...postfixCommands(fqdn), ...SUBMISSION_COMMANDS]
+  return [
+    ...OPENDKIM_COMMANDS,
+    ...postfixCommands(fqdn),
+    ...SUBMISSION_COMMANDS,
+  ]
 }
 
 /**

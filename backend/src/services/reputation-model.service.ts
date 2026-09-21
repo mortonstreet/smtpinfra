@@ -166,7 +166,10 @@ function clamp(value: number, min: number, max: number): number {
 export interface CapDefinition {
   name: string
   ceiling: number
-  applies: (inputs: ReputationInputs, ageOf: (t: TermName) => number | null) => boolean
+  applies: (
+    inputs: ReputationInputs,
+    ageOf: (t: TermName) => number | null,
+  ) => boolean
   reason: string
 }
 

@@ -63,7 +63,9 @@ const main = async () => {
   )
 
   const only = argOf('server')
-  const diffPair = argOf('diff')?.split(',').map((s) => s.trim())
+  const diffPair = argOf('diff')
+    ?.split(',')
+    .map((s) => s.trim())
   const verbose = hasFlag('verbose')
 
   let query = db
@@ -137,7 +139,9 @@ const main = async () => {
     const right = configs.get(rightName)
     if (left && right) {
       const differences = diffConfigs(left, right)
-      console.log(`\nDifferences: ${leftName} vs ${rightName} (${differences.length})\n`)
+      console.log(
+        `\nDifferences: ${leftName} vs ${rightName} (${differences.length})\n`,
+      )
       for (const difference of differences) {
         console.log(
           `  [${difference.severity}] ${difference.title}\n` +

@@ -22,10 +22,7 @@
  *    misconfigured but 40 other settings are right" is not a B.
  */
 
-import {
-  allDirectives,
-  type PostfixDirective,
-} from './mail-stack-config'
+import { allDirectives, type PostfixDirective } from './mail-stack-config'
 
 // ============================================
 // Parsing
@@ -234,37 +231,52 @@ function postfixMatching(
  */
 function builtControls(): Control[] {
   const severityFor = (key: string): Severity => {
-    if (key.startsWith('smtp_destination') || key === 'default_destination_rate_delay') {
+    if (
+      key.startsWith('smtp_destination') ||
+      key === 'default_destination_rate_delay'
+    ) {
       return 'high'
     }
     if (key.includes('tls')) return 'high'
-    if (key.startsWith('virtual_') || key.startsWith('smtpd_sasl') || key.includes('milter')) {
+    if (
+      key.startsWith('virtual_') ||
+      key.startsWith('smtpd_sasl') ||
+      key.includes('milter')
+    ) {
       return 'critical'
     }
     return 'medium'
   }
   const categoryFor = (key: string): Category => {
     if (key.includes('tls')) return 'transport'
-    if (key.includes('destination') || key.includes('queue_lifetime')) return 'pacing'
+    if (key.includes('destination') || key.includes('queue_lifetime'))
+      return 'pacing'
     if (key.includes('sasl') || key.includes('milter')) return 'authentication'
     if (key.startsWith('virtual_')) return 'storage'
     return 'hygiene'
   }
 
-  return allDirectives('PLACEHOLDER')
-    // `myhostname` is per-host, so an exact match against a placeholder is
-    // meaningless. It is covered by its own control below.
-    .filter((d: PostfixDirective) => d.key !== 'myhostname')
-    .map((directive) =>
-      postfixExact(`postfix.${directive.key}`, directive.key, directive.value, {
-        title: directive.key,
-        category: categoryFor(directive.key),
-        severity: severityFor(directive.key),
-        why:
-          directive.why ??
-          'Set by the platform bootstrap; a host missing it was built by a path that has since been corrected.',
-      }),
-    )
+  return (
+    allDirectives('PLACEHOLDER')
+      // `myhostname` is per-host, so an exact match against a placeholder is
+      // meaningless. It is covered by its own control below.
+      .filter((d: PostfixDirective) => d.key !== 'myhostname')
+      .map((directive) =>
+        postfixExact(
+          `postfix.${directive.key}`,
+          directive.key,
+          directive.value,
+          {
+            title: directive.key,
+            category: categoryFor(directive.key),
+            severity: severityFor(directive.key),
+            why:
+              directive.why ??
+              'Set by the platform bootstrap; a host missing it was built by a path that has since been corrected.',
+          },
+        ),
+      )
+  )
 }
 
 /**
@@ -282,7 +294,10 @@ export const EXTRA_CONTROLS: Control[] = [
     evaluate: (config) => {
       if (!config.postfix) return null
       const observed = get(config.postfix, 'myhostname') ?? ''
-      return { pass: observed.includes('.') && !observed.endsWith('.'), observed: observed || '(unset)' }
+      return {
+        pass: observed.includes('.') && !observed.endsWith('.'),
+        observed: observed || '(unset)',
+      }
     },
   },
   postfixMatching(
@@ -317,8 +332,7 @@ export const EXTRA_CONTROLS: Control[] = [
     source: 'opendkim',
     category: 'authentication',
     severity: 'critical',
-    why:
-      'The packaged default is relaxed/simple, and the simple body half invalidates the signature on any whitespace change in transit. Every cloud-init-built host in this estate signed that way.',
+    why: 'The packaged default is relaxed/simple, and the simple body half invalidates the signature on any whitespace change in transit. Every cloud-init-built host in this estate signed that way.',
     remedy: "Set 'Canonicalization relaxed/relaxed' in /etc/opendkim.conf",
     evaluate: (config) => {
       if (!config.opendkim) return null
@@ -364,7 +378,8 @@ export const EXTRA_CONTROLS: Control[] = [
     remedy: 'Set disable_plaintext_auth = yes',
     evaluate: (config) => {
       if (!config.dovecot) return null
-      const observed = get(config.dovecot, 'disable_plaintext_auth') ?? '(unset)'
+      const observed =
+        get(config.dovecot, 'disable_plaintext_auth') ?? '(unset)'
       // Dovecot's own default is `yes`, so unset is a pass here — unlike most
       // controls, where unset means the bootstrap never ran.
       return { pass: observed !== 'no', observed }
@@ -480,7 +495,8 @@ export function scoreConfig(
 
   // An unevaluable control is excluded from the denominator, not counted as a
   // pass or a fail. A host we could not read is neither compliant nor broken.
-  const score = totalWeight === 0 ? 0 : Math.round((passedWeight / totalWeight) * 100)
+  const score =
+    totalWeight === 0 ? 0 : Math.round((passedWeight / totalWeight) * 100)
   const coverage = results.length === 0 ? 0 : evaluated.length / results.length
 
   const failures = evaluated

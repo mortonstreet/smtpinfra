@@ -217,6 +217,17 @@ export type DnsTarget = {
   name: string
   host: string
   port: Generated<number>
+  /**
+   * SSH user for this host.
+   *
+   * Mail servers are built with a `provision` user; DNS hosts are built with
+   * the Hetzner account keys installed for root and no `provision` user at
+   * all. Without this the target resolver emitted `{host, port}` only,
+   * `execSsh` fell through to its `provision` default, and every zone write to
+   * a nameserver failed authentication — which surfaced as DKIM records that
+   * could not be published rather than as an access problem.
+   */
+  username: Generated<string>
   publicIp: string | null
   encryptedApiKey: string | null
   nameserverHost: string | null

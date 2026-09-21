@@ -727,25 +727,45 @@ export async function applyFirewallToServer(
   firewallId: number,
   serverId: number,
 ): Promise<HetznerAction[]> {
-  const response = await apiRequest<{ actions?: HetznerAction[] }>(
-    apiKey,
-    `/firewalls/${firewallId}/actions/apply_to_resources`,
-    {
-      method: 'POST',
-      body: JSON.stringify({
-        apply_to: [
-          {
-            type: 'server',
-            server: {
-              id: serverId,
+  try {
+    const response = await apiRequest<{ actions?: HetznerAction[] }>(
+      apiKey,
+      `/firewalls/${firewallId}/actions/apply_to_resources`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          apply_to: [
+            {
+              type: 'server',
+              server: {
+                id: serverId,
+              },
             },
-          },
-        ],
-      }),
-    },
-  )
+          ],
+        }),
+      },
+    )
 
-  return response.actions ?? []
+    return response.actions ?? []
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+
+    // "already applied to resource" is the state we were asking for.
+    //
+    // This call is idempotent in intent and was not in behaviour: re-running a
+    // bootstrap over a server that already had its firewall raised a 422, which
+    // the adopt path caught and reported as "could not adopt", which surfaced
+    // as a failed `mail_firewall` step — and then a failed bootstrap — on
+    // twelve servers that were in fact configured correctly.
+    if (
+      message.includes('already been applied') ||
+      message.includes('resource_already_applied')
+    ) {
+      return []
+    }
+
+    throw error
+  }
 }
 
 export async function ensureMailFirewall(

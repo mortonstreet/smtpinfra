@@ -43,7 +43,8 @@
     "cli:repair-bounce-metadata": "node_modules/.bin/tsx cli/repair-bounce-metadata.ts",
     "cli:reconcile-mailbox-activity": "node_modules/.bin/tsx cli/reconcile-mailbox-activity.ts",
     "cli:provision-role-mailboxes": "node_modules/.bin/tsx cli/provision-role-mailboxes.ts",
-    "cli:ingest-rbl": "node_modules/.bin/tsx cli/ingest-rbl-results.ts"
+    "cli:ingest-rbl": "node_modules/.bin/tsx cli/ingest-rbl-results.ts",
+    "cli:bootstrap-rotation-targets": "node_modules/.bin/tsx cli/bootstrap-rotation-targets.ts"
   },
   "keywords": [],
   "author": "",

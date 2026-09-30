@@ -61,6 +61,8 @@ const envSchema = z.object({
   // blacklist checker needs it too, because the public Spamhaus mirrors refuse
   // queries from cloud resolvers.
   SPAMHAUS_DQS_KEY: z.string().optional(),
+  // Optional: adds the three Abusix zones to client domain audits.
+  ABUSIX_KEY: z.string().optional(),
   REPUTATION_SLACK_WEBHOOK_URL: z.string().optional(),
   SLACK_WEBHOOK_URL: z.string().optional(),
   PDNS_API_KEY: z.string().optional(),
@@ -470,6 +472,7 @@ export const config = {
   reputation: {
     dailyDigestCron: env.RBL_DAILY_DIGEST_CRON,
     spamhausDqsKey: firstNonBlank(env.SPAMHAUS_DQS_KEY),
+    abusixKey: firstNonBlank(env.ABUSIX_KEY),
     slackWebhookUrl: firstNonBlank(
       env.REPUTATION_SLACK_WEBHOOK_URL,
       env.SLACK_WEBHOOK_URL,

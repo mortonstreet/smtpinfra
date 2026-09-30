@@ -31,6 +31,7 @@ import {
   RblRunCheckRequestSchema,
   RblTargetCreateRequestSchema,
   RblTargetRequestSchema,
+  DomainAuditRequestSchema,
 } from '@shared/types/src'
 import * as reputationController from '@/api/controllers/reputation.controller'
 import * as rblMonitorController from '@/api/controllers/rbl-monitor.controller'
@@ -254,6 +255,16 @@ router.get(
   validateAndMerge(ListDomainHealthRequestSchema),
   validateMemberOfOrganization,
   authenticatedRoute(reputationController.getDeliverabilityAudit),
+)
+
+// Audit a pasted list of domains that need not be in this organization's
+// inventory - blocklists, SPF/DKIM/DMARC and registration - for a client report.
+router.post(
+  '/:organizationId/domain-audit',
+  withBetterAuth,
+  validateAndMerge(DomainAuditRequestSchema),
+  validateMemberOfOrganization,
+  authenticatedRoute(reputationController.runClientDomainAudit),
 )
 
 // Which domains are burned, and whether the cause is the domain or the IP

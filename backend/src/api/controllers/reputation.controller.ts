@@ -5,6 +5,8 @@ import * as deliverabilityAuditService from '@/services/deliverability-audit.ser
 import * as infrastructureAlertService from '@/services/infrastructure-alert.service'
 import * as bounceAttributionService from '@/services/bounce-attribution.service'
 import * as rotationService from '@/services/rotation.service'
+import { runDomainAudit } from '@/services/domain-audit.service'
+import { productionDomainAuditDeps } from '@/services/domain-audit.deps'
 import {
   ListIpReputationsRequest,
   GetIpReputationRequest,
@@ -23,6 +25,7 @@ import {
   ListAlertsRequest,
   AcknowledgeAlertRequest,
   DismissAlertRequest,
+  DomainAuditRequest,
 } from '@shared/types/src'
 
 // ==========================================
@@ -203,6 +206,19 @@ export const getDeliverabilityAudit: AuthRequestHandler<
   const { organizationId } = req.validated
   const result =
     await deliverabilityAuditService.runDeliverabilityAudit(organizationId)
+  return res.json({ data: result })
+}
+
+// One-off audit of arbitrary (usually a client's) domains. Nothing is stored:
+// the response is the report, which the app renders and turns into the PDF.
+export const runClientDomainAudit: AuthRequestHandler<
+  DomainAuditRequest
+> = async (req, res) => {
+  const { domains, preparedFor, preparedBy } = req.validated
+  const result = await runDomainAudit(
+    { domains, preparedFor, preparedBy: preparedBy || 'Deliverability audit' },
+    productionDomainAuditDeps(),
+  )
   return res.json({ data: result })
 }
 

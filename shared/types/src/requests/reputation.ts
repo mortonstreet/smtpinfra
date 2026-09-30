@@ -141,6 +141,15 @@ export const RblDiscoverRequestSchema = z.object({
   client_id: z.string().optional().nullable(),
 })
 
+// A one-off audit of arbitrary domains, typically a client's, that are not in
+// this organization's inventory. Nothing is stored; the result is the report.
+export const DomainAuditRequestSchema = z.object({
+  organizationId: z.string(),
+  domains: z.array(z.string().trim().min(1).max(253)).min(1).max(40),
+  preparedFor: z.string().trim().max(120).optional().nullable(),
+  preparedBy: z.string().trim().max(120).optional().nullable(),
+})
+
 export const RblRunCheckRequestSchema = z.object({
   organizationId: z.string(),
   target: z.string().optional(),
@@ -226,3 +235,4 @@ export type RblInfrastructureCheckRequest = z.infer<
   typeof RblInfrastructureCheckRequestSchema
 >
 export type RblDelistRequest = z.infer<typeof RblDelistRequestSchema>
+export type DomainAuditRequest = z.infer<typeof DomainAuditRequestSchema>

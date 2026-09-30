@@ -20,6 +20,7 @@ import {
   RblMonitorStatus,
   RblTarget,
   RblTargetStatus,
+  DomainAuditReport,
 } from '@shared/types/src'
 
 // ==========================================
@@ -572,5 +573,32 @@ export function useRblDelistUrl(
       return result.data
     },
     enabled: !!orgId && !!target && !!rbl,
+  })
+}
+
+// ==========================================
+// Client Domain Audit
+// ==========================================
+
+/**
+ * One-off audit of pasted domains. A mutation rather than a query: it is run on
+ * demand, can take a minute, and nothing about it is cached server-side.
+ */
+export function useDomainAudit() {
+  const activeOrganization = useActiveOrganization()
+  const orgId = activeOrganization?.data?.id
+
+  return useMutation({
+    mutationFn: async (input: {
+      domains: string[]
+      preparedFor?: string | null
+      preparedBy?: string | null
+    }) => {
+      const result = await post<{ data: DomainAuditReport }>(
+        ENDPOINTS.REPUTATION.DOMAIN_AUDIT(orgId!),
+        input,
+      )
+      return result.data
+    },
   })
 }

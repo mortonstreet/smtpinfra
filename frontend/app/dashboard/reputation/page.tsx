@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   ChevronDown,
+  FileSearch,
   Info,
   RefreshCw,
   Search,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
 } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
+import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { BaseInput } from '@/components/ui/input'
 import {
@@ -1504,6 +1506,22 @@ export default function ReputationPage() {
       />
 
       {monitorError && <MonitorBanner error={monitorError} />}
+
+      <Link
+        href="/dashboard/reputation/audit"
+        className="group flex items-center justify-between gap-4 rounded-lg border border-border bg-card px-4 py-3 transition-colors hover:bg-muted/50"
+      >
+        <div className="flex items-center gap-3">
+          <FileSearch className="size-4 text-muted-foreground" />
+          <div>
+            <div className="text-sm font-medium">Client domain audit</div>
+            <div className="text-xs text-muted-foreground">
+              Paste any domains for a full blocklist and authentication audit, downloadable as a branded PDF.
+            </div>
+          </div>
+        </div>
+        <ArrowUpRight className="size-4 text-muted-foreground transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+      </Link>
 
       {/* Blocklists tell you who has flagged the IP. This tells you what the
           receiving providers are actually doing with the mail. */}

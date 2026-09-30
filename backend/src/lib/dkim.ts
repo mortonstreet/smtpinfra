@@ -22,6 +22,29 @@ export function isParseableDkimKey(key: string): boolean {
 }
 
 /**
+ * RSA modulus length of a DKIM public key, or null when it does not parse.
+ *
+ * Ed25519 keys (RFC 8463) are published as the raw 32-byte key rather than
+ * SPKI, so `isParseableDkimKey` rejects them; they are recognised by length
+ * instead, or a perfectly good modern key would be reported as truncated.
+ */
+export function dkimKeyBits(key: string, keyType = 'rsa'): number | null {
+  if (keyType.toLowerCase() === 'ed25519') {
+    return Buffer.from(key, 'base64').length === 32 ? 256 : null
+  }
+  try {
+    const details = createPublicKey({
+      key: `-----BEGIN PUBLIC KEY-----\n${key.replace(/(.{64})/g, '$1\n')}\n-----END PUBLIC KEY-----\n`,
+      format: 'pem',
+      type: 'spki',
+    }).asymmetricKeyDetails
+    return details?.modulusLength ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Extract the public key from an opendkim-genkey .txt file.
  *
  * opendkim-genkey emits BIND zone format, and because a DNS TXT

@@ -118,6 +118,7 @@ export const ENDPOINTS = {
       `/reputation/${orgId}/infrastructure-alerts`,
     DELIVERABILITY_AUDIT: (orgId: string) =>
       `/reputation/${orgId}/deliverability-audit`,
+    DOMAIN_AUDIT: (orgId: string) => `/reputation/${orgId}/domain-audit`,
     DELIVERABILITY_TIMESERIES: (orgId: string, days = 45) =>
       `/reputation/${orgId}/deliverability-timeseries?days=${days}`,
     BOUNCE_ATTRIBUTION: (orgId: string, receiver?: string, hours = 168) =>

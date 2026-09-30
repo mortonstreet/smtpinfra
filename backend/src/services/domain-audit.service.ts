@@ -962,49 +962,12 @@ export async function runDomainAudit(
     ...zoneTally.get(z.def.name)!,
   }))
 
-  const dbl = zones.find((z) => z.def.name === 'Spamhaus DBL')
-  const mailIps = ips.filter(
-    (ip) => ip.roles.includes('mx') || ip.roles.includes('spf'),
-  )
-
   return {
     generatedAt: now.toISOString(),
     preparedFor: input.preparedFor?.trim() || null,
     preparedBy: input.preparedBy,
     durationMs: Date.now() - startedAt,
-    summary: {
-      domains: auditedDomains.length,
-      domainsListed: auditedDomains.filter((d) => d.listings.length > 0).length,
-      domainsOnSpamhausDbl:
-        dbl?.resolver &&
-        !auditedDomains.some((d) => d.unavailableZones.includes('Spamhaus DBL'))
-          ? auditedDomains.filter((d) =>
-              d.listings.some((l) => l.zone === 'Spamhaus DBL'),
-            ).length
-          : null,
-      mailIps: mailIps.length,
-      mailIpsListed: mailIps.filter((ip) => ip.listings.length > 0).length,
-      ipsChecked: ips.length,
-      domainsWithoutDkim: auditedDomains.filter(
-        (d) =>
-          d.resolves &&
-          d.mailHost !== 'none' &&
-          !hasWorkingDkim(d) &&
-          !d.incompleteChecks.includes('dkim'),
-      ).length,
-      domainsWithoutDmarc: auditedDomains.filter(
-        (d) =>
-          d.resolves &&
-          !d.dmarc.record &&
-          !d.incompleteChecks.includes('dmarc'),
-      ).length,
-      domainZonesChecked: zoneReport.filter(
-        (z) => z.targetType === 'domain' && z.availability !== 'unavailable',
-      ).length,
-      ipZonesChecked: zoneReport.filter(
-        (z) => z.targetType === 'ip' && z.availability !== 'unavailable',
-      ).length,
-    },
+    summary: summarizeAudit(auditedDomains, ips, zoneReport),
     findings,
     domains: auditedDomains,
     ips,
@@ -1309,6 +1272,59 @@ async function collectDkim(
   }
 }
 
+const isMailIp = (ip: DomainAuditIp) =>
+  ip.roles.includes('mx') || ip.roles.includes('spf')
+
+/**
+ * The headline numbers. Each one counts exactly what the findings act on, so a
+ * tile can never show a problem the report then never explains: a tier-3
+ * listing on a mail server, or a missing DMARC record on a domain with no MX,
+ * is reported, but it is not what these tiles count.
+ */
+export function summarizeAudit(
+  domains: DomainAuditDomain[],
+  ips: DomainAuditIp[],
+  zones: DomainAuditZone[],
+): DomainAuditReport['summary'] {
+  const dblAnswered =
+    zones.some(
+      (z) => z.name === 'Spamhaus DBL' && z.availability !== 'unavailable',
+    ) && !domains.some((d) => d.unavailableZones.includes('Spamhaus DBL'))
+  const mailIps = ips.filter(isMailIp)
+  return {
+    domains: domains.length,
+    domainsListed: domains.filter((d) => d.listings.length > 0).length,
+    domainsOnSpamhausDbl: dblAnswered
+      ? domains.filter((d) => d.listings.some((l) => l.zone === 'Spamhaus DBL'))
+          .length
+      : null,
+    mailIps: mailIps.length,
+    mailIpsListed: mailIps.filter((ip) => ip.listings.some((l) => l.tier <= 2))
+      .length,
+    ipsChecked: ips.length,
+    domainsWithoutDkim: domains.filter(
+      (d) =>
+        d.resolves &&
+        d.mailHost !== 'none' &&
+        !hasWorkingDkim(d) &&
+        !d.incompleteChecks.includes('dkim'),
+    ).length,
+    domainsWithoutDmarc: domains.filter(
+      (d) =>
+        d.resolves &&
+        d.mailHost !== 'none' &&
+        !d.dmarc.record &&
+        !d.incompleteChecks.includes('dmarc'),
+    ).length,
+    domainZonesChecked: zones.filter(
+      (z) => z.targetType === 'domain' && z.availability !== 'unavailable',
+    ).length,
+    ipZonesChecked: zones.filter(
+      (z) => z.targetType === 'ip' && z.availability !== 'unavailable',
+    ).length,
+  }
+}
+
 const hasWorkingDkim = (d: DomainAuditDomain) =>
   d.dkim.some((k) => k.parseable && !k.revoked)
 
@@ -1507,34 +1523,48 @@ export function buildFindings(
     d.registration?.expiresAt
       ? daysBetween(now, new Date(d.registration.expiresAt))
       : null
+  // Soonest first, and summarised by date: a client renewing 30 domains needs
+  // the deadline, not the same sentence 30 times.
+  const expiringWithin = (min: number, max: number) =>
+    domains
+      .map((d) => ({ d, days: expiringIn(d) }))
+      .filter(
+        (x): x is { d: DomainAuditDomain; days: number } =>
+          x.days !== null && x.days > min && x.days <= max,
+      )
+      .sort((a, b) => a.days - b.days || a.d.domain.localeCompare(b.d.domain))
+  const byDate = (list: { d: DomainAuditDomain; days: number }[]) => {
+    const groups = new Map<string, { count: number; days: number }>()
+    for (const { d, days } of list) {
+      const date = d.registration!.expiresAt!.slice(0, 10)
+      const g = groups.get(date) ?? { count: 0, days }
+      g.count += 1
+      groups.set(date, g)
+    }
+    return [...groups.entries()]
+      .map(([date, g]) =>
+        list.length === 1
+          ? `${list[0].d.domain} expires on ${date}, in ${plural(g.days, 'day')}.`
+          : `${g.count} on ${date} (${g.days <= 0 ? 'already expired' : `in ${plural(g.days, 'day')}`})`,
+      )
+      .join(', ')
+  }
+
+  const urgent = expiringWithin(-Infinity, 30)
   add({
     id: 'expiring-soon',
     severity: 'critical',
-    title: 'Expires within 30 days',
-    detail:
-      'When a domain lapses, its DNS stops working and all its mail fails. Renew these now and confirm auto-renew has a valid payment method.',
-    domains: domains
-      .filter((d) => {
-        const n = expiringIn(d)
-        return n !== null && n <= 30
-      })
-      .map((d) => d.domain),
+    title: `${plural(urgent.length, 'domain')} ${urgent.length === 1 ? 'expires' : 'expire'} within 30 days`,
+    detail: `${urgent.length > 1 ? `Expiring: ${byDate(urgent)}. ` : urgent.length === 1 ? `${byDate(urgent)} ` : ''}When a domain lapses, its DNS stops working and all its mail fails. Renew these now and confirm auto-renew has a valid payment method.`,
+    domains: urgent.map((x) => x.d.domain),
   })
-  const soon = domains.filter((d) => {
-    const n = expiringIn(d)
-    return n !== null && n > 30 && n <= 90
-  })
+  const soon = expiringWithin(30, 90)
   add({
     id: 'expiring',
     severity: 'warning',
-    title: `Renew ${soon.length === 1 ? soon[0].domain : 'these domains'} within 90 days`,
-    detail: soon
-      .map(
-        (d) =>
-          `${d.domain} expires ${d.registration!.expiresAt!.slice(0, 10)}, in ${expiringIn(d)} days.`,
-      )
-      .join(' '),
-    domains: soon.map((d) => d.domain),
+    title: `Renew ${soon.length === 1 ? soon[0].d.domain : `${soon.length} domains`} within 90 days`,
+    detail: soon.length > 1 ? `Expiring: ${byDate(soon)}.` : byDate(soon),
+    domains: soon.map((x) => x.d.domain),
   })
 
   // --- tightening ---
@@ -1576,6 +1606,29 @@ export function buildFindings(
     detail: `${webOnly.map((ip) => `${ip.ip} (${ip.listings.map((l) => l.zone).join(', ')})`).join('; ')}. These addresses host websites, not mail, so this does not affect delivery.`,
     domains: [
       ...new Set(webOnly.flatMap((ip) => ip.usedBy.map((u) => u.domain))),
+    ].sort(),
+  })
+
+  const minorMail = ips.filter(
+    (ip) =>
+      isMailIp(ip) &&
+      ip.listings.length > 0 &&
+      ip.listings.every((l) => l.tier === 3),
+  )
+  add({
+    id: 'mail-ip-minor-listings',
+    severity: 'info',
+    title: `${plural(minorMail.length, 'mail server')} on a minor blocklist only`,
+    detail: `${minorMail
+      .map(
+        (ip) =>
+          `${ip.ip}${ip.ptr ? ` (${ip.ptr})` : ''} on ${ip.listings.map((l) => l.zone).join(', ')}`,
+      )
+      .join(
+        '; ',
+      )}. The major mailbox providers do not use these lists, so no action is needed unless you run the server.`,
+    domains: [
+      ...new Set(minorMail.flatMap((ip) => ip.usedBy.map((u) => u.domain))),
     ].sort(),
   })
 

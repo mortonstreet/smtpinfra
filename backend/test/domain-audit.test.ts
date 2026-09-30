@@ -514,6 +514,9 @@ describe('runDomainAudit', () => {
     expect(
       report.findings.find((f) => f.id === 'registry-hold')?.domains,
     ).toEqual(['held.com'])
+    expect(report.findings.find((f) => f.id === 'expiring')?.detail).toBe(
+      'soon.com expires on 2026-12-08, in 69 days.',
+    )
   })
 
   it('never turns a timeout into a missing record', async () => {
@@ -565,6 +568,75 @@ describe('runDomainAudit', () => {
     expect(report.domains[0].dmarc.policy).toBe('reject')
     expect(report.domains[0].incompleteChecks).toEqual([])
     expect(report.domains[0].status).toBe('healthy')
+  })
+
+  it('does not count a minor-list listing on a mail server in the headline', async () => {
+    const l2 = zone('UCEPROTECT L2')
+    const records = { ...passingProbes(), ...healthyDomain('good.com') }
+    // smtp.google.com resolves to 192.0.2.25 in the fixture.
+    records[`a:${zoneQueryHost(l2, '25.2.0.192', KEYS)}`] = {
+      ok: true,
+      value: ['127.0.0.2'],
+    }
+
+    const report = await runDomainAudit(
+      { domains: ['good.com'], preparedBy: 'x' },
+      deps(records),
+    )
+
+    expect(report.summary.mailIpsListed).toBe(0)
+    const note = report.findings.find((f) => f.id === 'mail-ip-minor-listings')
+    expect(note).toMatchObject({ severity: 'info', domains: ['good.com'] })
+    expect(note?.detail).toContain('UCEPROTECT L2')
+    expect(report.domains[0].status).toBe('healthy')
+  })
+
+  it('counts missing DMARC only where the finding does', async () => {
+    const records: Records = {
+      ...passingProbes(),
+      'ns:parked.com': { ok: true, value: ['ns1.example.net'] },
+      'a:parked.com': { ok: true, value: ['192.0.2.80'] },
+    }
+    const report = await runDomainAudit(
+      { domains: ['parked.com'], preparedBy: 'x' },
+      deps(records),
+    )
+    expect(report.domains[0].mailHost).toBe('none')
+    expect(
+      report.findings.find((f) => f.id === 'dmarc-missing'),
+    ).toBeUndefined()
+    expect(report.summary.domainsWithoutDmarc).toBe(0)
+  })
+
+  it('groups expiring domains by date, soonest first', async () => {
+    const expiry: Record<string, string> = {
+      'b.com': '2026-10-05T00:00:00Z',
+      'a.com': '2026-10-05T00:00:00Z',
+      'c.com': '2026-10-17T00:00:00Z',
+    }
+    const records = {
+      ...passingProbes(),
+      ...healthyDomain('a.com'),
+      ...healthyDomain('b.com'),
+      ...healthyDomain('c.com'),
+    }
+    const report = await runDomainAudit(
+      { domains: ['c.com', 'b.com', 'a.com'], preparedBy: 'x' },
+      deps(records, {
+        registration: async (domain) => ({
+          registeredAt: null,
+          expiresAt: expiry[domain],
+          registrar: null,
+          statuses: [],
+        }),
+      }),
+    )
+    const f = report.findings.find((x) => x.id === 'expiring-soon')!
+    expect(f.title).toBe('3 domains expire within 30 days')
+    expect(f.domains).toEqual(['a.com', 'b.com', 'c.com'])
+    expect(f.detail).toMatch(
+      /^Expiring: 2 on 2026-10-05 \(in 5 days\), 1 on 2026-10-17 \(in 17 days\)\./,
+    )
   })
 
   it('dedupes and cleans the pasted list', async () => {

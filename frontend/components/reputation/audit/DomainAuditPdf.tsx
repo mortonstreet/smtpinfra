@@ -178,15 +178,43 @@ function Footer({ report }: { report: DomainAuditReport }) {
 }
 
 const SCORE_COLUMNS = [
-  { label: 'Domain', width: '22%' },
-  { label: 'Mail host', width: '9%' },
-  { label: 'Blocklists', width: '11%' },
-  { label: 'SPF', width: '15%' },
-  { label: 'DMARC', width: '12%' },
+  { label: 'Domain', width: '25%' },
+  { label: 'Mail host', width: '8.5%' },
+  { label: 'Blocklists', width: '10.5%' },
+  { label: 'SPF', width: '14%' },
+  { label: 'DMARC', width: '11%' },
   { label: 'DKIM', width: '13%' },
   { label: 'Expires', width: '8.5%' },
   { label: 'Status', width: '9.5%' },
 ]
+
+/** Usable width of the domain column in points: 25% of the text block, less padding. */
+const DOMAIN_COLUMN_PT = (612 - 88) * 0.25 - 10
+
+/**
+ * A domain that fits stays on one line at the table's size. A longer one may
+ * wrap only before its TLD, never mid-name (hyphenation is off because a
+ * hyphenated domain reads as a different domain), and shrinks just enough
+ * for the longest part to fit. The 0.6 is Helvetica-Bold's average
+ * lowercase advance per point of font size.
+ */
+function DomainName({ domain }: { domain: string }) {
+  const dot = domain.lastIndexOf('.')
+  const parts = dot > 0 ? [domain.slice(0, dot), domain.slice(dot)] : [domain]
+  const fits = (text: string, size: number) => text.length * 0.6 * size <= DOMAIN_COLUMN_PT
+  const size = fits(domain, 7.5)
+    ? 7.5
+    : Math.min(7.5, DOMAIN_COLUMN_PT / (Math.max(...parts.map((p) => p.length)) * 0.6))
+  return (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+      {parts.map((part) => (
+        <Text key={part} style={{ fontFamily: 'Helvetica-Bold', fontSize: size }}>
+          {part}
+        </Text>
+      ))}
+    </View>
+  )
+}
 
 export function DomainAuditPdf({ report }: { report: DomainAuditReport }) {
   const now = new Date(report.generatedAt)
@@ -296,7 +324,7 @@ export function DomainAuditPdf({ report }: { report: DomainAuditReport }) {
           return (
             <View key={d.domain} style={s.row} wrap={false}>
               <View style={[s.td, { width: SCORE_COLUMNS[0].width }]}>
-                <Text style={{ fontFamily: 'Helvetica-Bold' }}>{d.domain}</Text>
+                <DomainName domain={d.domain} />
               </View>
               <View style={[s.td, { width: SCORE_COLUMNS[1].width }]}>
                 <Text>{mailHostLabel(d.mailHost)}</Text>

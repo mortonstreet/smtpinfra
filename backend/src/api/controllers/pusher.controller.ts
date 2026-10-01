@@ -32,9 +32,11 @@ export const authChannel: AuthRequestHandler<PusherAuthRequest> = async (
     const channelOrgId = channel_name.replace(privateOrgChannelPrefix, '')
 
     // Check if user is a member of this organization
-    try {
-      await organizationRepository.findMember(channelOrgId, user.id)
-    } catch {
+    const member = await organizationRepository.findMember(
+      channelOrgId,
+      user.id,
+    )
+    if (!member) {
       res.status(403).json({ error: 'Forbidden' })
       return
     }

@@ -14,5 +14,5 @@ export const findMember = async (organizationId: string, userId: string) => {
     .where('organizationId', '=', organizationId)
     .where('userId', '=', userId)
     .selectAll()
-    .executeTakeFirstOrThrow()
+    .executeTakeFirst()
 }

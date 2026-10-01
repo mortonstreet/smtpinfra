@@ -118,7 +118,7 @@ export default function DomainAuditPage() {
 
   const parsed = useMemo(() => parseDomainList(input), [input])
   const tooMany = parsed.valid.length > MAX_AUDIT_DOMAINS
-  const canRun = parsed.valid.length > 0 && !tooMany && !audit.isPending
+  const canRun = parsed.valid.length > 0 && !tooMany && !audit.isPending && !!activeOrganization?.id
 
   const run = async () => {
     try {

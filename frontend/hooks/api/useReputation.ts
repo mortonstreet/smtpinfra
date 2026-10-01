@@ -594,8 +594,11 @@ export function useDomainAudit() {
       preparedFor?: string | null
       preparedBy?: string | null
     }) => {
+      // The active organization loads after the page renders; without this the
+      // request goes to /reputation/undefined/... and fails server-side.
+      if (!orgId) throw new Error('Your organization is still loading. Try again in a moment.')
       const result = await post<{ data: DomainAuditReport }>(
-        ENDPOINTS.REPUTATION.DOMAIN_AUDIT(orgId!),
+        ENDPOINTS.REPUTATION.DOMAIN_AUDIT(orgId),
         input,
       )
       return result.data
